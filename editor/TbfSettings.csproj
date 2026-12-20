@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyTitle>Taskbar Folders Settings</AssemblyTitle>
+    <Product>Taskbar Folders</Product>
+    <Company>Amro Thabet</Company>
+    <Copyright>MIT License</Copyright>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -13,6 +17,12 @@
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\VERSION').Trim())</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <!-- For tests\updates.ps1 only (-p:UpdateTests=true): lets that copy be pointed at a stand-in for
+       GitHub. A release is never built with it, so nothing can redirect an installed copy's updates;
+       tools\New-Release.ps1 refuses a build that has it. -->
+  <PropertyGroup Condition="'$(UpdateTests)' == 'true'">
+    <DefineConstants>$(DefineConstants);UPDATE_TESTS</DefineConstants>
   </PropertyGroup>
   <!-- A release carries no debug file: it would name the folder it was built in. -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

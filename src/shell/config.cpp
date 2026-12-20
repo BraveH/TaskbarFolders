@@ -39,7 +39,7 @@ void ReadItems(const json::Value& object, Item& folder, size_t& count);
 
 void ReadItem(const json::Value& object, Item& item, size_t& count) {
     item.isFolder = Text(object, L"kind") == L"folder" || object.Get(L"items") != nullptr;
-    item.name = Text(object, L"name");
+    item.name = Text(object, L"name").substr(0, 260);  // drawn on the taskbar's thread, so not endless
     item.target = Text(object, L"target");
     item.args = Text(object, L"args");
     item.workingDir = Text(object, L"workingDir");

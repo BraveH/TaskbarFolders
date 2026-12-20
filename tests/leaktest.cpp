@@ -1186,15 +1186,19 @@ void OpenAndFlip(HWND window, int cycle) {
 constexpr wchar_t kPinnedAppId[] = L"TaskbarFolders.SpikeTest";
 // And one of the identities a folder's pin takes as its name or picture changes.
 constexpr wchar_t kLaterAppId[] = L"TaskbarFolders.Folder.pinned.0badc0de";
-std::wstring g_pinShortcut, g_oldShortcut, g_strangeShortcut, g_otherShortcut, g_laterShortcut, g_neighbourShortcut;
+std::wstring g_pinShortcut, g_oldShortcut, g_strangeShortcut, g_otherShortcut, g_laterShortcut, g_neighbourShortcut, g_runShortcut;
 
-bool MakeShortcut(const std::wstring& path, const std::wstring& target, const wchar_t* appId) {
+// Its arguments are those a folder's pin has, unless other ones are given.
+bool MakeShortcut(const std::wstring& path, const std::wstring& target, const wchar_t* appId,
+                  const wchar_t* arguments = nullptr) {
     ComPtr<IShellLinkW> link;
     ComPtr<IPropertyStore> properties;
     ComPtr<IPersistFile> file;
     PROPVARIANT value;
+    const std::wstring line = arguments ? std::wstring(arguments) : L"--appid " + std::wstring(appId);
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
-        FAILED(link->SetPath(target.c_str())) || FAILED(link.As(&properties)) || FAILED(link.As(&file)) ||
+        FAILED(link->SetPath(target.c_str())) || FAILED(link->SetArguments(line.c_str())) ||
+        FAILED(link.As(&properties)) || FAILED(link.As(&file)) ||
         FAILED(InitPropVariantFromString(appId, &value)))
         return false;
     const bool named = SUCCEEDED(properties->SetValue(PKEY_AppUserModel_ID, value)) && SUCCEEDED(properties->Commit());
@@ -1212,24 +1216,25 @@ void AskForPin(HWND window, const wchar_t* appId, const std::wstring& shortcut, 
 }
 
 // A new pin, one in the place of an old one and one under a later identity in the place of it, which are
-// made; one for a shortcut that is not ours, one in the place of another program's pin and one of another
+// made; one for a shortcut that is not ours, one for our program doing something else, one in the place of another program's pin and one of another
 // folder's, and one for a folder there is not, which are not.
 void AskForPins(HWND window) {
     const LRESULT before = Ask(window, tbf::Query::Pins);
     AskForPin(window, kPinnedAppId, g_pinShortcut);
     AskForPin(window, kPinnedAppId, g_pinShortcut, g_oldShortcut);
     AskForPin(window, kPinnedAppId, g_strangeShortcut);
+    AskForPin(window, kPinnedAppId, g_runShortcut);
     AskForPin(window, kPinnedAppId, g_pinShortcut, g_otherShortcut);
     AskForPin(window, kPinnedAppId, g_pinShortcut, g_neighbourShortcut);
     AskForPin(window, L"TaskbarFolders.Folder.nothing", g_pinShortcut);
     AskForPin(window, kLaterAppId, g_laterShortcut, g_pinShortcut);
     LRESULT now = before;
-    for (int i = 0; i < 1000 && LOWORD(now) + HIWORD(now) < LOWORD(before) + HIWORD(before) + 7; ++i) {
+    for (int i = 0; i < 1000 && LOWORD(now) + HIWORD(now) < LOWORD(before) + HIWORD(before) + 8; ++i) {
         Sleep(1);  // the panel answers first and does them after
         now = Ask(window, tbf::Query::Pins);
     }
-    Expect(LOWORD(now) == LOWORD(before) + 3 && HIWORD(now) == HIWORD(before) + 4,
-           L"three pins are made and four are turned down");
+    Expect(LOWORD(now) == LOWORD(before) + 3 && HIWORD(now) == HIWORD(before) + 5,
+           L"three pins are made and five are turned down");
 }
 
 // The panel stays put and its callout goes after the button, to the panel's edge and no further;
@@ -1530,13 +1535,15 @@ int wmain(int argc, wchar_t** argv) {
         g_otherShortcut = g_data + L"\\other.lnk";
         g_laterShortcut = g_data + L"\\later.lnk";
         g_neighbourShortcut = g_data + L"\\neighbour.lnk";
+        g_runShortcut = g_data + L"\\run.lnk";
         const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
         const bool made = MakeShortcut(g_pinShortcut, folder + L"\\TbfOpen.exe", kPinnedAppId) &&
                           MakeShortcut(g_oldShortcut, L"C:\\Windows\\notepad.exe", kPinnedAppId) &&
                           MakeShortcut(g_strangeShortcut, L"C:\\Windows\\notepad.exe", kPinnedAppId) &&
                           MakeShortcut(g_otherShortcut, folder + L"\\TbfOpen.exe", L"Some.Other.Program") &&
                           MakeShortcut(g_laterShortcut, folder + L"\\TbfOpen.exe", kLaterAppId) &&
-                          MakeShortcut(g_neighbourShortcut, folder + L"\\TbfOpen.exe", L"TaskbarFolders.Folder.eight");
+                          MakeShortcut(g_neighbourShortcut, folder + L"\\TbfOpen.exe", L"TaskbarFolders.Folder.eight") &&
+                          MakeShortcut(g_runShortcut, folder + L"\\TbfOpen.exe", kPinnedAppId, L"--run open notepad.exe");
         if (com) CoUninitialize();
         if (!made) return wprintf(L"could not make the shortcuts to ask for\n"), 4;
     }

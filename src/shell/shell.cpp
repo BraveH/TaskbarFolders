@@ -114,8 +114,9 @@ bool InstallHook() {
     return true;
 }
 
-void RemoveHook() {
-    SwapSlot(LaunchSlot(), reinterpret_cast<void*>(&LaunchHook), reinterpret_cast<void*>(g_origLaunch));
+// False if the slot no longer holds our function: something hooked it since, and still calls ours.
+bool RemoveHook() {
+    return SwapSlot(LaunchSlot(), reinterpret_cast<void*>(&LaunchHook), reinterpret_cast<void*>(g_origLaunch));
 }
 
 // Waits to be asked to leave. Also clears the crash counter once this load has proved stable.
@@ -124,7 +125,14 @@ DWORD WINAPI Watch(void*) {
         tbf::state::SetFailedLoads(g_data, 0);
         WaitForSingleObject(g_unload, INFINITE);
     }
-    RemoveHook();
+    // Leaving while another tool's hook calls into this module would crash explorer: stay until asked
+    // again with the slot back in our hands.
+    while (!RemoveHook()) {
+        tbf::Log(L"shell: staying, something else has hooked the same table entry since");
+        tbf::state::SetFailedLoads(g_data, 0);
+        ResetEvent(g_unload);
+        WaitForSingleObject(g_unload, INFINITE);
+    }
     while (InterlockedCompareExchange(&g_inFlight, 0, 0) != 0) Sleep(50);
     Sleep(500);  // let any thread that just left the hook finish returning
     tbf::panel::Stop();  // returns once the panel has released everything
@@ -166,8 +174,12 @@ void Start() {
 
     StringCchPrintfW(name, ARRAYSIZE(name), L"%s%lu", tbf::kUnloadEvent, GetCurrentProcessId());
     g_unload = CreateEventW(nullptr, TRUE, FALSE, name);
+    // One that was there already is someone else's, who could then take us out whenever they liked.
+    if (g_unload && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(g_unload);
+        g_unload = nullptr;
+    }
     if (!g_unload) return refuse(L"could not create the unload event");
-    ResetEvent(g_unload);
 
     tbf::state::SetFailedLoads(data, failed + 1);
     // The panel first: the hook only takes clicks once the panel can answer them.

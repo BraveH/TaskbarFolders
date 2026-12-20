@@ -371,8 +371,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         // Windows has been updated. The loader can work out where things are now; it takes a moment,
         // and the next click finds the folders back.
         if (tbf::SymbolDownloadAllowed()) {
-            ShellExecuteW(nullptr, nullptr, (tbf::ModuleDirectory(nullptr) + L"\\TbfLoader.exe").c_str(), L"--load",
-                          nullptr, SW_HIDE);
+            const std::wstring here = tbf::ModuleDirectory(nullptr);
+            if (!here.empty())
+                ShellExecuteW(nullptr, nullptr, (here + L"\\TbfLoader.exe").c_str(), L"--load", nullptr, SW_HIDE);
             why = L"Windows was updated: folders will be back shortly";
         } else {
             why = L"Windows was updated: install Taskbar Folders again";

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The setup program people download: puts the .NET 10 Desktop Runtime on the computer if there is
+     none (Microsoft's own installer, fetched from Microsoft and checked against the hash below; it
+     asks for an administrator), then runs the Taskbar Folders installer carried inside.
+     Built by make-installer.ps1, which passes Msi, Version, Root and License. Updates made inside the
+     app use the .msi alone.
+
+     Both packages are permanent, so that the setup program leaves no entry of its own behind: the
+     .msi appears in Installed apps as itself, with its own Uninstall, and updates replace it as
+     before. (Windows keeps a copy of the .msi in the user's package cache.) -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
+  <Bundle Name="Taskbar Folders" Manufacturer="Amro Thabet" Version="$(var.Version)"
+          UpgradeCode="5546793F-0836-44A9-AC65-7FD9860029DE" IconSourceFile="$(var.Root)\editor\app.ico"
+          AboutUrl="https://github.com/BraveH/TaskbarFolders">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="rtfLargeLicense" LicenseFile="$(var.License)"
+          SuppressOptionsUI="yes" SuppressRepair="yes" ShowVersion="yes"
+          LaunchTarget="[LocalAppDataFolder]Programs\TaskbarFolders\TbfSettings.exe" />
+    </BootstrapperApplication>
+
+    <!-- The newest version of any 10.x desktop runtime there is, or nothing. -->
+    <netfx:DotNetCoreSearch RuntimeType="desktop" Platform="x64" MajorVersion="10" Variable="DOTNETDESKTOP10" />
+
+    <Chain>
+      <!-- To move to a newer patch release: its address, size and SHA-512 from
+           https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json -->
+      <!-- Cache="remove": otherwise Burn keeps a copy of it in the machine's package cache even when
+           there is nothing to install, which downloads it and asks for an administrator. -->
+      <ExePackage Id="DotNetDesktopRuntime" DisplayName="Microsoft .NET 10 Desktop Runtime (x64)"
+                  PerMachine="yes" Permanent="yes" Vital="yes" DetectCondition="DOTNETDESKTOP10"
+                  Cache="remove" InstallArguments="/install /quiet /norestart">
+        <ExePackagePayload Name="windowsdesktop-runtime-10.0.16-win-x64.exe"
+            DownloadUrl="https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
+            Size="60025416"
+            Hash="1e4789b5cae57483bf4f2f1e8fe7580e0fec466fb440eefd39230765b2eed77f32bcbe661ca3bc68450446ffb082798c3e628a0388f53096a738a464bf13d58d" />
+        <!-- A newer 10.x is already there: nothing to do. -->
+        <ExitCode Value="1638" Behavior="success" />
+      </ExePackage>
+      <MsiPackage SourceFile="$(var.Msi)" Visible="yes" Permanent="yes" Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>

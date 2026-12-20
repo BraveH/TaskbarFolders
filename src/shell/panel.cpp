@@ -784,6 +784,8 @@ void Panel::Close(const wchar_t* reason) {
 
 // Once the closing animation has finished: hide, and give the pictures back.
 void Panel::FinishClosing() {
+    // Any program can post a timer message: not while a folder is shown, nor before there is anything.
+    if (open_ || !composition_) return;
     if (AnyButtonDown() && GetTickCount64() - closedAt_ < 2000) {
         SetTimer(window_, kHideTimer, 30, nullptr);
         return;

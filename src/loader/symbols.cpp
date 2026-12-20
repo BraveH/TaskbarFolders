@@ -104,7 +104,8 @@ bool Download(const std::wstring& url, const std::wstring& path, std::wstring& w
     parts.dwHostNameLength = ARRAYSIZE(host);
     parts.lpszUrlPath = rest;
     parts.dwUrlPathLength = ARRAYSIZE(rest);
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) return why = L"the server address is not one", false;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS)
+        return why = L"the server address is not one", false;
 
     Internet session, connection, request;
     session.handle = WinHttpOpen(L"TaskbarFolders", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
@@ -113,8 +114,7 @@ bool Download(const std::wstring& url, const std::wstring& path, std::wstring& w
     if (session.handle) connection.handle = WinHttpConnect(session.handle, host, parts.nPort, 0);
     if (connection.handle)
         request.handle = WinHttpOpenRequest(connection.handle, L"GET", rest, nullptr, WINHTTP_NO_REFERER,
-                                            WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                            parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+                                            WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     DWORD status = 0, size = sizeof(status);
     if (!request.handle ||
         !WinHttpSendRequest(request.handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
@@ -186,11 +186,8 @@ bool Publics(const Image& image, const std::wstring& dll, const std::wstring& ca
     if (GetFileAttributesW(pdb.c_str()) == INVALID_FILE_ATTRIBUTES) {
         if (!mayDownload) return why = L"its symbols are needed, and downloading them is not allowed", false;
         SHCreateDirectoryExW(nullptr, directory.c_str(), nullptr);
-        // TBF_SYMBOL_SERVER is for testing against a server of one's own.
-        wchar_t server[512] = {};
-        const DWORD length = GetEnvironmentVariableW(L"TBF_SYMBOL_SERVER", server, ARRAYSIZE(server));
-        const std::wstring from = length && length < ARRAYSIZE(server) ? server : kServer;
-        if (!Download(from + L"/" + pdbName + L"/" + key + L"/" + pdbName, pdb, why, worthRetrying)) return false;
+        if (!Download(std::wstring(kServer) + L"/" + pdbName + L"/" + key + L"/" + pdbName, pdb, why, worthRetrying))
+            return false;
     }
 
     const HANDLE session = reinterpret_cast<HANDLE>(&search);  // only tells dbghelp's sessions apart

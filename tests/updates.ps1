@@ -3,24 +3,29 @@
 #
 #   .\updates.ps1 -Installer build\setup\TaskbarFolders-1.1.0-x64.msi -Older <an installer of another version>
 #
-# The editor tested (build\editor unless -Editor says) must be older than -Installer. Needs Python.
+# It builds its own copy of the editor to test, stamped 0.0.1 so that any release is newer, with the
+# hooks a release build does not have (-p:UpdateTests=true). Needs Python and the .NET SDK.
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][string]$Older,
-    [string]$Editor = 'build\editor'
+    [Parameter(Mandatory)][string]$Older
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 function Resolve-Here([string]$path) { if ([IO.Path]::IsPathRooted($path)) { $path } else { Join-Path $root $path } }
 $Installer = Resolve-Here $Installer
 $Older = Resolve-Here $Older
-$settings = Join-Path (Resolve-Here $Editor) 'TbfSettings.exe'
-foreach ($file in $Installer, $Older, $settings) { if (-not (Test-Path $file)) { throw "missing: $file" } }
+foreach ($file in $Installer, $Older) { if (-not (Test-Path $file)) { throw "missing: $file" } }
 
 $name = Split-Path $Installer -Leaf
 if ($name -notmatch '^TaskbarFolders-(\d+\.\d+\.\d+)-x64\.msi$') { throw "$name is not named as a release names it" }
 $tag = "v$($Matches[1])"
 $work = Join-Path ([IO.Path]::GetTempPath()) "tbf-updates-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$editor = Join-Path $work 'editor'
+dotnet publish (Join-Path $root 'editor\TbfSettings.csproj') -c Release -o $editor --nologo -v quiet -p:UpdateTests=true -p:Version=0.0.1
+if ($LASTEXITCODE) { throw 'the test copy of the editor did not build' }
+$settings = Join-Path $editor 'TbfSettings.exe'
+# Signed by someone else, for the publisher test: any signed program will do.
+$signed = (Get-Command dotnet).Source
 
 # Three releases of that tag: the real installer, another version's installer under its name, and a
 # file that is no installer at all. Each with its SHA256SUMS.txt, as tools\New-Release.ps1 writes it.
@@ -28,7 +33,10 @@ function New-Release([string]$folder, [string]$from, [byte[]]$bytes) {
     New-Item -ItemType Directory -Force $folder | Out-Null
     $to = Join-Path $folder $name
     if ($from) { Copy-Item $from $to } else { [IO.File]::WriteAllBytes($to, $bytes) }
-    "$((Get-FileHash $to -Algorithm SHA256).Hash.ToLowerInvariant())  $name" | Set-Content (Join-Path $folder 'SHA256SUMS.txt') -Encoding ascii
+    # The setup program's line comes first; the update must take the installer's, by its name.
+    @("$('0' * 64)  $($name -replace '\.msi$', '-setup.exe')"
+      "$((Get-FileHash $to -Algorithm SHA256).Hash.ToLowerInvariant())  $name") |
+        Set-Content (Join-Path $folder 'SHA256SUMS.txt') -Encoding ascii
     $folder
 }
 $good = New-Release (Join-Path $work 'good') $Installer $null
@@ -81,6 +89,11 @@ try {
     Run 'another version under the name' $other 'ok' @('--update', '--download-only') 1 'the installer is for version' | Out-Null
     Run 'not an installer' $junk 'ok' @('--update', '--download-only') 1 'not an installer' | Out-Null
     Run 'a copy the installer did not put there' $good 'ok' @('--update') 1 'not the installed copy' | Out-Null
+    # A signed copy takes only its own publisher's installer; ours is not signed by anyone.
+    $env:TBF_UPDATE_SIGNED_AS = $signed
+    $bad = Run 'a signed copy, an installer not its own' $good 'ok' @('--update', '--download-only') 1 'not signed by the publisher'
+    if (Get-ChildItem (Join-Path $bad 'updates') -Filter '*.msi*' -ErrorAction SilentlyContinue) { $failures++; 'FAIL a refused download was kept' }
+    Remove-Item Env:TBF_UPDATE_SIGNED_AS
 
     # What Settings says after the update's waiter opens it.
     $data = Join-Path $work 'outcome'
@@ -100,10 +113,17 @@ try {
     Run 'after an update that did' $good 'ok' @('--update-outcome') 0 "updated \| Updated to version $([regex]::Escape($version))" $data | Out-Null
     if (Get-ChildItem (Join-Path $data 'updates') -Filter '*.msi*') { $failures++; 'FAIL the installer was kept after updating' }
     Run 'nothing was installing' $good 'ok' @('--update-outcome') 0 '^none$' $data | Out-Null
+    # A marker is the user's to change: what it names is not opened or removed unless it is the log.
+    $other = Join-Path $data 'keep-me.txt'
+    Set-Content $other 'not a log'
+    @{ From = $version; To = $version; Log = $other; Started = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json |
+        Set-Content (Join-Path $data 'updates\pending.json') -Encoding utf8
+    Run 'a marker naming another file' $good 'ok' @('--update-outcome') 0 "updated \|" $data | Out-Null
+    if (-not (Test-Path $other)) { $failures++; 'FAIL a file the marker named was removed' }
 }
 finally {
     foreach ($server in $servers.Values) { Stop-Process -Id $server.Process.Id -ErrorAction SilentlyContinue }
-    Remove-Item Env:TBF_UPDATE_API, Env:TBF_UPDATE_WEB -ErrorAction SilentlyContinue
+    Remove-Item Env:TBF_UPDATE_API, Env:TBF_UPDATE_WEB, Env:TBF_UPDATE_SIGNED_AS -ErrorAction SilentlyContinue
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 ''

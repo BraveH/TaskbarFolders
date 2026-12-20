@@ -6,6 +6,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <string_view>
+
 #include "../common/run.h"
 #include "../common/util.h"
 
@@ -267,11 +269,13 @@ bool Targets::Load(const std::wstring& dataDirectory) {
     for (size_t start = 0; start < text.size();) {
         size_t end = text.find(L'\n', start);
         if (end == std::wstring::npos) end = text.size();
-        const size_t first = text.find(L'\t', start);
-        const size_t second = first < end ? text.find(L'\t', first + 1) : std::wstring::npos;
-        if (second < end)
-            links_[text.substr(start, first - start)] = {text.substr(first + 1, second - first - 1),
-                                                         text.substr(second + 1, end - second - 1)};
+        // Within the line: searching on to the end of the file would take a file without tabs ages.
+        const std::wstring_view line(text.data() + start, end - start);
+        const size_t first = line.find(L'\t');
+        const size_t second = first == std::wstring_view::npos ? first : line.find(L'\t', first + 1);
+        if (second != std::wstring_view::npos)
+            links_[std::wstring(line.substr(0, first))] = {std::wstring(line.substr(first + 1, second - first - 1)),
+                                                           std::wstring(line.substr(second + 1))};
         start = end + 1;
     }
     return true;

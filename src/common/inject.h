@@ -28,17 +28,23 @@ inline const wchar_t* Describe(Result result) {
     }
 }
 
-// The primary taskbar's process and thread, only if it really is explorer.exe.
+// The primary taskbar's process and thread, only if it really is Windows' own explorer.exe. Any
+// program can make a window of the taskbar's class, so every one is looked at.
 inline bool FindTaskbar(Taskbar& out) {
-    const HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
-    if (!tray) return false;
-    out.thread = GetWindowThreadProcessId(tray, &out.process);
-    const Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, out.process));
-    wchar_t image[MAX_PATH] = {};
-    DWORD size = ARRAYSIZE(image);
-    if (!out.thread || !process || !QueryFullProcessImageNameW(process.Get(), 0, image, &size)) return false;
-    const wchar_t* name = wcsrchr(image, L'\\');
-    return name && _wcsicmp(name + 1, L"explorer.exe") == 0;
+    wchar_t explorer[MAX_PATH] = {};
+    const UINT length = GetSystemWindowsDirectoryW(explorer, ARRAYSIZE(explorer));
+    if (!length || length >= ARRAYSIZE(explorer) || FAILED(StringCchCatW(explorer, ARRAYSIZE(explorer), L"\\explorer.exe")))
+        return false;
+    for (HWND tray = nullptr; (tray = FindWindowExW(nullptr, tray, L"Shell_TrayWnd", nullptr)) != nullptr;) {
+        out.thread = GetWindowThreadProcessId(tray, &out.process);
+        const Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, out.process));
+        wchar_t image[MAX_PATH] = {};
+        DWORD size = ARRAYSIZE(image);
+        if (out.thread && process && QueryFullProcessImageNameW(process.Get(), 0, image, &size) &&
+            _wcsicmp(image, explorer) == 0)
+            return true;
+    }
+    return false;
 }
 
 inline std::wstring NameFor(const wchar_t* prefix, DWORD process) {
@@ -64,6 +70,9 @@ inline HWND PanelOf(DWORD process) {
 // Loads the DLL through a message hook on the taskbar's thread, then removes the hook; the DLL
 // keeps itself mapped. Returns once it has said it is in, or after ten seconds.
 inline Result Load(const std::wstring& dll) {
+    // A full path or nothing: "\TbfShell.dll", which a caller's failure to find its own folder would
+    // give, names whatever is at the root of the current drive.
+    if (dll.size() < 3 || (dll[1] != L':' && dll.compare(0, 2, L"\\\\") != 0)) return Result::Refused;
     Taskbar taskbar;
     if (!FindTaskbar(taskbar)) return Result::NoTaskbar;
     if (IsLoaded(taskbar.process)) return Result::AlreadyLoaded;

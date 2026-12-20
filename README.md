@@ -12,16 +12,21 @@ which starts it and ends at once, so that nothing from starting programs stays b
 
 - Windows 11, x64. Built and run on 23H2 (build 22631). The DLLs of 24H2 and 25H2 have been checked
   for what the program needs, but it has not been run on them.
-- The [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0) (x64), for the
-  settings window. The installer asks for it if it is missing.
+- The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64), for the
+  settings window. The setup program installs it if it is missing.
 
 ## Installing
 
-Download `TaskbarFolders-<version>-x64.msi` from the
+Download `TaskbarFolders-<version>-x64-setup.exe` from the
 [releases page](https://github.com/BraveH/TaskbarFolders/releases) and run it. It installs for you
-alone, in `%LOCALAPPDATA%\Programs\TaskbarFolders`, without administrator rights. The installer is
-not code-signed, so Windows SmartScreen may stop it the first time (**More info**, **Run anyway**);
-the release lists its SHA-256.
+alone, in `%LOCALAPPDATA%\Programs\TaskbarFolders`, without administrator rights. If the computer
+has no .NET 10 Desktop Runtime, it first downloads Microsoft's installer for it (about 57 MB) and
+runs that, for which Windows asks an administrator. The setup program is not code-signed, so Windows
+SmartScreen may stop it the first time (**More info**, **Run anyway**); the release lists its
+SHA-256.
+
+The release also carries the plain installer, `TaskbarFolders-<version>-x64.msi`, which updates use.
+It is the same program without the .NET step, and says so if .NET is missing.
 
 There is nothing to switch on: folders work for as long as it is installed. It loads into the
 taskbar at once and at every sign-in, and after a Windows update that changes the taskbar or its
@@ -36,7 +41,9 @@ To remove it, uninstall **Taskbar Folders** in Windows' *Installed apps*. That t
 the taskbar, the panel out of explorer, and the files and sign-in entry away. Your folders stay in
 `%LOCALAPPDATA%\TaskbarFolders` for a later install; delete that directory to be rid of them.
 
-Unattended: `msiexec /i TaskbarFolders-<version>-x64.msi /qn` to install, `/x` to uninstall.
+Unattended: `TaskbarFolders-<version>-x64-setup.exe /quiet` to install (on a computer without
+.NET 10 it still needs an administrator), or with .NET already there
+`msiexec /i TaskbarFolders-<version>-x64.msi /qn`, and `/x` to uninstall.
 
 ## Building from source
 
@@ -45,10 +52,10 @@ You need:
 - Windows 11 x64.
 - Visual Studio 2022 or newer (or the Build Tools) with **Desktop development with C++**: the MSVC
   x64 compiler and a Windows SDK.
-- The [.NET SDK](https://dotnet.microsoft.com/download) 9 or newer.
+- The [.NET SDK](https://dotnet.microsoft.com/download) 10 or newer.
 - [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
   (`pwsh`).
-- For the installer only, [WiX](https://wixtoolset.org) 5 and its dialogs:
+- For the installers only, [WiX](https://wixtoolset.org) 5 and three of its extensions:
 
   ```powershell
   dotnet tool install --global wix --version 5.0.2
@@ -56,6 +63,14 @@ You need:
 
   ```powershell
   wix extension add --global WixToolset.UI.wixext/5.0.2
+  ```
+
+  ```powershell
+  wix extension add --global WixToolset.BootstrapperApplications.wixext/5.0.2
+  ```
+
+  ```powershell
+  wix extension add --global WixToolset.Netfx.wixext/5.0.2
   ```
 
 Then, in PowerShell 7:
@@ -82,7 +97,8 @@ Build the DLL, the programs, the tests and the settings window into `build\`:
 .\build.ps1 -NoInstall
 ```
 
-Make the installer, `build\setup\TaskbarFolders-<version>-x64.msi`:
+Make the installer and the setup program, `TaskbarFolders-<version>-x64.msi` and
+`TaskbarFolders-<version>-x64-setup.exe` in `build\setup\`:
 
 ```powershell
 .\installer\make-installer.ps1
@@ -192,9 +208,10 @@ says so, with an **Update** button; nothing is downloaded or installed until tha
 4. Opened again, the settings window says whether the new version is in place, or, if it is not,
    where the installer's log is, with **Try again**.
 
-This is how [PhotoCraft](https://github.com/storytold/photocraft) updates an installed copy, with
-one difference: PhotoCraft also wants the new installer signed by the same publisher, and these
-installers are not code-signed, so the checksum is the check. A copy that the installer did not put
+This is how [PhotoCraft](https://github.com/storytold/photocraft) updates an installed copy,
+including its publisher check: a copy that is code-signed installs only an installer signed by the
+same publisher. These builds are not signed yet, so until they are, the checksum is the check. A
+copy that the installer did not put
 in `%LOCALAPPDATA%\Programs\TaskbarFolders` (a build folder, for instance) opens the release's page
 instead. `tests\updates.ps1` tries all of this against a stand-in for GitHub on this computer.
 
@@ -237,7 +254,7 @@ you choose to install, nothing here goes on the network.
 | `tests\run-leaktests.ps1` | the leak matrix, canaries included; rows run side by side, so it wants an otherwise idle computer |
 | `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
 | `tests\live-check.ps1 -Step list -Into name -Items a,b` | the right-click list on those items |
-| `tests\updates.ps1 -Installer <new msi> -Older <other msi>` | updating, against `tests\fake-github.py` on this computer: what is downloaded, what is refused and what the window says after; installs nothing |
+| `tests\updates.ps1 -Installer <new msi> -Older <other msi>` | updating, against `tests\fake-github.py` on this computer: what is downloaded, what is refused and what the window says after; installs nothing. It builds its own test copy of the settings window |
 
 The leak matrix is the gate for anything that goes into explorer: every run must pass, and each
 deliberate "canary" leak must be caught. For a small change, run the rows that execute what changed
@@ -251,15 +268,19 @@ and their canaries (`-Only pins,canary-pins`); before a release, run them all.
 ## Releasing
 
 Set the version in `VERSION` (the settings window, the installer and the tag all come from it),
-build, run the leak matrix, then `tools\New-Release.ps1`. It makes the installer and its checksum
-from `build\` and prints the commands that publish them. Do not rebuild between the matrix and the
+build, run the leak matrix, then `tools\New-Release.ps1`. It makes the setup program, the installer
+and their checksums from `build\` and prints the commands that publish them. Do not rebuild between the matrix and the
 release: a rebuild makes different binaries. To build again and still release the ones tested, keep
 `TbfShell.dll`, `TbfLoader.exe` and `TbfOpen.exe` somewhere and pass that folder as `-From`.
 
 Installed copies update themselves from what the release carries, so keep its shape: the tag
-`v<version>`, and the two files named as `New-Release.ps1` names them, `TaskbarFolders-<version>-x64.msi`
-and `SHA256SUMS.txt`. A release without them is offered as a page, not installed. The installer's
+`v<version>`, and the files named as `New-Release.ps1` names them, of which updates need
+`TaskbarFolders-<version>-x64.msi` and `SHA256SUMS.txt`. A release without them is offered as a page, not installed. The installer's
 `UpgradeCode` must never change: the settings window checks a download for it.
+
+## Security
+
+What the program touches, what it trusts and how to report a problem: see [SECURITY.md](SECURITY.md).
 
 ## Licence
 

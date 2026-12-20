@@ -11,9 +11,9 @@
 //      restart, and opens Settings again when it is done, whether it worked or not. The installer
 //      closes Settings and the helpers itself, takes the panel out of Explorer and puts it back.
 //   4. Settings, opened again, compares its version with what was being installed and says which.
-// Unlike PhotoCraft, which wants the new installer signed by the publisher of the running copy, these
-// installers are not code-signed, so the checksum is the check. A copy that is not the installed one
-// (a build folder, tests) offers the release's page instead.
+// As PhotoCraft does, a code-signed copy also wants the new installer signed by the same publisher;
+// while the builds are unsigned the checksum is the check. A copy that is not the installed one (a
+// build folder, tests) offers the release's page instead.
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -52,14 +52,24 @@ public static partial class Updates
     public static Version Current { get; } =
         Parse(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0") ?? new Version(0, 0, 0);
 
-    // For tries against a server of one's own.
-    static string Api => Environment.GetEnvironmentVariable("TBF_UPDATE_API") ?? "https://api.github.com";
-    static string Web => Environment.GetEnvironmentVariable("TBF_UPDATE_WEB") ?? "https://github.com";
+    // Only a build for tests\updates.ps1 can be told to ask a stand-in, or to pretend about itself. In
+    // every other build these are fixed: an environment variable must not choose what gets installed.
+    // (The prefix is written only here, so that tools\New-Release.ps1 can tell the two builds apart.)
+#if UPDATE_TESTS
+    static string? ForTests(string setting) =>
+        Environment.GetEnvironmentVariable("TBF_UPDATE_" + setting) is { Length: > 0 } value ? value : null;
+#else
+    static string? ForTests(string setting) => null;
+#endif
+    static string Api => ForTests("API") ?? "https://api.github.com";
+    static string Web => ForTests("WEB") ?? "https://github.com";
 
-    [GeneratedRegex(@"^v?\d{1,5}(\.\d{1,5}){1,3}$")]
+    // [0-9] and \z, not \d and $: those let through other scripts' digits and a last line break, and a
+    // tag goes into an address and into file names.
+    [GeneratedRegex(@"^v?[0-9]{1,5}(\.[0-9]{1,5}){1,3}\z")]
     private static partial Regex TagShape();
 
-    [GeneratedRegex(@"^[0-9a-f]{64}$")]
+    [GeneratedRegex(@"^[0-9a-f]{64}\z")]
     private static partial Regex Sha256Shape();
 
     static Version? Parse(string tag) =>
@@ -85,7 +95,7 @@ public static partial class Updates
         try
         {
             using var handler = new HttpClientHandler { AllowAutoRedirect = false };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 4 << 20 };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("TaskbarFolders");
 
             // Asking with what was heard last time costs nothing against GitHub's limit when nothing changed.
@@ -167,7 +177,7 @@ public static partial class Updates
     // This copy is the one the installer put there, and Windows Installer knows of it. A build folder or
     // a test run gets the release's page instead.
     public static bool CanUpdateItself =>
-        Environment.GetEnvironmentVariable("TBF_UPDATE_FOLDER") is { } pretend  // tests: be the copy in that folder
+        ForTests("FOLDER") is { } pretend  // tests: be the copy in that folder
             ? SameFolder(AppContext.BaseDirectory, pretend) && Package.Installed()
             : SameFolder(AppContext.BaseDirectory, InstalledFolder) && Package.Installed();
 
@@ -183,7 +193,8 @@ public static partial class Updates
         // Release files are sent on from github.com to its file host: redirects are followed here, never
         // from https to http (.NET refuses that).
         var handler = new HttpClientHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 5 };
-        var client = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromMinutes(5) };
+        // The limit is for what is read whole, the checksum list; the installer is streamed and counted.
+        var client = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromMinutes(5), MaxResponseContentBufferSize = 1 << 20 };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"TaskbarFolders/{Current}");
         return client;
     }
@@ -209,6 +220,7 @@ public static partial class Updates
             if (File.Exists(file) && await Sha256Of(file, cancel) == expected)
             {
                 Package.Check(file, version);
+                CheckPublisher(file);
                 return file;
             }
 
@@ -234,7 +246,9 @@ public static partial class Updates
             if (await Sha256Of(part, cancel) != expected)
                 throw new Failed("the download does not match the checksum the release publishes, so it was not installed");
             Package.Check(part, version);
-            File.Move(part, file, overwrite: true);
+            File.Move(part, file, overwrite: true);  // under its own name before its signature is read
+            try { CheckPublisher(file); }
+            catch { TryDelete(file); throw; }
             return file;
         }
         catch (Exception e) when (e is HttpRequestException or IOException or UnauthorizedAccessException
@@ -274,9 +288,24 @@ public static partial class Updates
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancel));
     }
 
+    // PhotoCraft's rule: a signed copy takes only an installer signed by the same publisher. A checksum
+    // from the release proves the file is the one on the release, not who made the release. While these
+    // builds are unsigned there is no publisher to compare with, and the checksum is the only check.
+    static void CheckPublisher(string msi)
+    {
+        var running = ForTests("SIGNED_AS") ?? Environment.ProcessPath!;
+        if (Signature.Publisher(running) is not { } mine) return;
+        if (Signature.Publisher(msi) != mine)
+            throw new Failed("the installer is not signed by the publisher of this copy, so it was not installed");
+    }
+
     // ---- installing it ----------------------------------------------------------------------
 
-    sealed record Pending(string From, string To, string Log, DateTime Started);
+    // Where the installer writes its log. Worked out from the version, never read from a file.
+    static string LogFile(string dataDirectory, string version) =>
+        Path.Combine(dataDirectory, "updates", $"install-{version.TrimStart('v')}.log");
+
+    sealed record Pending(string From, string To, DateTime Started);
 
     static string Marker(string dataDirectory) => Path.Combine(dataDirectory, "updates", "pending.json");
 
@@ -285,8 +314,8 @@ public static partial class Updates
     public static void Install(Store store, string msi, Result release)
     {
         var folder = Path.GetDirectoryName(msi)!;
-        var log = Path.Combine(folder, $"install-{release.Version}.log");
-        Write(Marker(store.Directory), new Pending(Current.ToString(3), release.Version!, log, DateTime.UtcNow));
+        var log = LogFile(store.Directory, release.Version!);
+        Write(Marker(store.Directory), new Pending(Current.ToString(3), release.Version!, DateTime.UtcNow));
 
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         var settings = Path.Combine(AppContext.BaseDirectory, "TbfSettings.exe");
@@ -296,7 +325,8 @@ public static partial class Updates
         // which only tests give) as the window that started the update, where the marker is.
         var info = new ProcessStartInfo(Path.Combine(system, "cmd.exe"))
         {
-            Arguments = "/d /s /c \"start \"\" /wait \"%TBF_MSIEXEC%\" /i \"%TBF_MSI%\" /passive /norestart /l*v \"%TBF_LOG%\"" +
+            // /d: no AutoRun. /v:off: a ! in a path stays a !, whatever the registry says.
+            Arguments = "/d /v:off /s /c \"start \"\" /wait \"%TBF_MSIEXEC%\" /i \"%TBF_MSI%\" /passive /norestart /l*v \"%TBF_LOG%\"" +
                         " & start \"\" /d \"%TBF_HOME%\" \"%TBF_SETTINGS%\" --after-update" +
                         (store.IsDefault ? "" : " --data \"%TBF_DATA%\"") + "\"",
             UseShellExecute = false,
@@ -334,15 +364,16 @@ public static partial class Updates
         if (pending == null || Parse(pending.To) is not { } to) { TryDelete(marker); return null; }
         if (!final && DateTime.UtcNow - pending.Started < TimeSpan.FromMinutes(15) && Current < to) return null;
         TryDelete(marker);
+        var log = LogFile(dataDirectory, pending.To);
         if (Current >= to)
         {
             // Done with: the installer and its log.
             foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(marker)!, "TaskbarFolders-*.msi*")) TryDelete(file);
-            TryDelete(pending.Log);
+            TryDelete(log);
             return new(true, $"Updated to version {Current.ToString(3)}.", null);
         }
         return new(false, $"Version {pending.To} did not install, and {Current.ToString(3)} is still in place.",
-                   File.Exists(pending.Log) ? pending.Log : null);
+                   File.Exists(log) ? log : null);
     }
 
     static void TryDelete(string file)

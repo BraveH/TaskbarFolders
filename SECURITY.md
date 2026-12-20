@@ -1,0 +1,63 @@
+# Security
+
+## Reporting a problem
+
+Use **Report a vulnerability** on the repository's
+[Security tab](https://github.com/BraveH/TaskbarFolders/security). If that button is not there, open
+an issue asking for a private way to send details, and put no details in it. Fixes go into a new
+release; only the latest release is supported.
+
+## What the program does on your computer
+
+It installs for one user, without administrator rights, into
+`%LOCALAPPDATA%\Programs\TaskbarFolders`.
+
+- `TbfLoader.exe` runs at sign-in and loads `TbfShell.dll` into File Explorer with the documented
+  `SetWindowsHookEx` function, then exits.
+- The DLL changes one entry in one table inside `Taskbar.dll`, in memory only, so that clicking a
+  folder's pin opens the folder. No Windows file is changed. It refuses if the entry is not what it
+  expects, and stops loading after three crashes in a row.
+- Explorer draws the panel and makes the pins, so Windows does not ask you to confirm each pin.
+  Explorer is asked to pin only shortcuts that open one of your folders.
+- There is no background service, no driver and no telemetry.
+
+Security software may flag a program that loads a DLL into Explorer. That is what this one does, in
+the way described here; all of it is in this repository.
+
+## What goes on the network
+
+| When | To | What |
+|---|---|---|
+| the settings window opens (can be switched off) | `api.github.com`, `github.com` | asks for the latest release |
+| you click **Update** | `github.com` and the download servers it redirects to | the installer and its checksum |
+| after a Windows update changes the taskbar | `msdl.microsoft.com` and the storage it redirects to | Microsoft's public symbol files |
+| the setup program finds no .NET 10 | `builds.dotnet.microsoft.com` | Microsoft's .NET installer |
+
+All of it is HTTPS. Nothing about you or your folders is sent.
+
+## How downloads are checked
+
+- **Updates:** the installer must match the SHA-256 the release publishes and be a Taskbar Folders
+  installer of that version. A code-signed copy also requires the same publisher's signature.
+- **.NET:** the setup program carries the SHA-512 of the Microsoft installer it fetches.
+- **Symbols:** only a file that matches the Windows DLL on your computer exactly is read.
+
+## What it trusts, and its limits
+
+- The program runs with your rights and reads its folders from your own `%LOCALAPPDATA%`. A program
+  already running as you could change those files, including what a folder item starts. It could
+  also do anything else you can, so Taskbar Folders does not try to defend against it. An item set
+  to run as administrator still shows Windows' own prompt, which names the program.
+- A sandboxed program on the computer could stop the panel from loading. It cannot make it do
+  anything.
+- **The releases are not code-signed yet.** The checksum shows that a file is the one in the
+  release, not who built it. If the GitHub account that publishes releases were taken over, the
+  checksum would not help.
+- It has not had an independent security audit.
+
+## How the binaries are built
+
+The DLL, the loader and the pin program (the native code) have Control Flow Guard,
+exception-handling continuation checks, CET shadow stack compatibility and address randomisation,
+and load the DLLs they depend on only from System32. Anything that runs inside Explorer also has to
+pass a leak test matrix before release.

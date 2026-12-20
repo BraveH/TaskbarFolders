@@ -1,4 +1,5 @@
-# Builds TaskbarFolders-<version>-x64.msi with WiX from binaries already built (and leak tested).
+# Builds TaskbarFolders-<version>-x64.msi with WiX from binaries already built (and leak tested), and
+# TaskbarFolders-<version>-x64-setup.exe around it, which installs .NET first where it is missing.
 #
 #   .\make-installer.ps1                            from build\
 #   .\make-installer.ps1 -From build\bank\<hash>    with the DLL, loader and stub kept from a build
@@ -6,6 +7,8 @@
 # Needs WiX 5 and its dialogs, installed once:
 #   dotnet tool install --global wix --version 5.0.2
 #   wix extension add --global WixToolset.UI.wixext/5.0.2
+#   wix extension add --global WixToolset.BootstrapperApplications.wixext/5.0.2
+#   wix extension add --global WixToolset.Netfx.wixext/5.0.2
 param([string]$From = 'build')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -63,3 +66,10 @@ $msi = Join-Path $output "TaskbarFolders-$version-x64.msi"
     -d "Source=$stage" -d "Version=$version" -d "Root=$root" -d "License=$license" -o $msi
 if ($LASTEXITCODE -ne 0) { throw "WiX failed ($LASTEXITCODE)" }
 "$msi  ($([math]::Round((Get-Item $msi).Length / 1KB)) KB)"
+
+$setup = Join-Path $output "TaskbarFolders-$version-x64-setup.exe"
+& $wix build (Join-Path $PSScriptRoot 'Bundle.wxs') -arch x64 -ext WixToolset.BootstrapperApplications.wixext `
+    -ext WixToolset.Netfx.wixext -pdbtype none -intermediatefolder (Join-Path $root 'build\obj\setup') `
+    -d "Msi=$msi" -d "Version=$version" -d "Root=$root" -d "License=$license" -o $setup
+if ($LASTEXITCODE -ne 0) { throw "WiX failed ($LASTEXITCODE)" }
+"$setup  ($([math]::Round((Get-Item $setup).Length / 1KB)) KB)"

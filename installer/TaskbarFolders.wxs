@@ -16,6 +16,9 @@
     <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallExecute"
                   DowngradeErrorMessage="A newer version of Taskbar Folders is already installed." />
     <Property Id="REINSTALLMODE" Value="amus" />
+    <!-- Set again after the command line: the setup program passes "muso", which would keep every
+         file of the same version. -->
+    <SetProperty Id="REINSTALLMODE" Value="amus" Before="CostInitialize" Sequence="execute" Condition="NOT Installed" />
 
     <Icon Id="app.ico" SourceFile="$(var.Root)\editor\app.ico" />
     <Property Id="ARPPRODUCTICON" Value="app.ico" />
@@ -34,16 +37,17 @@
     </Property>
     <Launch Condition="Installed OR REALBUILD &gt;= 22000" Message="Taskbar Folders needs Windows 11." />
 
-    <!-- The editor is a .NET 9 program, and nothing is downloaded here. -->
-    <Property Id="DOTNETDESKTOP9" Secure="yes">
+    <!-- The editor is a .NET 10 program. The setup program (Bundle.wxs) installs the runtime first;
+         this package by itself only checks, and nothing is downloaded here. -->
+    <Property Id="DOTNETDESKTOP10" Secure="yes">
       <!-- One folder down, one per version. The file search takes the directory search's identity (it
            has none of its own), which is what makes the depth apply to the file. -->
-      <DirectorySearch Id="DesktopRuntime9" Path="[ProgramFiles64Folder]dotnet\shared\Microsoft.WindowsDesktop.App" Depth="1">
-        <FileSearch Name="PresentationFramework.dll" MinVersion="9.0.0.0" MaxVersion="9.65535.65535.65535" />
+      <DirectorySearch Id="DesktopRuntime10" Path="[ProgramFiles64Folder]dotnet\shared\Microsoft.WindowsDesktop.App" Depth="1">
+        <FileSearch Name="PresentationFramework.dll" MinVersion="10.0.0.0" MaxVersion="10.65535.65535.65535" />
       </DirectorySearch>
     </Property>
-    <Launch Condition="Installed OR DOTNETDESKTOP9"
-            Message="Taskbar Folders needs the .NET 9 Desktop Runtime (x64). Get it from https://dotnet.microsoft.com/download/dotnet/9.0 and run this again." />
+    <Launch Condition="Installed OR DOTNETDESKTOP10"
+            Message="Taskbar Folders [ProductVersion] needs the .NET 10 Desktop Runtime (x64). Run TaskbarFolders-[ProductVersion]-x64-setup.exe from https://github.com/BraveH/TaskbarFolders/releases, which installs it for you." />
     <!-- A copy put there by the earlier TaskbarFoldersSetup.exe has its own uninstaller, which would
          later take these files with it. -->
     <Property Id="EARLIERCOPY" Secure="yes">

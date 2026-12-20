@@ -6,6 +6,8 @@ running. What you had typed in the window is saved as it closes.
 
 What it does on this computer, for your account only:
 
+- Installs Microsoft's .NET 10 Desktop Runtime if this computer has none (the setup program
+  downloads it from Microsoft; Windows asks for an administrator).
 - Loads a small component into Windows Explorer, now and each time you sign in.
 - After a Windows update that changes the taskbar or its right-click list, downloads the matching
   symbol files from Microsoft, so that folders and their right-click lists keep working.

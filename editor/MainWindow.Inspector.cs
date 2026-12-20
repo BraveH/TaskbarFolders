@@ -429,7 +429,7 @@ public partial class MainWindow
         Action(Line(about), "Open the data folder", () =>
         {
             Directory.CreateDirectory(store.Directory);
-            Process.Start("explorer.exe", $"\"{store.Directory}\"");
+            OpenPage(store.Directory);  // by the shell: a bare "explorer.exe" would be looked for here first
         });
     }
 }
