@@ -1,0 +1,240 @@
+# Taskbar Folders
+
+Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel above it, in the style of
+a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
+scrollbar or pages when there is too much to fit.
+
+It runs inside File Explorer itself. There is no background program: a small loader puts one DLL
+into explorer and exits. When you choose something in a panel, explorer hands it to `TbfOpen.exe`,
+which starts it and ends at once, so that nothing from starting programs stays behind in explorer.
+
+## Requirements
+
+- Windows 11, x64. Built and run on 23H2 (build 22631). The DLLs of 24H2 and 25H2 have been checked
+  for what the program needs, but it has not been run on them.
+- The [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0) (x64), for the
+  settings window. The installer asks for it if it is missing.
+
+## Installing
+
+Download `TaskbarFolders-<version>-x64.msi` from the
+[releases page](https://github.com/BraveH/TaskbarFolders/releases) and run it. It installs for you
+alone, in `%LOCALAPPDATA%\Programs\TaskbarFolders`, without administrator rights. The installer is
+not code-signed, so Windows SmartScreen may stop it the first time (**More info**, **Run anyway**);
+the release lists its SHA-256.
+
+There is nothing to switch on: folders work for as long as it is installed. It loads into the
+taskbar at once and at every sign-in, and after a Windows update that changes the taskbar or its
+right-click list it downloads the matching symbol files from Microsoft so that both keep working.
+
+To update, run the newer installer. Nothing needs closing first: it closes the settings window,
+which saves as it goes, and takes the panel out of explorer and back in. Explorer is not restarted.
+
+To remove it, uninstall **Taskbar Folders** in Windows' *Installed apps*. That takes the folders off
+the taskbar, the panel out of explorer, and the files and sign-in entry away. Your folders stay in
+`%LOCALAPPDATA%\TaskbarFolders` for a later install; delete that directory to be rid of them.
+
+Unattended: `msiexec /i TaskbarFolders-<version>-x64.msi /qn` to install, `/x` to uninstall.
+
+## Building from source
+
+You need:
+
+- Windows 11 x64.
+- Visual Studio 2022 or newer (or the Build Tools) with **Desktop development with C++**: the MSVC
+  x64 compiler and a Windows SDK.
+- The [.NET SDK](https://dotnet.microsoft.com/download) 9 or newer.
+- [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
+  (`pwsh`).
+- For the installer only, [WiX](https://wixtoolset.org) 5 and its dialogs:
+
+  ```powershell
+  dotnet tool install --global wix --version 5.0.2
+  ```
+
+  ```powershell
+  wix extension add --global WixToolset.UI.wixext/5.0.2
+  ```
+
+Then, in PowerShell 7:
+
+```powershell
+git clone https://github.com/BraveH/TaskbarFolders.git
+```
+
+```powershell
+cd TaskbarFolders
+```
+
+Fetch the public symbols for this computer's `Taskbar.dll` from Microsoft. The build reads from them
+where the one thing it changes is. This is needed once, and again after a Windows update that
+changes that DLL:
+
+```powershell
+.\tools\Get-Symbols.ps1
+```
+
+Build the DLL, the programs, the tests and the settings window into `build\`:
+
+```powershell
+.\build.ps1 -NoInstall
+```
+
+Make the installer, `build\setup\TaskbarFolders-<version>-x64.msi`:
+
+```powershell
+.\installer\make-installer.ps1
+```
+
+Without `-NoInstall`, `build.ps1` also copies the product to `dist\`, to run it from there:
+`dist\TbfSettings.exe` is the settings window and `dist\TbfLoader.exe` loads the panel. A DLL that
+is loaded cannot be replaced, so run `dist\TbfLoader.exe --unload` before building again. If
+PowerShell refuses to run the scripts, `Set-ExecutionPolicy -Scope Process Bypass` allows them for
+that window. Security software sometimes removes a program moments after it is built; `build.ps1`
+says so when it happens.
+
+## Using it
+
+| To | Do |
+|---|---|
+| Make and edit folders | open **Taskbar Folders Settings** from the Start menu |
+| Add to a folder | drag programs, shortcuts, files, directories, Store apps (from the Start menu's app list) or web addresses into the window, or use **Add** |
+| Rearrange | drag tiles to reorder them, or onto a folder (in the page or the side list) to move them into it |
+| Give something a picture | drag an image onto its tile, or choose one under **Icon** |
+| Bring over App Group's groups | **Import from App Group…** (as folders of their own, or inside one folder) |
+| Put a folder on the taskbar | nothing to do: every folder at the top of the list is pinned there by itself |
+| Take one off | unpin it on the taskbar, or switch off **Show on taskbar** (it is kept, dimmed, and can be switched back on) |
+| Rename, reorder or nest folders | in the side list: right-click a folder, or drag it above, below or into another; the taskbar follows |
+
+Explorer itself makes the pins, so Windows does not ask you to confirm each one. A folder whose name or
+picture changes gets its pin replaced in place, under a new identity: Windows holds a button's name by
+its identity for as long as Explorer runs. Any change to the taskbar's pins (by this or by anything
+else) leaves a few KB behind in Explorer until it restarts; that is Windows' own code, and folders only
+change a pin when you change a folder.
+
+In the panel: click an icon to open it, click a folder to step in, the arrow at the top left (or
+Backspace) to go back, Esc or a click anywhere else to close. Arrows move, Enter opens, typing
+jumps to a name, Ctrl+Shift+Enter opens as administrator.
+
+The panel counts as part of the taskbar: while it is open an auto-hiding taskbar stays up. It is
+light or dark as Windows' taskbar is, and takes Windows' accent colour. With *Animation effects*
+switched off (Settings, *Accessibility*, *Visual effects*) nothing in it moves or fades: it opens,
+closes, steps into folders and turns pages at once.
+
+The point under the panel stays on the folder's button. When the taskbar moves it (a window opens,
+say), the point goes after it, as far as the panel's edge; the panel itself stays where it is. Finding
+the button is done from outside explorer, by `TbfOpen.exe`, which runs for as long as the panel is
+open.
+
+## How big, and what when it does not fit
+
+Set on each folder that is pinned to the taskbar; it holds for every folder opened from it.
+
+- **Size of the panel**: up to a share of the screen's width and height (the default; the shares
+  are in Settings), or at most so many rows and columns.
+- **When it doesn't all fit**: scroll, or pages. Pages turn with the mouse wheel, a touchpad swipe,
+  dragging, the dots below, the arrow keys or Page Up and Page Down.
+
+## A folder's icon
+
+On its taskbar pin and inside another folder, a folder shows a picture made from the first four
+things in it, remade whenever the settings window saves a change to them. Each folder can instead be
+set (select it, under **Icon**) to a plain folder, a picture of your own, or the initials of its
+name.
+
+## In the panel
+
+Programs behave as their taskbar buttons do, **whether or not they are pinned to the taskbar**.
+A folder never pins anything:
+
+- A bar under an icon means the program has a window open.
+- Resting the pointer on it shows its windows above it. Click one to go to it, or close it there.
+- Right-click opens the taskbar's own list for it, right on the icon: the program's tasks and
+  recent files, pin or unpin, end task, close window.
+- **Shift**+right-click opens the plain menu: open, run as administrator, open the file's location,
+  edit folders. A right-click on a folder or on the panel's background gives this menu too.
+
+The folder asks Windows the same questions the taskbar does: what each program is filed under, and
+which open windows belong to it. So a closed program's list has its recent files, and a launcher
+(Blender's, say) counts the windows of the program it starts. The list and these answers come from
+interfaces Windows does not publish. Each is asked for by its ID, and where the list's functions are
+is looked up by name for the Windows DLL on your computer (see *Windows updates*). If any of that
+does not fit, matching goes by what windows and shortcuts say of themselves and right-click gives the
+plain menu, as it also does for items that are not programs. A click on an icon always starts the
+program, even if it is already running.
+
+## If it stops
+
+There is no off switch; to stop it, uninstall it. It does stop itself in one case: if explorer ends
+shortly after the panel loads three times in a row, so that a fault can never keep Windows from
+starting properly. A folder pin then shows an ordinary menu of the folder with **Try again**, and
+the settings window shows **Repair**; both do what `TbfLoader.exe --repair` does.
+
+`TbfLoader.exe --unload` takes it out of explorer until the next sign-in or click.
+
+## Updates
+
+The settings window asks GitHub for the latest release when it opens, and on **Help › Check for
+updates**. When there is a newer one it offers that release's page; it never downloads or installs
+anything by itself. The check on opening can be switched off in Settings.
+
+## Data
+
+`%LOCALAPPDATA%\TaskbarFolders`: `config.json` (with `config.bak.json`, the one before), `icons\`,
+`pins\`, `shell.log`, `state\`, `targets.tsv` (what the taskbar files each item under), `jump\`
+(a shortcut for each program named by its path, so that the right-click list can name and pin it)
+and, after a Windows update, `offsets.txt`, `jump.txt` and the downloaded `symbols\`.
+
+## Windows updates
+
+The DLL changes one entry in one table inside Windows' `Taskbar.dll`, so it has to know where that
+is. It knows for the `Taskbar.dll` it was built on. For any other, and when a Windows update changes
+that file, `TbfLoader` fetches the DLL's public symbols from Microsoft (the installer allows this,
+and says so before installing), works the places out (`offsets.txt` in the data folder) and loads;
+it does this at sign-in or on the next click on a folder. The DLL still checks that the table holds
+what it expects, and otherwise leaves the taskbar alone.
+
+The right-click list is drawn by another DLL, `windows.internal.shell.broker.dll`, which updates
+replace on their own. Its places are built in for build 22631.6199; for any other copy `TbfLoader`
+looks each function up by its full name in that DLL's public symbols and writes `jump.txt`, which
+only `TbfOpen.exe` reads. Without it, right-click gives the plain menu and folders work as ever.
+`TbfLoader --refresh-offsets` does both by hand.
+
+This follows things that move, not things that change. An update can also change more than
+addresses; then a newer build is needed.
+
+Apart from that download and the settings window's check for a newer version, nothing here goes on
+the network.
+
+## Tests
+
+| | |
+|---|---|
+| `build\unit.exe` | configuration reading and grid layout |
+| `build\listcheck.exe` | the right-click list's places on this computer: sets each value and reads it back, showing nothing |
+| `build\render.exe <data> <appId> out.png` | draws a folder to a picture, at any scale and screen size |
+| `build\pictures.exe <dll> <data>` | what the panel shows once animations are over; also the last step of the leak matrix |
+| `tests\run-leaktests.ps1` | the leak matrix, canaries included; rows run side by side, so it wants an otherwise idle computer |
+| `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
+| `tests\live-check.ps1 -Step list -Into name -Items a,b` | the right-click list on those items |
+
+The leak matrix is the gate for anything that goes into explorer: every run must pass, and each
+deliberate "canary" leak must be caught. For a small change, run the rows that execute what changed
+and their canaries (`-Only pins,canary-pins`); before a release, run them all.
+
+## Layout
+
+`src\shell` the DLL (hook, panel, drawing) · `src\loader` · `src\open` what a pin points at ·
+`editor` the settings window · `installer` · `tests` · `tools` symbols, offsets and releases.
+
+## Releasing
+
+Set the version in `VERSION` (the settings window, the installer and the tag all come from it),
+build, run the leak matrix, then `tools\New-Release.ps1`. It makes the installer and its checksum
+from `build\` and prints the commands that publish them. Do not rebuild between the matrix and the
+release: a rebuild makes different binaries. To build again and still release the ones tested, keep
+`TbfShell.dll`, `TbfLoader.exe` and `TbfOpen.exe` somewhere and pass that folder as `-From`.
+
+## Licence
+
+MIT: see `LICENSE`.

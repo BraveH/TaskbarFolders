@@ -1,0 +1,13 @@
+Taskbar Folders adds folders you can pin to the Windows 11 taskbar. It works for as long as it is
+installed; to stop it, uninstall it.
+
+Installing or uninstalling closes the Taskbar Folders settings window and its helpers if they are
+running. What you had typed in the window is saved as it closes.
+
+What it does on this computer, for your account only:
+
+- Loads a small component into Windows Explorer, now and each time you sign in.
+- After a Windows update that changes the taskbar or its right-click list, downloads the matching
+  symbol files from Microsoft, so that folders and their right-click lists keep working.
+- The settings window asks github.com whether a newer version exists. You can switch that off in
+  its Settings; it never downloads or installs anything by itself.

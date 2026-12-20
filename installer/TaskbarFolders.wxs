@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Taskbar Folders: installs for the current user only, no administrator rights.
+     Built by installer\make-installer.ps1, which passes Source (the folder with the built files),
+     Version (the VERSION file), Root (the repository) and License (what the installer shows). -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Taskbar Folders" Manufacturer="Amro Thabet" Version="$(var.Version)"
+           UpgradeCode="F5EE001B-C44E-44F9-B0ED-A5AFDD95370D" Scope="perUser" InstallerVersion="500" Language="1033">
+    <SummaryInformation Description="Folders on the Windows 11 taskbar" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <!-- The new one goes in first and the old one is taken away after, so that an upgrade that fails
+         leaves the old one installed. (Removing it first would need it put back, and without
+         administrator rights Windows Installer cannot register it again.) The same version again
+         replaces what is there, as a rebuilt copy should: hence every file is written, whatever
+         versions say. All of them are in the product's own folder. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallExecute"
+                  DowngradeErrorMessage="A newer version of Taskbar Folders is already installed." />
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <Icon Id="app.ico" SourceFile="$(var.Root)\editor\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="app.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/BraveH/TaskbarFolders" />
+
+    <!-- The files in explorer are released by asking the DLL to leave, never by closing explorer, and
+         the product's own programs are closed here. Windows Installer has nothing to restart. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
+
+    <!-- Windows 11 only. Windows Installer's own version properties stop at Windows 8.1 (they say build
+         9600 on Windows 11), so the build is read from the registry. -->
+    <Property Id="REALBUILD" Secure="yes">
+      <RegistrySearch Id="CurrentBuild" Root="HKLM" Type="raw" Name="CurrentBuildNumber"
+                      Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" />
+    </Property>
+    <Launch Condition="Installed OR REALBUILD &gt;= 22000" Message="Taskbar Folders needs Windows 11." />
+
+    <!-- The editor is a .NET 9 program, and nothing is downloaded here. -->
+    <Property Id="DOTNETDESKTOP9" Secure="yes">
+      <!-- One folder down, one per version. The file search takes the directory search's identity (it
+           has none of its own), which is what makes the depth apply to the file. -->
+      <DirectorySearch Id="DesktopRuntime9" Path="[ProgramFiles64Folder]dotnet\shared\Microsoft.WindowsDesktop.App" Depth="1">
+        <FileSearch Name="PresentationFramework.dll" MinVersion="9.0.0.0" MaxVersion="9.65535.65535.65535" />
+      </DirectorySearch>
+    </Property>
+    <Launch Condition="Installed OR DOTNETDESKTOP9"
+            Message="Taskbar Folders needs the .NET 9 Desktop Runtime (x64). Get it from https://dotnet.microsoft.com/download/dotnet/9.0 and run this again." />
+    <!-- A copy put there by the earlier TaskbarFoldersSetup.exe has its own uninstaller, which would
+         later take these files with it. -->
+    <Property Id="EARLIERCOPY" Secure="yes">
+      <RegistrySearch Id="EarlierUninstall" Root="HKCU" Type="raw" Name="UninstallString"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C1B0E7A-5B0D-4E55-9C7C-1F5B0D5E2A41}_is1" />
+    </Property>
+    <Launch Condition="Installed OR NOT EARLIERCOPY"
+            Message="An earlier Taskbar Folders is on this computer. Uninstall it first (Settings, Apps, Installed apps); your folders are kept." />
+
+    <Property Id="HASFOLDERS" Secure="yes">
+      <DirectorySearch Id="DataDirectory" Path="[LocalAppDataFolder]TaskbarFolders">
+        <FileSearch Id="ConfigFile" Name="config.json" />
+      </DirectorySearch>
+    </Property>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="TaskbarFolders" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MenuFolder" Name="Taskbar Folders" />
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="Programs" />
+      <ComponentGroupRef Id="Settings" />
+    </Feature>
+
+    <ComponentGroup Id="Programs" Directory="INSTALLFOLDER">
+      <Component><File Source="$(var.Source)\TbfShell.dll" KeyPath="yes" /></Component>
+      <Component><File Source="$(var.Source)\TbfLoader.exe" KeyPath="yes" /></Component>
+      <Component><File Source="$(var.Source)\TbfOpen.exe" KeyPath="yes" /></Component>
+      <Files Include="$(var.Source)\editor\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="Settings">
+      <!-- Folders are on for as long as this is installed. -->
+      <Component Id="RunAtSignIn" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="TaskbarFolders"
+                       Type="string" Value="&quot;[INSTALLFOLDER]TbfLoader.exe&quot;" KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      </Component>
+      <!-- What the text shown before installing says: symbols may be fetched after a Windows update. -->
+      <Component Id="SymbolDownload" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKCU" Key="Software\TaskbarFolders" Name="SymbolDownload" Type="integer" Value="1"
+                       KeyPath="yes" />
+      </Component>
+      <Component Id="StartMenu" Directory="MenuFolder">
+        <Shortcut Id="SettingsShortcut" Name="Taskbar Folders Settings" Target="[INSTALLFOLDER]TbfSettings.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\TaskbarFolders" Name="StartMenu" Type="integer" Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Closing and unloading come before InstallValidate, which looks for files in use; the loader
+         that does them is carried inside the installer, since there may be none installed yet. -->
+    <Binary Id="Loader" SourceFile="$(var.Source)\TbfLoader.exe" />
+    <CustomAction Id="ClosePrograms" BinaryRef="Loader" ExeCommand="--close &quot;[INSTALLFOLDER]&quot;"
+                  Execute="immediate" Return="check" />
+    <CustomAction Id="UnpinFolders" Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]TbfSettings.exe&quot; --unpin-all" Execute="immediate" Return="ignore" />
+    <CustomAction Id="UnloadPanel" BinaryRef="Loader" ExeCommand="--unload" Execute="immediate" Return="check" />
+    <!-- If the change is undone, back into the taskbar. -->
+    <CustomAction Id="ReloadAfterRollback" Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]TbfLoader.exe&quot;" Execute="rollback" Return="ignore" />
+    <!-- With the repair switch rather than a plain load, so that installing again also clears the
+         crash-loop breaker. -->
+    <CustomAction Id="LoadPanel" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]TbfLoader.exe&quot; --repair"
+                  Execute="immediate" Return="ignore" />
+    <!-- Folders made before get their shortcuts pointed at this copy and are put back on the taskbar.
+         It is Explorer that pins, so this comes after loading. -->
+    <CustomAction Id="SyncTaskbar" Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]TbfSettings.exe&quot; --sync-taskbar" Execute="immediate" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <!-- The programs first, while the panel is still there for a closing settings window to talk to,
+           and before the folders are unpinned, so that no window can pin one again. -->
+      <Custom Action="ClosePrograms" Before="UnpinFolders" />
+      <!-- Only when the product is going for good: an upgrade leaves the pins where they are. -->
+      <Custom Action="UnpinFolders" Before="UnloadPanel" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="UnloadPanel" Before="InstallValidate" />
+      <Custom Action="ReloadAfterRollback" After="InstallInitialize" />
+      <Custom Action="LoadPanel" After="InstallFinalize" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="SyncTaskbar" After="LoadPanel" Condition="NOT (REMOVE=&quot;ALL&quot;) AND HASFOLDERS" />
+    </InstallExecuteSequence>
+
+    <!-- Says what will happen before it does, and offers the settings window at the end. -->
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Set up folders now" />
+    <CustomAction Id="OpenSettings" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]TbfSettings.exe&quot;"
+                  Execute="immediate" Return="asyncNoWait" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenSettings"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+  </Package>
+</Wix>

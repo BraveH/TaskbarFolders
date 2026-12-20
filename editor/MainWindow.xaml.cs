@@ -1,0 +1,700 @@
+// The editor: the folders on the left, the one shown in the middle as the tiles the panel would
+// show, and what is selected on the right. Every change is saved at once (the panel reads the file
+// again the next time it opens). The inspector and settings are in MainWindow.Inspector.cs, the
+// dragging in MainWindow.Drag.cs.
+using System.Collections.Specialized;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace TbfSettings;
+
+public partial class MainWindow : Window
+{
+    readonly Store store;
+    readonly Config config;
+    readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+    bool dirty;
+    bool filling;        // fields are being filled in, not typed into
+    bool settingsShown;
+    Node? current;       // the folder shown; null when there is none
+    INotifyCollectionChanged? watched;
+    Action? toastAction;
+    Action? undoRemove;  // puts back what was last removed
+    public bool Unattended { get; set; }  // drawing a picture of the window: touch nothing outside it
+
+    public MainWindow(Store store, Config config)
+    {
+        this.store = store;
+        this.config = config;
+        InitializeComponent();
+        foreach (var folder in config.Folders) Library.Show(store, folder);
+        Tree.ItemsSource = config.Folders;
+        saveTimer.Tick += (_, _) => Save();
+        toastTimer.Tick += (_, _) => HideToast();
+        SourceInitialized += (_, _) => Theme.TitleBar(this);
+        Closing += (_, _) =>
+        {
+            Save();
+            LeaveTaskbar();
+            // Only now: a picture of something removed is wanted back if the removal is undone.
+            Library.Tidy(store, config);
+        };
+        Loaded += async (_, _) =>
+        {
+            if (Unattended) return;
+            WatchPins();
+            async Task Start()
+            {
+                await KeepRunning(repair: false);
+                await SyncTaskbar();
+            }
+            var started = Start();
+            if (config.Settings.CheckForUpdates) await CheckForUpdates(announce: true);
+            await started;
+        };
+        KeyDown += Window_KeyDown;
+        // The taskbar may have been changed meanwhile: look again on coming back.
+        Activated += (_, _) =>
+        {
+            UpdatePin();
+            ScheduleSync();
+        };
+        if (config.Folders.Count > 0) config.Folders[0].Expanded = true;
+        OpenFolder(config.Folders.FirstOrDefault());
+    }
+
+    Node? Selected => Items.SelectedItem as Node;
+
+    // ---- saving ---------------------------------------------------------------------------
+
+    void Changed()
+    {
+        dirty = true;
+        saveTimer.Stop();
+        saveTimer.Start();
+    }
+
+    void Save()
+    {
+        saveTimer.Stop();
+        if (!dirty) return;
+        dirty = false;
+        foreach (var folder in config.Folders) FolderArt.Keep(store, folder);
+        store.Save(config);
+        // Each folder at the top has a shortcut, which follows its name and pictures; so does the pin.
+        foreach (var folder in config.Folders)
+            if (store.OnTaskbar || Pins.Written(store, folder)) Pins.Write(store, folder);
+        Pins.RemoveStale(store, config);
+        ScheduleSync();
+    }
+
+    // ---- where things are -----------------------------------------------------------------
+
+    // The list that holds a node, and the folder it belongs to (null at the top).
+    (IList<Node> list, Node? owner) HolderOf(Node node)
+    {
+        if (config.Folders.Contains(node)) return (config.Folders, null);
+        var owner = config.Everything().First(n => n.Items != null && n.Items.Contains(node));
+        return (owner.Items!, owner);
+    }
+
+    // From the root folder down to the node itself.
+    List<Node> PathTo(Node node)
+    {
+        var path = new List<Node> { node };
+        for (var owner = HolderOf(node).owner; owner != null; owner = HolderOf(owner).owner) path.Insert(0, owner);
+        return path;
+    }
+
+    Node RootOf(Node node) => PathTo(node)[0];
+    bool IsRoot(Node node) => config.Folders.Contains(node);
+
+    // ---- showing a folder -----------------------------------------------------------------
+
+    void OpenFolder(Node? folder, Node? select = null)
+    {
+        current = folder;
+        settingsShown = false;
+        SettingsPage.Visibility = Visibility.Collapsed;
+        FolderPage.Visibility = Visibility.Visible;
+        InspectorPane.Visibility = folder == null ? Visibility.Collapsed : Visibility.Visible;
+        InspectorColumn.Width = new GridLength(folder == null ? 0 : 320);
+        Header.Visibility = folder == null ? Visibility.Collapsed : Visibility.Visible;
+        DropZone.Margin = new Thickness(20, folder == null ? 20 : 0, 20, 20);
+
+        if (watched != null) watched.CollectionChanged -= ItemsChanged;
+        watched = folder?.Items;
+        if (watched != null) watched.CollectionChanged += ItemsChanged;
+
+        Items.ItemsSource = folder?.Items;
+        Items.SelectedItem = select;
+        if (folder != null)
+        {
+            SelectInTree(folder);
+            FillHeader(folder);
+        }
+        ShowInspector();
+        UpdateEmpty();
+    }
+
+    void ItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => Dispatcher.BeginInvoke(() =>
+    {
+        UpdateCount();
+        UpdateEmpty();
+    });
+
+    void SelectInTree(Node folder)
+    {
+        ItemsControl parent = Tree;
+        foreach (var node in PathTo(folder))
+        {
+            Tree.UpdateLayout();
+            if (parent.ItemContainerGenerator.ContainerFromItem(node) is not TreeViewItem container) return;
+            if (node == folder)
+            {
+                container.IsSelected = true;
+                container.BringIntoView();
+                return;
+            }
+            container.IsExpanded = true;
+            parent = container;
+        }
+    }
+
+    void FillHeader(Node folder)
+    {
+        filling = true;
+        FolderPicture.SetBinding(Image.SourceProperty, new Binding(nameof(Node.Image)) { Source = folder });
+        FolderName.Text = folder.Name;
+        filling = false;
+        UpdateCrumbs();
+        UpdateCount();
+        UpdatePin();
+    }
+
+    void UpdateCrumbs()
+    {
+        Crumbs.Children.Clear();
+        if (current == null) return;
+        var path = PathTo(current);
+        foreach (var step in path.Take(path.Count - 1))
+        {
+            var link = new Button
+            {
+                Content = step.Name, Style = (Style)FindResource("Quiet"), Padding = new Thickness(4, 0, 4, 0), MinHeight = 18,
+                FontSize = 12, Margin = new Thickness(Crumbs.Children.Count == 0 ? -5 : 0, 0, 0, 0),
+            };
+            link.SetResourceReference(ForegroundProperty, "MutedBrush");
+            link.Click += (_, _) => OpenFolder(step);
+            Crumbs.Children.Add(link);
+            var chevron = new TextBlock { Text = "\uE76C", FontSize = 9, Style = (Style)FindResource("Glyph") };
+            chevron.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            Crumbs.Children.Add(chevron);
+        }
+    }
+
+    void UpdateCount()
+    {
+        if (current == null) return;
+        int apps = current.Items!.Count(n => !n.IsFolder), folders = current.Items!.Count - apps;
+        var parts = new List<string>();
+        if (apps > 0) parts.Add(apps == 1 ? "1 item" : $"{apps} items");
+        if (folders > 0) parts.Add(folders == 1 ? "1 folder" : $"{folders} folders");
+        FolderCount.Text = parts.Count > 0 ? string.Join(" · ", parts) : "Empty";
+    }
+
+    void UpdateEmpty()
+    {
+        var none = current == null;
+        Empty.Visibility = none || current!.Items!.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyTitle.Text = none ? "Make your first folder" : "Drag apps, files or folders here";
+        EmptyNote.Text = none
+            ? "Choose “New folder”, drop apps here, or import your App Group groups."
+            : "From File Explorer, the desktop or a browser, or use Add.";
+    }
+
+    void FolderName_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (filling || current == null) return;
+        current.Name = FolderName.Text;
+        UpdateCrumbs();
+        Changed();
+    }
+
+    void Items_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!settingsShown) ShowInspector();
+    }
+
+    void Items_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (NodeAt(e.OriginalSource) is { IsFolder: true } folder) OpenFolder(folder);
+    }
+
+    void Items_KeyDown(object sender, KeyEventArgs e)
+    {
+        var control = Keyboard.Modifiers == ModifierKeys.Control;
+        if (e.Key == Key.F2 && Selected is { IsFolder: true } renamed) Rename(renamed);
+        else if (e.Key == Key.Back && current != null && HolderOf(current).owner is { } up) OpenFolder(up, current);
+        else if (Selected is not { } node) return;
+        else if (e.Key == Key.Delete) Remove(node);
+        else if (e.Key == Key.Enter && node.IsFolder) OpenFolder(node);
+        else if (e.Key == Key.Escape) Items.SelectedItem = null;
+        else if (control && e.Key is Key.Left or Key.Up) Move(node, -1);
+        else if (control && e.Key is Key.Right or Key.Down) Move(node, 1);
+        else return;
+        e.Handled = true;
+    }
+
+    void Tree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (e.NewValue is Node folder && (folder != current || settingsShown)) OpenFolder(folder);
+    }
+
+    // The folder already selected, clicked while the settings are up: back to it.
+    void Tree_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (settingsShown && NodeAt(e.OriginalSource) is { } folder) OpenFolder(folder);
+    }
+
+    void Tree_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (Tree.SelectedItem is not Node folder) return;
+        if (e.Key == Key.Delete) Remove(folder);
+        else if (e.Key == Key.F2) Rename(folder);
+        else if (e.Key == Key.Up && Keyboard.Modifiers == ModifierKeys.Control) MoveFolder(folder, -1);
+        else if (e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.Control) MoveFolder(folder, 1);
+        else return;
+        e.Handled = true;
+    }
+
+    // ---- adding ---------------------------------------------------------------------------
+
+    // Where new items go: the folder shown, or a first one.
+    Node RequireFolder()
+    {
+        if (settingsShown && current != null) OpenFolder(current);  // so that what is added is seen
+        if (current != null) return current;
+        var folder = AddRootFolder("Apps");
+        OpenFolder(folder);
+        return folder;
+    }
+
+    Node AddRootFolder(string name)
+    {
+        var folder = Node.NewFolder(AppGroupImport.Unique(name, config.Folders));
+        folder.Id = Config.NewId();
+        folder.Expanded = true;
+        Library.Show(store, folder);
+        config.Folders.Add(folder);
+        Changed();
+        return folder;
+    }
+
+    void Add(Node folder, IReadOnlyList<Node> nodes, int at = -1)
+    {
+        if (nodes.Count == 0) return;
+        foreach (var node in nodes)
+        {
+            if (at < 0 || at > folder.Items!.Count) folder.Items!.Add(node);
+            else folder.Items.Insert(at++, node);
+        }
+        folder.Expanded = true;
+        Changed();
+        if (folder != current) return;
+        Items.SelectedItem = nodes[0];
+        Items.ScrollIntoView(nodes[0]);
+    }
+
+    void NewFolder_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFolder(AddRootFolder("New folder"));
+        FolderName.Focus();
+        FolderName.SelectAll();
+    }
+
+    // ---- the menu bar ---------------------------------------------------------------------
+
+    // What Edit acts on: the item picked in the page, or else the folder shown.
+    Node? Target => settingsShown ? null : Selected ?? current;
+
+    void Menu_Opened(object sender, RoutedEventArgs e)
+    {
+        var node = Target;
+        UndoMenu.IsEnabled = undoRemove != null;
+        RemoveMenu.IsEnabled = node != null;
+        RemoveMenu.Header = node == null ? "Remove" : $"Remove {(node.IsFolder ? "folder " : "")}“{node.Name.Replace("_", "__")}”";
+        var list = node == null ? null : HolderOf(node).list;
+        EarlierMenu.IsEnabled = node != null && list!.IndexOf(node) > 0;
+        LaterMenu.IsEnabled = node != null && list!.IndexOf(node) < list.Count - 1;
+        PinMenu.IsEnabled = !settingsShown && current != null && IsRoot(current);
+        PinMenu.IsChecked = PinMenu.IsEnabled && Shown(current!);
+    }
+
+    void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        var control = Keyboard.Modifiers == ModifierKeys.Control;
+        var shift = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
+        if (shift && e.Key == Key.N) AddSubfolder();
+        else if (!control) return;
+        else if (e.Key == Key.N) NewFolder_Click(this, e);
+        else if (e.Key == Key.I) AddApp();
+        else if (e.Key == Key.O) AddFiles();
+        else if (e.Key == Key.D) AddDirectory();
+        else if (e.Key == Key.L) AddAddress();
+        else if (e.Key == Key.OemComma) Settings_Click(this, e);
+        else if (e.Key == Key.Z && Keyboard.FocusedElement is not TextBox) Undo_Click(this, e);
+        else return;
+        e.Handled = true;
+    }
+
+    void NewSubfolder_Click(object sender, RoutedEventArgs e) => AddSubfolder();
+    void AddApp_Click(object sender, RoutedEventArgs e) => AddApp();
+    void AddFiles_Click(object sender, RoutedEventArgs e) => AddFiles();
+    void AddDirectory_Click(object sender, RoutedEventArgs e) => AddDirectory();
+    void AddAddress_Click(object sender, RoutedEventArgs e) => AddAddress();
+    void Exit_Click(object sender, RoutedEventArgs e) => Close();
+    void OpenData_Click(object sender, RoutedEventArgs e) => OpenPage(store.Directory);
+    void ProjectPage_Click(object sender, RoutedEventArgs e) => OpenPage($"https://github.com/{Updates.Repository}");
+
+    void Earlier_Click(object sender, RoutedEventArgs e)
+    {
+        if (Target is { } node) Move(node, -1);
+    }
+
+    void Later_Click(object sender, RoutedEventArgs e)
+    {
+        if (Target is { } node) Move(node, 1);
+    }
+
+    void Remove_Click(object sender, RoutedEventArgs e)
+    {
+        if (Target is { } node) Remove(node);
+    }
+
+    void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        var undo = undoRemove;
+        undoRemove = null;
+        HideToast();
+        undo?.Invoke();
+    }
+
+    async void CheckNow_Click(object sender, RoutedEventArgs e)
+    {
+        await CheckForUpdates(announce: false);
+        if (settingsShown || update == null) return;
+        if (update.Kind == Updates.Kind.Newer)
+            ShowToast(Updates.Describe(update), "Download", () => OpenPage(update.Page));
+        else ShowToast(Updates.Describe(update));
+    }
+
+    void About_Click(object sender, RoutedEventArgs e) => new Notice("About",
+        $"Taskbar Folders {Updates.Current}\n\nFolders on the Windows 11 taskbar open a panel of their contents, " +
+        "and folders can hold folders.") { Owner = this }.ShowDialog();
+
+    void Add_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = AddButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Entry(string id, string glyph, string label, Action chosen)
+        {
+            var item = new MenuItem { Header = label, Icon = new TextBlock { Text = glyph, Style = (Style)FindResource("Glyph") } };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(item, id);
+            item.Click += (_, _) => chosen();
+            menu.Items.Add(item);
+        }
+        Entry("AddAppButton", "\uE71D", "Installed app…", AddApp);
+        Entry("AddFilesButton", "\uE8A5", "Programs or files…", AddFiles);
+        Entry("AddDirectoryButton", "\uE838", "Directory on disk…", AddDirectory);
+        Entry("AddAddressButton", "\uE774", "Web address…", AddAddress);
+        menu.Items.Add(new Separator());
+        Entry("AddSubfolderButton", "\uE8F4", "New subfolder", AddSubfolder);
+        menu.IsOpen = true;
+    }
+
+    void AddSubfolder()
+    {
+        var owner = RequireFolder();
+        var folder = Node.NewFolder(AppGroupImport.Unique("New folder", owner.Items!));
+        Library.Show(store, folder);
+        Add(owner, new[] { folder });
+    }
+
+    void AddFiles()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Multiselect = true,
+            DereferenceLinks = false,  // a shortcut keeps its arguments and identity
+            Filter = "Programs and shortcuts|*.exe;*.lnk;*.url;*.bat;*.cmd|All files|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        Add(RequireFolder(), dialog.FileNames.Select(path => Library.FromPath(store, path)).ToList());
+    }
+
+    void AddDirectory()
+    {
+        var dialog = new OpenFolderDialog { Multiselect = true };
+        if (dialog.ShowDialog(this) != true) return;
+        Add(RequireFolder(), dialog.FolderNames.Select(path => Library.FromPath(store, path)).ToList());
+    }
+
+    void AddApp()
+    {
+        var picker = new AppPicker { Owner = this };
+        if (picker.ShowDialog() != true) return;
+        Add(RequireFolder(), picker.Chosen.Select(app => Library.FromThing(store, new Incoming.Thing(app.Target, app.Name))).ToList());
+    }
+
+    void AddAddress()
+    {
+        var prompt = new Prompt("Add a web address", "Address", "https://") { Owner = this };
+        if (prompt.ShowDialog() != true) return;
+        var address = prompt.Value.Trim();
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri)) return;
+        Add(RequireFolder(), new[] { Library.FromThing(store, new Incoming.Thing(address, uri.Host.Length > 0 ? uri.Host : address)) });
+    }
+
+    void Import_Click(object sender, RoutedEventArgs e)
+    {
+        var groups = AppGroupImport.Read();
+        if (groups.Count == 0)
+        {
+            new Notice("Import", "No App Group groups were found in " + AppGroupImport.DataFile) { Owner = this }.ShowDialog();
+            return;
+        }
+        var dialog = new ImportDialog(groups, config.Folders) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        Node? parent = dialog.Parent_;
+        if (parent == null && dialog.NewParentName != null) parent = AddRootFolder(dialog.NewParentName);
+        Mouse.OverrideCursor = Cursors.Wait;
+        List<string> notes;
+        var before = config.Folders.Count;
+        try
+        {
+            notes = AppGroupImport.Import(store, config, dialog.Chosen, parent);
+        }
+        finally { Mouse.OverrideCursor = null; }
+        foreach (var folder in config.Folders) Library.Show(store, folder);
+        Changed();
+        Save();
+        OpenFolder(parent ?? (config.Folders.Count > before ? config.Folders[before] : current));
+        var summary = $"Imported {dialog.Chosen.Count} group(s).";
+        if (parent == null) summary += " Each new folder is added to the taskbar; switch off those you do not want there.";
+        if (notes.Count > 0) summary += "\n\n" + string.Join("\n", notes);
+        new Notice("Import", summary) { Owner = this }.ShowDialog();
+    }
+
+    // ---- moving and removing --------------------------------------------------------------
+
+    void Move(Node node, int by)
+    {
+        var (list, owner) = HolderOf(node);
+        var at = list.IndexOf(node);
+        var to = Math.Clamp(at + by, 0, list.Count - 1);
+        if (to == at) return;
+        list.RemoveAt(at);
+        list.Insert(to, node);
+        Changed();
+        if (owner == current && owner != null) Items.SelectedItem = node;
+        else if (node == current) OpenFolder(node);
+    }
+
+    void Remove(Node node)
+    {
+        var (list, owner) = HolderOf(node);
+        var at = list.IndexOf(node);
+        var pinned = owner == null && ManagesTaskbar && Pins.PinnedCopies(node).Count > 0;
+        var inside = node.IsFolder ? node.Descendants().Count() : 0;
+        var shown = current != null && PathTo(current).Contains(node);
+        list.Remove(node);
+        node.Pinned = null;  // its pin goes with it, and comes back with an undo
+        Changed();
+        if (shown) OpenFolder(owner ?? config.Folders.FirstOrDefault());
+        else ShowInspector();
+        var said = $"Removed “{node.Name}”" + (inside > 0 ? $" and the {inside} item(s) in it" : "") + ".";
+        if (pinned) said += " It comes off the taskbar too.";
+        undoRemove = () =>
+        {
+            list.Insert(Math.Min(at, list.Count), node);
+            Changed();
+            if (owner == null) OpenFolder(node);
+            else OpenFolder(owner, node);
+        };
+        ShowToast(said, "Undo", () => Undo_Click(this, new RoutedEventArgs()));
+    }
+
+    void ShowToast(string text, string? action = null, Action? clicked = null)
+    {
+        ToastText.Text = text;
+        toastAction = clicked;
+        ToastButton.Content = action;
+        ToastButton.Visibility = action == null ? Visibility.Collapsed : Visibility.Visible;
+        Toast.Visibility = Visibility.Visible;
+        toastTimer.Stop();
+        toastTimer.Start();
+    }
+
+    void HideToast()
+    {
+        toastTimer.Stop();
+        Toast.Visibility = Visibility.Collapsed;
+        toastAction = null;
+    }
+
+    void ToastAction_Click(object sender, RoutedEventArgs e)
+    {
+        var action = toastAction;
+        HideToast();
+        action?.Invoke();
+    }
+
+    // ---- the taskbar ----------------------------------------------------------------------
+
+    void UpdatePin()
+    {
+        var root = current != null && IsRoot(current);
+        PinButton.Visibility = root ? Visibility.Visible : Visibility.Collapsed;
+        if (!root) return;
+        var shown = Shown(current!);
+        PinGlyph.Text = shown ? "\uE73E" : "\uE718";
+        PinLabel.Text = shown ? "On taskbar" : "Show on taskbar";
+        PinButton.ToolTip = shown
+            ? "Click to take it off the taskbar. The folder is kept here."
+            : "Pins this folder to the taskbar.";
+    }
+
+    void Pin_Click(object sender, RoutedEventArgs e)
+    {
+        if (current != null && IsRoot(current)) SetShown(current, !Shown(current));
+    }
+
+    void PinMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (current != null && IsRoot(current)) SetShown(current, PinMenu.IsChecked);
+    }
+
+    // ---- newer versions -------------------------------------------------------------------
+
+    Updates.Result? update;  // what the last check found
+
+    async Task CheckForUpdates(bool announce)
+    {
+        update = await Updates.Check(store.Directory);
+        var newer = update.Kind == Updates.Kind.Newer;
+        UpdateBadge.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
+        if (settingsShown) ShowSettings();
+        else if (newer && announce) ShowToast(Updates.Describe(update), "Download", () => OpenPage(update.Page));
+    }
+
+    static void OpenPage(string address) => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+
+    // ---- in the taskbar --------------------------------------------------------------------
+
+    static string LoaderPath => Path.Combine(AppContext.BaseDirectory, "TbfLoader.exe");
+
+    static (int code, string output) Loader(string arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo(LoaderPath, arguments)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true,
+        })!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit(90000);
+        return (process.HasExited ? process.ExitCode : -1, output.Trim());
+    }
+
+    // Folders are on while the app is installed; there is nothing to switch. The editor makes sure
+    // of it when it opens, and says something only when they cannot run.
+    async Task KeepRunning(bool repair)
+    {
+        if (!File.Exists(LoaderPath))
+        {
+            Fault("Part of Taskbar Folders is missing. Install it again.", canRepair: false);
+            return;
+        }
+        RepairButton.IsEnabled = false;
+        var tripped = false;
+        var running = await Task.Run(() =>
+        {
+            var status = Loader("--status");
+            if (status.code == 0) return true;
+            tripped = status.output.Contains("breaker");
+            if (tripped && !repair) return false;  // only the user's say-so resets the breaker
+            Loader(repair ? "--repair" : "--load");
+            status = Loader("--status");
+            tripped = status.output.Contains("breaker");
+            return status.code == 0;
+        });
+        RepairButton.IsEnabled = true;
+        if (running) Fault(null, canRepair: false);
+        else Fault(tripped ? "Folders stopped after Windows Explorer kept closing."
+                           : "Folders are not running in the taskbar.", canRepair: true);
+    }
+
+    void Fault(string? text, bool canRepair)
+    {
+        FaultCard.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+        FaultText.Text = text ?? "";
+        RepairButton.Visibility = canRepair ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    async void Repair_Click(object sender, RoutedEventArgs e) => await KeepRunning(repair: true);
+
+    // ---- a picture of the window, for checking how it looks --------------------------------
+
+    public void ScreenshotAndClose(string path, string? folder, string? item, bool settings, string? menu, bool fault)
+    {
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = -30000;
+        Top = 0;
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        Show();
+        if (folder != null && config.Everything().FirstOrDefault(n => n.IsFolder && n.Name == folder) is { } shown)
+            OpenFolder(shown);
+        if (item != null) Items.SelectedItem = current?.Items!.FirstOrDefault(n => n.Name == item);
+        if (settings) ShowSettings();
+        if (fault) Fault("Folders stopped after Windows Explorer kept closing.", canRepair: true);
+        // A menu closes itself at once in a window that has no focus, so its popup is opened directly.
+        var opened = MenuBar.Items.OfType<MenuItem>().FirstOrDefault(m => (m.Header as string)?.Replace("_", "") == menu);
+        System.Windows.Controls.Primitives.Popup? popup = null;
+        if (opened != null)
+        {
+            UpdateLayout();
+            Menu_Opened(opened, new RoutedEventArgs());
+            popup = opened.Template.FindName("PART_Popup", opened) as System.Windows.Controls.Primitives.Popup;
+            if (popup != null) popup.IsOpen = true;
+        }
+        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+        {
+            var content = (FrameworkElement)Content;
+            var picture = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var backdrop = new DrawingVisual();
+            using (var drawing = backdrop.RenderOpen())
+                drawing.DrawRectangle(Background, null, new Rect(0, 0, content.ActualWidth, content.ActualHeight));
+            picture.Render(backdrop);
+            picture.Render(content);
+            if (opened != null && popup is { Child: FrameworkElement list })
+            {
+                var at = opened.TranslatePoint(new Point(0, opened.ActualHeight), content);
+                var over = new DrawingVisual();
+                using (var drawing = over.RenderOpen())
+                    drawing.DrawRectangle(new VisualBrush(list), null, new Rect(at, new Size(list.ActualWidth, list.ActualHeight)));
+                picture.Render(over);
+            }
+            ShellInterop.SavePng(picture, path);
+            Application.Current.Shutdown();
+        });
+    }
+}

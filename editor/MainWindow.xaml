@@ -1,0 +1,279 @@
+<Window x:Class="TbfSettings.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Taskbar Folders" Width="1140" Height="730" MinWidth="960" MinHeight="580"
+        Background="{DynamicResource WindowBrush}" Foreground="{DynamicResource TextBrush}"
+        FontFamily="{StaticResource UiFont}" FontSize="13" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <!-- an item of the folder shown -->
+    <DataTemplate x:Key="Tile">
+      <Grid Width="102" Height="96">
+        <Border x:Name="Into" CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource AccentBrush}"
+                Background="{DynamicResource AccentSoftBrush}" Visibility="Collapsed" />
+        <Border x:Name="Before" Width="3" HorizontalAlignment="Left" Margin="-5,10" CornerRadius="1.5"
+                Background="{DynamicResource AccentBrush}" Visibility="Collapsed" />
+        <Border x:Name="After" Width="3" HorizontalAlignment="Right" Margin="-5,10" CornerRadius="1.5"
+                Background="{DynamicResource AccentBrush}" Visibility="Collapsed" />
+        <StackPanel Margin="5,12,5,0">
+          <Image Source="{Binding Image}" Width="40" Height="40" RenderOptions.BitmapScalingMode="HighQuality" />
+          <TextBlock Text="{Binding Name}" TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                     FontSize="12" Margin="0,7,0,0" MaxHeight="32" LineHeight="16" LineStackingStrategy="BlockLineHeight" />
+        </StackPanel>
+        <Border x:Name="Warn" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,16,0" Background="Transparent"
+                ToolTip="{Binding Problem, StringFormat='Target {0}'}" Visibility="Collapsed">
+          <TextBlock Text="&#xE7BA;" Style="{StaticResource Glyph}" Foreground="{DynamicResource WarningBrush}" />
+        </Border>
+      </Grid>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding DropMark}" Value="into">
+          <Setter TargetName="Into" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding DropMark}" Value="before">
+          <Setter TargetName="Before" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding DropMark}" Value="after">
+          <Setter TargetName="After" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Broken}" Value="True">
+          <Setter TargetName="Warn" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+  </Window.Resources>
+
+  <DockPanel>
+  <Menu x:Name="MenuBar" DockPanel.Dock="Top" AutomationProperties.Name="Menu bar">
+    <MenuItem Header="_File" SubmenuOpened="Menu_Opened">
+      <MenuItem Header="New folder" InputGestureText="Ctrl+N" Click="NewFolder_Click" />
+      <MenuItem Header="New subfolder" InputGestureText="Ctrl+Shift+N" Click="NewSubfolder_Click" />
+      <Separator />
+      <MenuItem x:Name="PinMenu" Header="Show on taskbar" IsCheckable="True" Click="PinMenu_Click" />
+      <Separator />
+      <MenuItem Header="Import from App Group…" Click="Import_Click" />
+      <MenuItem Header="Open the data folder" Click="OpenData_Click" />
+      <Separator />
+      <MenuItem Header="Exit" InputGestureText="Alt+F4" Click="Exit_Click" />
+    </MenuItem>
+    <MenuItem Header="_Edit" SubmenuOpened="Menu_Opened">
+      <MenuItem x:Name="UndoMenu" Header="Undo remove" InputGestureText="Ctrl+Z" Click="Undo_Click" />
+      <Separator />
+      <MenuItem x:Name="EarlierMenu" Header="Move earlier" InputGestureText="Ctrl+Left" Click="Earlier_Click" />
+      <MenuItem x:Name="LaterMenu" Header="Move later" InputGestureText="Ctrl+Right" Click="Later_Click" />
+      <MenuItem x:Name="RemoveMenu" Header="Remove" InputGestureText="Del" Click="Remove_Click" />
+    </MenuItem>
+    <MenuItem Header="_Add">
+      <MenuItem Header="Installed app…" InputGestureText="Ctrl+I" Click="AddApp_Click" />
+      <MenuItem Header="Programs or files…" InputGestureText="Ctrl+O" Click="AddFiles_Click" />
+      <MenuItem Header="Directory on disk…" InputGestureText="Ctrl+D" Click="AddDirectory_Click" />
+      <MenuItem Header="Web address…" InputGestureText="Ctrl+L" Click="AddAddress_Click" />
+      <Separator />
+      <MenuItem Header="New subfolder" Click="NewSubfolder_Click" />
+    </MenuItem>
+    <MenuItem Header="_View">
+      <MenuItem Header="Settings" InputGestureText="Ctrl+," Click="Settings_Click" />
+    </MenuItem>
+    <MenuItem Header="_Help">
+      <MenuItem Header="Check for updates" Click="CheckNow_Click" />
+      <MenuItem Header="Project page on GitHub" Click="ProjectPage_Click" />
+      <Separator />
+      <MenuItem Header="About Taskbar Folders" Click="About_Click" />
+    </MenuItem>
+  </Menu>
+
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="248" />
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition x:Name="InspectorColumn" Width="320" />
+    </Grid.ColumnDefinitions>
+
+    <!-- the folders, and what is about the whole app -->
+    <Border Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="8,0,8,8">
+        <TextBlock DockPanel.Dock="Top" Text="FOLDERS" Style="{StaticResource SectionLabel}" Margin="12,16,0,8" />
+
+        <StackPanel DockPanel.Dock="Bottom">
+          <Border Height="1" Background="{DynamicResource StrokeBrush}" Margin="4,6" />
+          <Button x:Name="ImportButton" Style="{StaticResource Row}" Click="Import_Click"
+                  AutomationProperties.Name="Import from App Group">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE8B5;" Style="{StaticResource Glyph}" Width="24" />
+              <TextBlock Text="Import from App Group" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="SettingsButton" Style="{StaticResource Row}" Click="Settings_Click"
+                  AutomationProperties.Name="Settings">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE713;" Style="{StaticResource Glyph}" Width="24" />
+              <TextBlock Text="Settings" />
+              <Border x:Name="UpdateBadge" Background="{DynamicResource AccentBrush}" CornerRadius="8" Padding="6,0"
+                      Margin="8,0,0,0" Visibility="Collapsed">
+                <TextBlock Text="update" FontSize="11" Foreground="{DynamicResource OnAccentBrush}" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <!-- only when folders cannot run: there is nothing to switch on or off -->
+          <Border x:Name="FaultCard" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource WarningBrush}"
+                  BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,8,0,0" Visibility="Collapsed">
+            <StackPanel>
+              <TextBlock x:Name="FaultText" TextWrapping="Wrap" FontSize="12" />
+              <Button x:Name="RepairButton" Content="Repair" Click="Repair_Click" HorizontalAlignment="Left"
+                      Margin="0,8,0,0" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <Button x:Name="NewFolderButton" DockPanel.Dock="Bottom" Style="{StaticResource Row}" Click="NewFolder_Click"
+                AutomationProperties.Name="New folder">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" Width="24" />
+            <TextBlock Text="New folder" />
+          </StackPanel>
+        </Button>
+
+        <TreeView x:Name="Tree" BorderThickness="0" Background="Transparent" AllowDrop="True"
+                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Folders"
+                  SelectedItemChanged="Tree_SelectedItemChanged" KeyDown="Tree_KeyDown"
+                  PreviewMouseLeftButtonUp="Tree_MouseUp" PreviewMouseLeftButtonDown="Tree_MouseDown"
+                  PreviewMouseMove="Tree_MouseMove" DragOver="Tree_DragOver" Drop="Tree_Drop" DragLeave="Any_DragLeave"
+                  ContextMenuOpening="Tree_ContextMenuOpening">
+          <TreeView.ContextMenu>
+            <ContextMenu />
+          </TreeView.ContextMenu>
+          <TreeView.ItemContainerStyle>
+            <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+              <Setter Property="IsExpanded" Value="{Binding Expanded, Mode=TwoWay}" />
+              <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+            </Style>
+          </TreeView.ItemContainerStyle>
+          <TreeView.ItemTemplate>
+            <HierarchicalDataTemplate ItemsSource="{Binding Subfolders}">
+              <Grid MinWidth="160">
+                <Border x:Name="Mark" CornerRadius="6" BorderThickness="1.5" BorderBrush="Transparent" Padding="2,1">
+                  <StackPanel x:Name="Row" Orientation="Horizontal">
+                    <Image Source="{Binding Image}" Width="22" Height="22" Margin="0,0,9,0"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Border>
+                <!-- where a dragged folder would go -->
+                <Border x:Name="Above" Height="2" CornerRadius="1" VerticalAlignment="Top" Margin="0,-5,0,0"
+                        Background="{DynamicResource AccentBrush}" Visibility="Collapsed" />
+                <Border x:Name="Below" Height="2" CornerRadius="1" VerticalAlignment="Bottom" Margin="0,0,0,-5"
+                        Background="{DynamicResource AccentBrush}" Visibility="Collapsed" />
+              </Grid>
+              <HierarchicalDataTemplate.Triggers>
+                <DataTrigger Binding="{Binding DropMark}" Value="into">
+                  <Setter TargetName="Mark" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding DropMark}" Value="before">
+                  <Setter TargetName="Above" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding DropMark}" Value="after">
+                  <Setter TargetName="Below" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Off}" Value="True">
+                  <Setter TargetName="Row" Property="Opacity" Value="0.45" />
+                  <Setter TargetName="Mark" Property="ToolTip" Value="Not on the taskbar" />
+                </DataTrigger>
+              </HierarchicalDataTemplate.Triggers>
+            </HierarchicalDataTemplate>
+          </TreeView.ItemTemplate>
+        </TreeView>
+      </DockPanel>
+    </Border>
+
+    <!-- the folder shown -->
+    <DockPanel x:Name="FolderPage" Grid.Column="1">
+      <DockPanel x:Name="Header" DockPanel.Dock="Top" Margin="28,20,20,14">
+        <Image x:Name="FolderPicture" DockPanel.Dock="Left" Width="52" Height="52" Margin="0,0,16,0"
+               RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="PinButton" Click="Pin_Click" Margin="0,0,8,0">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock x:Name="PinGlyph" Text="&#xE718;" Style="{StaticResource Glyph}" Margin="0,0,8,0" />
+              <TextBlock x:Name="PinLabel" Text="Pin to taskbar" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="AddButton" Style="{StaticResource Primary}" Click="Add_Click" AutomationProperties.Name="Add">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" Margin="0,0,8,0" />
+              <TextBlock Text="Add" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+        <StackPanel VerticalAlignment="Center">
+          <StackPanel x:Name="Crumbs" Orientation="Horizontal" />
+          <StackPanel Orientation="Horizontal">
+            <TextBox x:Name="FolderName" Style="{StaticResource Title}" TextChanged="FolderName_TextChanged"
+                     KeyDown="FolderName_KeyDown" LostKeyboardFocus="FolderName_LostKeyboardFocus" MinWidth="60" MaxWidth="360" AutomationProperties.Name="Folder name" />
+            <Button x:Name="RenameButton" Style="{StaticResource Quiet}" Click="Rename_Click" Margin="6,0,0,0"
+                    Padding="6,0" ToolTip="Rename (F2)" AutomationProperties.Name="Rename">
+              <TextBlock Text="&#xE70F;" Style="{StaticResource Glyph}" Foreground="{DynamicResource MutedBrush}" />
+            </Button>
+          </StackPanel>
+          <TextBlock x:Name="FolderCount" Style="{StaticResource Muted}" />
+        </StackPanel>
+      </DockPanel>
+
+      <Border x:Name="DropZone" Margin="20,0,20,20" CornerRadius="14" Background="{DynamicResource CardBrush}"
+              BorderThickness="1" BorderBrush="{DynamicResource StrokeBrush}" AllowDrop="True"
+              DragOver="Items_DragOver" Drop="Items_Drop" DragLeave="Any_DragLeave">
+        <Grid>
+          <ListBox x:Name="Items" Padding="14" SelectionMode="Single" Background="Transparent"
+                   AutomationProperties.Name="Items"
+                   SelectionChanged="Items_SelectionChanged" MouseDoubleClick="Items_DoubleClick"
+                   PreviewKeyDown="Items_KeyDown" PreviewMouseLeftButtonDown="Items_MouseDown"
+                   PreviewMouseMove="Items_MouseMove" ItemTemplate="{StaticResource Tile}">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="3" />
+                <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+              </Style>
+            </ListBox.ItemContainerStyle>
+          </ListBox>
+          <StackPanel x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"
+                      IsHitTestVisible="False" Margin="30">
+            <TextBlock Text="&#xE896;" Style="{StaticResource Glyph}" FontSize="34" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource MutedBrush}" />
+            <TextBlock x:Name="EmptyTitle" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"
+                       Margin="0,14,0,4" TextWrapping="Wrap" TextAlignment="Center" />
+            <TextBlock x:Name="EmptyNote" Style="{StaticResource Muted}" HorizontalAlignment="Center" TextAlignment="Center" />
+          </StackPanel>
+          <Rectangle x:Name="DropRing" Margin="6" RadiusX="10" RadiusY="10" StrokeThickness="2" StrokeDashArray="4 3"
+                     Stroke="{DynamicResource AccentBrush}" Visibility="Collapsed" IsHitTestVisible="False" />
+        </Grid>
+      </Border>
+    </DockPanel>
+
+    <!-- what belongs to the whole app -->
+    <ScrollViewer x:Name="SettingsPage" Grid.Column="1" Grid.ColumnSpan="2" VerticalScrollBarVisibility="Auto"
+                  Visibility="Collapsed">
+      <StackPanel x:Name="SettingsPanel" MaxWidth="620" Margin="28,22,28,28" />
+    </ScrollViewer>
+
+    <Border x:Name="InspectorPane" Grid.Column="2" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1,0,0,0">
+      <ScrollViewer x:Name="InspectorScroll" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="Inspector" Margin="18,18,18,24" />
+      </ScrollViewer>
+    </Border>
+
+    <!-- said briefly, over the bottom of the page -->
+    <Border x:Name="Toast" Grid.Column="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="20,0,20,34"
+            Background="{DynamicResource MenuBrush}" BorderBrush="{DynamicResource StrongStrokeBrush}" BorderThickness="1"
+            CornerRadius="10" Padding="16,8,8,8" Visibility="Collapsed">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock x:Name="ToastText" VerticalAlignment="Center" MaxWidth="420" TextWrapping="Wrap" Margin="0,0,14,0" />
+        <Button x:Name="ToastButton" Click="ToastAction_Click" />
+      </StackPanel>
+    </Border>
+  </Grid>
+  </DockPanel>
+</Window>

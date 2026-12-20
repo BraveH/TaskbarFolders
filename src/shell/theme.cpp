@@ -1,0 +1,92 @@
+#include "theme.h"
+
+#pragma comment(lib, "advapi32.lib")
+
+namespace tbf {
+namespace {
+
+Theme g_colours;
+
+// Which of Windows' shades is used where.
+constexpr int kLighter = 1, kDarker = 4, kDarkest = 5;
+
+UINT32 Shade(const BYTE* palette, int index) {
+    const BYTE* at = palette + 4 * index;
+    return static_cast<UINT32>(at[0]) << 16 | static_cast<UINT32>(at[1]) << 8 | at[2];
+}
+
+// `over` laid on `under` with this much strength.
+UINT32 Mix(UINT32 under, UINT32 over, float strength) {
+    UINT32 mixed = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        const float a = static_cast<float>(under >> shift & 0xFF), b = static_cast<float>(over >> shift & 0xFF);
+        mixed |= static_cast<UINT32>(a + (b - a) * strength + 0.5f) << shift;
+    }
+    return mixed;
+}
+
+unsigned Brightness(UINT32 color) {
+    return ((color >> 16 & 0xFF) * 299 + (color >> 8 & 0xFF) * 587 + (color & 0xFF) * 114) / 1000;
+}
+
+DWORD Setting(const wchar_t* name, DWORD otherwise) {
+    DWORD value = 0, size = sizeof(value);
+    const LSTATUS read =
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", name,
+                     RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return read == ERROR_SUCCESS ? value : otherwise;
+}
+
+}  // namespace
+
+bool operator==(const Theme& a, const Theme& b) {
+    return a.body == b.body && a.edge == b.edge && a.ink == b.ink && a.accent == b.accent &&
+           a.onAccent == b.onAccent && a.mark == b.mark && a.rim == b.rim && a.line == b.line;
+}
+
+Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette) {
+    Theme theme;
+    if (light) {
+        theme.body = 0xF3F3F5;
+        theme.ink = 0x121214;
+        theme.mark = 0x7A7A82;
+        theme.rim = 0xB0B0B8;
+        theme.line = 0.10f;
+    }
+    if (palette) {
+        // As Windows does: a lighter shade on dark, a darker one on light.
+        theme.accent = Shade(palette, light ? kDarker : kLighter);
+        if (accentOnTaskbar && !light) theme.body = Shade(palette, kDarkest);
+    }
+    // The line around the bubble as it looks: the compositor draws it as a colour of its own, and the
+    // tip below is drawn with ink over the fill; they have to match.
+    theme.edge = Mix(theme.body, theme.ink, theme.line);
+    theme.onAccent = Brightness(theme.accent) > 150 ? 0x000000 : 0xFFFFFF;
+    return theme;
+}
+
+Theme SystemTheme() {
+    BYTE palette[32] = {};
+    DWORD size = sizeof(palette);
+    const bool has = RegGetValueW(HKEY_CURRENT_USER,
+                                  L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", L"AccentPalette",
+                                  RRF_RT_REG_BINARY, nullptr, palette, &size) == ERROR_SUCCESS &&
+                     size == sizeof(palette);
+    bool light = Setting(L"SystemUsesLightTheme", 0) != 0;
+#ifdef TBF_TEST
+    // For the leak test: light and dark by turns, so that every opening changes the colours.
+    static bool other = false;
+    if (GetEnvironmentVariableW(L"TBF_TEST_THEMES", nullptr, 0)) light = other = !other;
+#endif
+    return MakeTheme(light, Setting(L"ColorPrevalence", 0) != 0, has ? palette : nullptr);
+}
+
+const Theme& Colours() {
+    return g_colours;
+}
+
+void SetColours(const Theme& theme) {
+    g_colours = theme;
+}
+
+}  // namespace tbf

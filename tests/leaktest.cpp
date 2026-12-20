@@ -1,0 +1,1596 @@
+// Leak test for the code that runs inside explorer.exe.
+//
+//   leaktest.exe <dll> <data> [open/close cycles] [load/unload rounds] [--paced] [--nav] [--no-open]
+//                (--pins: ask for pins instead of opening; only the test DLL, which stops short of
+//                making them)
+//
+// <data> is a data directory made by make-testdata.ps1. The DLL is the one that goes into
+// explorer (TbfShell.dll) or the debug build with the deliberate-leak switches. The panel is
+// opened below the bottom of the screens with starting of programs turned off, so nothing shows.
+//
+// A leak is growth that keeps pace with how often the code runs. Caches and pools swell and
+// drain, so single readings mislead: each test takes many samples and compares the LOWEST
+// value reached in its first half with the lowest in its second. A leak lifts that floor.
+//   heap blocks   every allocation in every heap of the process, ours and Windows'
+//   own blocks    our C++ allocations (only the debug DLL can count these)
+//   plus private and GPU memory, handles, threads, GDI and USER objects.
+//
+// Exit codes: 0 nothing grew, 1 something grew, 3 our own code kept something, 4 the test did
+// not run as intended (the DLL did not load, or the panel did not do what was asked).
+#define NOMINMAX
+#include <windows.h>
+
+#include <objbase.h>
+#include <propkey.h>
+#include <propvarutil.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+#include <winternl.h>
+
+#include <d2d1_1.h>
+#include <d3d11.h>
+#include <dcomp.h>
+#include <dwrite.h>
+#include <dxgi1_4.h>
+#include <imm.h>
+#include <psapi.h>
+#include <tlhelp32.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <fstream>
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <vector>
+
+#pragma comment(lib, "imm32.lib")
+
+#include "../src/common/product.h"
+#include "../src/common/run.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+// Allocations still held after unloading, over those present before loading. Clean runs keep
+// fewer than 2000 (Windows' one-time caches).
+constexpr long kAfterUnloadBlocks = 4000;
+constexpr wchar_t kFolderAppId[] = L"TaskbarFolders.Folder.test";
+
+struct Options {
+    bool paced;   // wait for the panel to hide after every close, as between real clicks
+    bool nav;     // also hover, scroll, drag, step into folders and back, open menus, choose items
+    bool noOpen;  // reload test: start and stop only
+    bool launch;   // start programs for real (tests\noop.cpp) instead of the dry run
+    bool preview;  // show an item's open windows, as hovering over it does
+    bool pages;    // turn the pages of a paged folder every way there is
+    bool pins;     // ask for folders to be pinned, as the editor does
+    bool follow;   // say that the pin's button has moved, as TbfOpen.exe does while a folder is shown
+};
+
+struct Snapshot {
+    double privateMb;
+    double gpuMb;
+    double heapMb;
+    long heapBlocks;
+    long heapsSkipped;
+    long handles;
+    long threads;
+    long gdi;
+    long user;
+};
+
+struct Panel {
+    HMODULE module;
+    BOOL (*start)(const wchar_t*, BOOL, BOOL);
+    BOOL (*ready)();
+    void (*stop)();
+    unsigned long (*references)();  // graphics device references left; debug DLL only
+    long (*ownBlocks)();            // C++ blocks left; debug DLL only
+    long (*thumbnails)();           // window pictures not given back; debug DLL only
+    long (*recolours)();            // times the colours changed; debug DLL only
+    HWND window;                    // null for a control DLL, which has no panel
+};
+
+ComPtr<IDXGIAdapter3> g_adapter;
+std::wstring g_data;
+bool g_ownFailure;  // our own code failed to give something back
+unsigned long g_deviceReferences;
+long g_thumbnails;            // window pictures left after stopping
+long (*g_thumbnailsNow)();    // those registered at this moment
+long g_wrong;  // things the panel did not do as asked
+HANDLE g_launched;  // --launch: released once by every program that was started
+
+// --launch-control: the same opens and the same programs, but the host starts them itself, the
+// plainest way, and the panel only pretends to. What grows then grows without our launch code.
+HANDLE g_controlWake;
+std::wstring g_controlTargets[2];  // filled before the thread starts, then only read
+volatile int g_controlIndex;
+bool g_stillRun;  // this run is as with animation effects off (TBF_TEST_STILL)
+bool g_controlBare;  // --launch-process: CreateProcessW alone, the shell not involved
+
+DWORD WINAPI ControlLauncher(void*) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    for (;;) {
+        if (MsgWaitForMultipleObjects(1, &g_controlWake, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0) {
+            const std::wstring& target = g_controlTargets[g_controlIndex];
+            const std::wstring directory = target.substr(0, target.find_last_of(L'\\'));
+            if (g_controlBare) {
+                STARTUPINFOW startup = {sizeof(startup)};
+                PROCESS_INFORMATION process = {};
+                if (CreateProcessW(g_controlTargets[0].c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+                                   &startup, &process)) {
+                    CloseHandle(process.hThread);
+                    CloseHandle(process.hProcess);
+                }
+            } else {
+                SHELLEXECUTEINFOW info = {sizeof(info)};
+                info.fMask = SEE_MASK_NOASYNC;
+                info.lpFile = target.c_str();
+                info.lpDirectory = directory.c_str();
+                info.nShow = SW_SHOWNORMAL;
+                ShellExecuteExW(&info);
+            }
+        }
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+    }
+}
+
+DWORD g_standInThread;  // the one that owns the windows below
+
+// Windows to be found and pictured (--preview): off every monitor, without taskbar buttons, the
+// first three with the identity the test folder's items name.
+DWORD WINAPI SourceWindows(void* ready) {
+    g_standInThread = GetCurrentThreadId();
+    // These stand for other programs' windows, so nothing they do may add to what this process holds.
+    // Without this, a preview click that Windows lets bring one to the front loads Windows' text
+    // input into this process, at whatever opening that happens to be (explorer has it already).
+    ImmDisableIME(GetCurrentThreadId());
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WNDCLASSW windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcW;
+    windowClass.hInstance = GetModuleHandleW(nullptr);
+    windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_HIGHLIGHT + 1);
+    windowClass.lpszClassName = L"TaskbarFolders.LeakTest.Source";
+    RegisterClassW(&windowClass);
+    ComPtr<ITaskbarList> taskbar;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&taskbar))))
+        taskbar->HrInit();
+    // Runs side by side each look for their own: TBF_TEST_SOURCE tells them apart (make-testdata.ps1).
+    wchar_t own[64] = L"";
+    GetEnvironmentVariableW(L"TBF_TEST_SOURCE", own, ARRAYSIZE(own));
+    const std::wstring identity = std::wstring(L"TbfTest.Preview") + own;
+    for (int i = 0; i < 24; ++i) {
+        const HWND window = CreateWindowExW(WS_EX_APPWINDOW, windowClass.lpszClassName, L"Window for the leak test",
+                                            WS_OVERLAPPEDWINDOW, -20000, -20000, 640, 480, nullptr, nullptr,
+                                            windowClass.hInstance, nullptr);
+        ComPtr<IPropertyStore> store;
+        if (i < 3 && SUCCEEDED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&store)))) {
+            PROPVARIANT value;
+            if (SUCCEEDED(InitPropVariantFromString(identity.c_str(), &value))) {
+                store->SetValue(PKEY_AppUserModel_ID, value);
+                PropVariantClear(&value);
+            }
+        }
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        if (taskbar) taskbar->DeleteTab(window);
+    }
+    SetEvent(static_cast<HANDLE>(ready));
+    MSG message;
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) DispatchMessageW(&message);
+    return 0;
+}
+
+// A stand-in for the taskbar, so that opening the panel holds it up here as it does in explorer.
+DWORD WINAPI Tray(void* ready) {
+    WNDCLASSW windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcW;
+    windowClass.hInstance = GetModuleHandleW(nullptr);
+    windowClass.lpszClassName = L"Shell_TrayWnd";
+    RegisterClassW(&windowClass);
+    // Below the screens, where the tests anchor the panel; never shown.
+    CreateWindowExW(WS_EX_TOOLWINDOW, windowClass.lpszClassName, L"", WS_POPUP, GetSystemMetrics(SM_CXSCREEN) / 2,
+                    GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 4000, 100, 48,
+                    nullptr, nullptr, windowClass.hInstance, nullptr);
+    SetEvent(static_cast<HANDLE>(ready));
+    MSG message;
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) DispatchMessageW(&message);
+    return 0;
+}
+
+// What explorer already holds for itself. With these alive, the graphics libraries stay
+// loaded while our DLL comes and goes, as they do in the real host.
+struct HostGraphics {
+    ComPtr<ID3D11Device> d3d;
+    ComPtr<ID2D1Factory1> d2dFactory;
+    ComPtr<ID2D1Device> d2d;
+    ComPtr<IDWriteFactory> dwrite;
+    ComPtr<IDCompositionDesktopDevice> composition;
+
+    // With `software`, the graphics card's driver stays out of the process.
+    bool Create(bool software) {
+        ComPtr<IDXGIDevice> dxgi;
+        CO_MTA_USAGE_COOKIE cookie;  // explorer keeps COM alive for its whole life
+        return SUCCEEDED(CoIncrementMTAUsage(&cookie)) &&
+               SUCCEEDED(D3D11CreateDevice(nullptr, software ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE,
+                                           nullptr,
+                                           D3D11_CREATE_DEVICE_BGRA_SUPPORT |
+                                               (software ? D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS
+                                                         : 0),
+                                           nullptr, 0, D3D11_SDK_VERSION, &d3d, nullptr, nullptr)) &&
+               SUCCEEDED(d3d.As(&dxgi)) &&
+               SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2dFactory.GetAddressOf())) &&
+               SUCCEEDED(d2dFactory->CreateDevice(dxgi.Get(), &d2d)) &&
+               SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                             reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))) &&
+               SUCCEEDED(DCompositionCreateDevice2(d2d.Get(), IID_PPV_ARGS(&composition)));
+    }
+};
+
+// ---- heaps ----------------------------------------------------------------------------
+// Nothing called during a walk may allocate: the heap being walked is locked.
+
+struct Block {
+    const void* address;
+    DWORD size;
+};
+
+struct Totals {
+    long blocks;
+    ULONGLONG bytes;
+};
+
+using Visit = void (*)(void* context, const void* data, DWORD size);
+
+// False if Windows cannot walk that heap (some private heaps of graphics components make
+// HeapWalk fault).
+bool WalkHeap(HANDLE heap, Visit visit, void* context) {
+    bool locked = false, walked = false;
+    __try {
+        locked = HeapLock(heap) != FALSE;
+        if (locked) {
+            PROCESS_HEAP_ENTRY entry = {};
+            while (HeapWalk(heap, &entry))
+                if (entry.wFlags & PROCESS_HEAP_ENTRY_BUSY) visit(context, entry.lpData, entry.cbData);
+            walked = GetLastError() == ERROR_NO_MORE_ITEMS;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    if (locked) HeapUnlock(heap);
+    return walked;
+}
+
+void WalkHeaps(Snapshot& s) {
+    HANDLE heaps[256];
+    const DWORD count = GetProcessHeaps(ARRAYSIZE(heaps), heaps);
+    Totals all = {};
+    s.heapsSkipped = 0;
+    for (DWORD i = 0; i < count && i < ARRAYSIZE(heaps); ++i) {
+        Totals one = {};
+        const Visit add = [](void* context, const void*, DWORD size) {
+            auto* totals = static_cast<Totals*>(context);
+            ++totals->blocks;
+            totals->bytes += size;
+        };
+        if (WalkHeap(heaps[i], add, &one)) {
+            all.blocks += one.blocks;
+            all.bytes += one.bytes;
+            continue;
+        }
+        ++s.heapsSkipped;
+        // Our allocations and most of Windows' go to the process heap: blind without it.
+        if (heaps[i] == GetProcessHeap()) {
+            wprintf(L"the process heap could not be walked; the test cannot judge\n");
+            exit(4);
+        }
+    }
+    s.heapBlocks = all.blocks;
+    s.heapMb = all.bytes / 1048576.0;
+}
+
+// Remembering which blocks exist, to show afterwards what the new ones are.
+constexpr size_t kMaxBlocks = 200000;
+Block g_blocks[kMaxBlocks];
+const void* g_marked[kMaxBlocks];
+size_t g_blockCount;
+size_t g_markedCount;
+
+void ListBlocks() {
+    HANDLE heaps[256];
+    const DWORD count = GetProcessHeaps(ARRAYSIZE(heaps), heaps);
+    g_blockCount = 0;
+    for (DWORD i = 0; i < count && i < ARRAYSIZE(heaps); ++i) {
+        const size_t before = g_blockCount;
+        const Visit add = [](void*, const void* data, DWORD size) {
+            if (g_blockCount < kMaxBlocks) g_blocks[g_blockCount++] = {data, size};
+        };
+        if (!WalkHeap(heaps[i], add, nullptr)) g_blockCount = before;
+    }
+}
+
+DWORD g_markedSizes[kMaxBlocks];  // sorted
+
+// Remembers the blocks without allocating, so that marking does not change what is measured.
+void MarkBlocks() {
+    ListBlocks();
+    for (size_t i = 0; i < g_blockCount; ++i) {
+        g_marked[i] = g_blocks[i].address;
+        g_markedSizes[i] = g_blocks[i].size;
+    }
+    g_markedCount = g_blockCount;
+    std::sort(g_marked, g_marked + g_markedCount);
+    std::sort(g_markedSizes, g_markedSizes + g_markedCount);
+}
+
+// Every module seen while the DLL was loaded, since some are gone again when we look.
+std::map<ULONG_PTR, std::pair<ULONG_PTR, std::wstring>> g_modules;  // base -> end, name
+
+// To tell a step in the counts from a leak: what arrived in the process once the openings were under
+// way, and at which of them. Kept without allocating, since it is filled under the loader lock.
+struct Arrival {
+    int opening;
+    DWORD thread;  // that loaded it
+    bool front;    // a window of ours was in front just then
+    wchar_t name[64];
+};
+DWORD g_panelThread;
+Arrival g_arrivals[100];
+long g_arrivalCount;
+int g_opening;  // of the openings so far, warm-up included
+
+void RememberModules() {
+    HMODULE modules[1024];
+    DWORD bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &bytes)) return;
+    for (DWORD i = 0; i < bytes / sizeof(HMODULE) && i < ARRAYSIZE(modules); ++i) {
+        MODULEINFO info = {};
+        wchar_t name[MAX_PATH];
+        if (GetModuleInformation(GetCurrentProcess(), modules[i], &info, sizeof(info)) &&
+            GetModuleBaseNameW(GetCurrentProcess(), modules[i], name, ARRAYSIZE(name)))
+            g_modules[reinterpret_cast<ULONG_PTR>(info.lpBaseOfDll)] = {
+                reinterpret_cast<ULONG_PTR>(info.lpBaseOfDll) + info.SizeOfImage, name};
+    }
+}
+
+// Also every load as it happens: a module can come and go between two looks.
+void CALLBACK OnModule(ULONG reason, const void* data, void*) {
+    struct Loaded {  // LDR_DLL_NOTIFICATION_DATA
+        ULONG flags;
+        const UNICODE_STRING* fullName;
+        const UNICODE_STRING* baseName;
+        void* base;
+        ULONG size;
+    };
+    const auto* module = static_cast<const Loaded*>(data);
+    if (reason != 1 || !module) return;  // 1: loaded
+    g_modules[reinterpret_cast<ULONG_PTR>(module->base)] = {
+        reinterpret_cast<ULONG_PTR>(module->base) + module->size,
+        std::wstring(module->baseName->Buffer, module->baseName->Length / sizeof(wchar_t))};
+    if (g_opening < 5) return;  // the first openings load what they need
+    const long at = InterlockedIncrement(&g_arrivalCount) - 1;
+    if (at >= static_cast<long>(ARRAYSIZE(g_arrivals))) return;
+    g_arrivals[at].opening = g_opening;
+    g_arrivals[at].thread = GetCurrentThreadId();
+    DWORD front = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &front);
+    g_arrivals[at].front = front == GetCurrentProcessId();
+    wcsncpy_s(g_arrivals[at].name, module->baseName->Buffer,
+              (std::min<size_t>)(module->baseName->Length / sizeof(wchar_t), ARRAYSIZE(g_arrivals[at].name) - 1));
+}
+
+// This process's windows, top-level and message-only, with the module each one's procedure is in.
+std::map<HWND, std::wstring> OwnWindows() {
+    std::map<HWND, std::wstring> found;
+    for (const HWND parent : {HWND(nullptr), HWND_MESSAGE})
+        for (HWND window = nullptr; (window = FindWindowExW(parent, window, nullptr, nullptr)) != nullptr;) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(window, &process);
+            if (process != GetCurrentProcessId()) continue;
+            wchar_t type[128] = L"";
+            GetClassNameW(window, type, ARRAYSIZE(type));
+            const auto procedure = static_cast<ULONG_PTR>(GetClassLongPtrW(window, GCLP_WNDPROC));
+            std::wstring owner = L"?";
+            if (auto after = g_modules.upper_bound(procedure); after != g_modules.begin()) {
+                const auto& [base, module] = *--after;
+                if (procedure < module.first) owner = module.second;
+            }
+            found[window] = std::wstring(type) + L" (" + owner + L")" +
+                            (GetWindowThreadProcessId(window, nullptr) == g_panelThread ? L" on the panel's thread"
+                                                                                        : L" on another thread");
+        }
+    return found;
+}
+
+void PrintArrivals(const std::map<HWND, std::wstring>& before, int warmUp) {
+    const long count = (std::min)(g_arrivalCount, static_cast<long>(ARRAYSIZE(g_arrivals)));
+    for (long i = 0; i < count; ++i)
+        wprintf(L"  module loaded at cycle %d on %s thread, %s: %s\n", g_arrivals[i].opening - warmUp,
+                g_arrivals[i].thread == g_panelThread     ? L"the panel's"
+                : g_arrivals[i].thread == g_standInThread ? L"the stand-in windows'"
+                                                          : L"another",
+                g_arrivals[i].front ? L"our window in front" : L"nothing of ours in front", g_arrivals[i].name);
+    RememberModules();
+    for (const auto& [window, what] : OwnWindows())
+        if (!before.count(window)) wprintf(L"  window made since the fifth opening: %s\n", what.c_str());
+}
+
+void WatchModules() {
+    using Register = LONG(NTAPI*)(ULONG, void(CALLBACK*)(ULONG, const void*, void*), void*, void**);
+    const auto watch =
+        reinterpret_cast<Register>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"));
+    static void* cookie;
+    if (watch) watch(0, OnModule, nullptr, &cookie);
+}
+
+// Which modules the new blocks of one size point into (vtables, callbacks): who made them.
+void PrintPointedModules(DWORD size, size_t count) {
+    std::map<std::wstring, long> modules;
+    int looked = 0;
+    for (size_t i = 0; i < count && looked < 200; ++i) {
+        if (g_blocks[i].size != size || std::binary_search(g_marked, g_marked + g_markedCount, g_blocks[i].address))
+            continue;
+        ++looked;
+        ULONG_PTR values[64] = {};
+        SIZE_T read = 0;
+        ReadProcessMemory(GetCurrentProcess(), g_blocks[i].address, values,
+                          (std::min<SIZE_T>)(size, sizeof(values)), &read);
+        for (SIZE_T v = 0; v < read / sizeof(values[0]); ++v) {
+            auto after = g_modules.upper_bound(values[v]);
+            if (after == g_modules.begin()) continue;
+            const auto& [base, module] = *--after;
+            if (values[v] >= module.first) continue;
+            wchar_t entry[MAX_PATH];
+            swprintf_s(entry, L"%s+0x%llX", module.second.c_str(), static_cast<unsigned long long>(values[v] - base));
+            ++modules[entry];
+        }
+    }
+    if (modules.empty()) return;
+    wprintf(L"      pointers into (from %d blocks):", looked);
+    for (const auto& [name, hits] : modules)
+        if (hits > looked / 4) wprintf(L" %s(%ld)", name.c_str(), hits);
+    wprintf(L"\n");
+}
+
+// The sizes of which there are many more blocks than at MarkBlocks, with a sample of each.
+void PrintNewBlocks(long atLeast) {
+    ListBlocks();
+    std::map<DWORD, std::pair<long, const void*>> bySize;  // net growth, one of the new ones
+    const size_t now = g_blockCount;
+    for (size_t i = 0; i < now; ++i) {
+        auto& entry = bySize[g_blocks[i].size];
+        ++entry.first;
+        if (!std::binary_search(g_marked, g_marked + g_markedCount, g_blocks[i].address))
+            entry.second = g_blocks[i].address;
+    }
+    for (auto& [size, entry] : bySize) {
+        const auto marked = std::equal_range(g_markedSizes, g_markedSizes + g_markedCount, size);
+        entry.first -= static_cast<long>(marked.second - marked.first);
+    }
+    for (const auto& [size, entry] : bySize) {
+        if (entry.first < atLeast || !entry.second) continue;
+        BYTE bytes[96] = {};
+        SIZE_T read = 0;
+        ReadProcessMemory(GetCurrentProcess(), entry.second, bytes, size < sizeof(bytes) ? size : sizeof(bytes), &read);
+        wprintf(L"    %+ld blocks of %lu bytes, one reads: ", entry.first, size);
+        for (SIZE_T i = 0; i < read; ++i)
+            if (bytes[i]) wprintf(L"%c", bytes[i] >= 32 && bytes[i] < 127 ? bytes[i] : L'.');
+        wprintf(L"\n      hex:");
+        for (SIZE_T i = 0; i < read && i < 64; ++i) wprintf(L" %02x", bytes[i]);
+        wprintf(L"\n");
+        PrintPointedModules(size, now);
+        // A first value that looks like code or constant data, and where the nearest module sits.
+        ULONG_PTR first = 0;
+        if (read >= sizeof(first)) memcpy(&first, bytes, sizeof(first));
+        if (first > 0x7FF000000000ull) {
+            auto after = g_modules.upper_bound(first);
+            if (after != g_modules.begin()) {
+                const auto& [base, module] = *--after;
+                wprintf(L"      first value %llX: %s%s+0x%llX\n", static_cast<unsigned long long>(first),
+                        first < module.first ? L"" : L"beyond ", module.second.c_str(),
+                        static_cast<unsigned long long>(first - base));
+            }
+        }
+    }
+}
+
+// ---- address space --------------------------------------------------------------------
+
+// Committed private memory by what it is used for, to say what a change in "private MB" is. The
+// walk does not allocate.
+struct Memory {
+    double code, stacks, rest;  // MB: generated code; thread stacks; heaps and everything else
+};
+
+Memory PrivateMemory() {
+    Memory sums = {};
+    MEMORY_BASIC_INFORMATION region;
+    void* allocation = nullptr;
+    double pending = 0;  // of the allocation being walked, not yet known to be a stack or not
+    bool stack = false;
+    const auto close = [&] {
+        (stack ? sums.stacks : sums.rest) += pending;
+        pending = 0;
+        stack = false;
+    };
+    for (const char* at = nullptr; VirtualQuery(at, &region, sizeof(region)) == sizeof(region);
+         at = static_cast<const char*>(region.BaseAddress) + region.RegionSize) {
+        if (region.AllocationBase != allocation) {
+            close();
+            allocation = region.AllocationBase;
+        }
+        if (region.State != MEM_COMMIT || region.Type != MEM_PRIVATE) continue;
+        const double size = region.RegionSize / 1048576.0;
+        if (region.Protect & PAGE_GUARD) stack = true;
+        if (region.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            sums.code += size;
+        else
+            pending += size;
+    }
+    close();
+    return sums;
+}
+
+// Every private allocation and how much of it is committed, to compare two moments.
+struct Region {
+    const void* base;
+    SIZE_T committed;
+    DWORD protect;  // of its largest committed piece
+    SIZE_T largest;
+};
+constexpr size_t kMaxRegions = 20000;
+Region g_regionsBefore[kMaxRegions], g_regionsNow[kMaxRegions], g_regionsPrevious[kMaxRegions];
+size_t g_regionsBeforeCount, g_regionsPreviousCount;
+
+size_t ListRegions(Region* out) {
+    size_t count = 0;
+    MEMORY_BASIC_INFORMATION region;
+    for (const char* at = nullptr; VirtualQuery(at, &region, sizeof(region)) == sizeof(region);
+         at = static_cast<const char*>(region.BaseAddress) + region.RegionSize) {
+        if (region.State != MEM_COMMIT || region.Type != MEM_PRIVATE) continue;
+        if (!count || out[count - 1].base != region.AllocationBase) {
+            if (count == kMaxRegions) break;
+            out[count++] = {region.AllocationBase, 0, 0, 0};
+        }
+        Region& last = out[count - 1];
+        last.committed += region.RegionSize;
+        if (region.RegionSize > last.largest) {
+            last.largest = region.RegionSize;
+            last.protect = region.Protect;
+        }
+    }
+    return count;
+}
+
+void MarkRegions() {
+    g_regionsBeforeCount = ListRegions(g_regionsBefore);
+}
+
+// What appeared, grew, shrank or went between an earlier listing and now.
+void PrintRegionChanges(const Region* earlier, size_t earlierCount, const wchar_t* since) {
+    const size_t now = ListRegions(g_regionsNow);
+    HANDLE heaps[256];
+    const DWORD heapCount = GetProcessHeaps(ARRAYSIZE(heaps), heaps);
+    double appeared = 0, gone = 0, grown = 0, shrunk = 0;
+    std::map<std::pair<SIZE_T, DWORD>, long> byShape;  // (committed KB, protection) of the new ones, less the gone ones
+    size_t a = 0, b = 0;
+    while (a < earlierCount || b < now) {
+        const Region* before = a < earlierCount ? &earlier[a] : nullptr;
+        const Region* after = b < now ? &g_regionsNow[b] : nullptr;
+        if (before && (!after || before->base < after->base)) {
+            gone += before->committed;
+            --byShape[{before->committed / 1024, before->protect}];
+            ++a;
+        } else if (after && (!before || after->base < before->base)) {
+            appeared += after->committed;
+            ++byShape[{after->committed / 1024, after->protect}];
+            ++b;
+        } else {
+            if (after->committed > before->committed) grown += after->committed - before->committed;
+            if (after->committed < before->committed) shrunk += before->committed - after->committed;
+            if (after->committed > before->committed + (256 << 10)) {
+                bool heap = false;
+                for (DWORD i = 0; i < heapCount && i < ARRAYSIZE(heaps); ++i) heap = heap || heaps[i] == after->base;
+                wprintf(L"    grown: %p from %zu KB to %zu KB%s\n", after->base, before->committed / 1024,
+                        after->committed / 1024, heap ? L" (a heap)" : L"");
+            }
+            ++a;
+            ++b;
+        }
+    }
+    wprintf(L"  private regions since %s: appeared %.2f MB, gone %.2f MB, grown %.2f MB, shrunk %.2f MB\n", since,
+            appeared / 1048576, gone / 1048576, grown / 1048576, shrunk / 1048576);
+    for (const auto& [shape, count] : byShape)
+        if (count && (shape.first >= 64 || count > 4 || count < -4))
+            wprintf(L"    %+ld of %zu KB, protection 0x%lX\n", count, shape.first, shape.second);
+}
+
+// ---- handles --------------------------------------------------------------------------
+
+// Open handles by kernel object type, to tell what is piling up.
+std::map<std::wstring, long> HandleTypes() {
+    std::map<std::wstring, long> counts;
+    alignas(8) BYTE buffer[1024];
+    for (ULONG_PTR value = 4; value <= 0x10000; value += 4) {
+        ULONG length = 0;
+        if (NtQueryObject(reinterpret_cast<HANDLE>(value), ObjectTypeInformation, buffer, sizeof(buffer), &length) < 0)
+            continue;
+        const auto* info = reinterpret_cast<const PUBLIC_OBJECT_TYPE_INFORMATION*>(buffer);
+        ++counts[std::wstring(info->TypeName.Buffer, info->TypeName.Length / sizeof(wchar_t))];
+    }
+    return counts;
+}
+
+void PrintHandleChanges(const std::map<std::wstring, long>& before) {
+    std::map<std::wstring, long> change = HandleTypes();
+    for (const auto& [type, count] : before) change[type] -= count;
+    wprintf(L"  handle types changed since warm-up:");
+    bool any = false;
+    for (const auto& [type, count] : change) {
+        if (!count) continue;
+        wprintf(L" %+ld %s", count, type.c_str());
+        any = true;
+    }
+    wprintf(L"%s\n", any ? L"" : L" none");
+}
+
+// Handle value -> "Type name", for the object types that are safe to ask for a name.
+std::map<ULONG_PTR, std::wstring> NamedHandles() {
+    std::map<ULONG_PTR, std::wstring> names;
+    alignas(8) BYTE buffer[2048];
+    for (ULONG_PTR value = 4; value <= 0x10000; value += 4) {
+        const HANDLE handle = reinterpret_cast<HANDLE>(value);
+        ULONG length = 0;
+        if (NtQueryObject(handle, ObjectTypeInformation, buffer, sizeof(buffer), &length) < 0) continue;
+        const auto* typeInfo = reinterpret_cast<const PUBLIC_OBJECT_TYPE_INFORMATION*>(buffer);
+        const std::wstring type(typeInfo->TypeName.Buffer, typeInfo->TypeName.Length / sizeof(wchar_t));
+        if (type != L"Mutant" && type != L"Section") continue;
+        constexpr auto objectNameInformation = static_cast<OBJECT_INFORMATION_CLASS>(1);
+        if (NtQueryObject(handle, objectNameInformation, buffer, sizeof(buffer), &length) < 0) continue;
+        const auto* text = reinterpret_cast<const UNICODE_STRING*>(buffer);
+        names[value] = type + L"  " +
+                       (text->Length ? std::wstring(text->Buffer, text->Length / sizeof(wchar_t)) : L"(no name)");
+    }
+    return names;
+}
+
+void PrintNewNames(const std::map<ULONG_PTR, std::wstring>& before) {
+    std::map<std::wstring, long> added;
+    for (const auto& [handle, description] : NamedHandles())
+        if (!before.count(handle)) ++added[description];
+    for (const auto& [description, count] : added)
+        if (count > 4) wprintf(L"    new x%ld: %s\n", count, description.c_str());
+}
+
+// Threads by the module their first function is in, to tell whose a new one is.
+std::map<std::wstring, long> ThreadStarts() {
+    std::map<std::wstring, long> counts;
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return counts;
+    THREADENTRY32 entry = {sizeof(entry)};
+    for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+        if (entry.th32OwnerProcessID != GetCurrentProcessId()) continue;
+        std::wstring where = L"(cannot tell)";
+        if (const HANDLE thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID)) {
+            void* start = nullptr;
+            constexpr auto startAddress = static_cast<THREADINFOCLASS>(9);  // ThreadQuerySetWin32StartAddress
+            if (NtQueryInformationThread(thread, startAddress, &start, sizeof(start), nullptr) >= 0) {
+                HMODULE module = nullptr;
+                wchar_t path[MAX_PATH] = L"";
+                if (GetModuleHandleExW(
+                        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                        static_cast<LPCWSTR>(start), &module) &&
+                    GetModuleFileNameW(module, path, ARRAYSIZE(path)))
+                    where = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+                else
+                    where = L"code no longer loaded";
+            }
+            CloseHandle(thread);
+        }
+        ++counts[where];
+    }
+    CloseHandle(snapshot);
+    return counts;
+}
+
+void PrintThreadChanges(const std::map<std::wstring, long>& before) {
+    const std::map<std::wstring, long> now = ThreadStarts();
+    std::map<std::wstring, long> change = now;
+    for (const auto& [where, count] : before) change[where] -= count;
+    wprintf(L"  threads changed since warm-up:");
+    bool any = false;
+    for (const auto& [where, count] : change) {
+        if (!count) continue;
+        wprintf(L" %+ld in %s", count, where.c_str());
+        any = true;
+    }
+    wprintf(L"%s; now", any ? L"" : L" none");
+    for (const auto& [where, count] : now) wprintf(L" %ld in %s,", count, where.c_str());
+    wprintf(L"\n");
+}
+
+// ---- sampling and judging -------------------------------------------------------------
+
+long ThreadCount() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return -1;
+    long count = 0;
+    THREADENTRY32 entry = {sizeof(entry)};
+    for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry))
+        if (entry.th32OwnerProcessID == GetCurrentProcessId()) ++count;
+    CloseHandle(snapshot);
+    return count;
+}
+
+Snapshot Take() {
+    Snapshot s = {};
+    PROCESS_MEMORY_COUNTERS_EX memory = {};
+    memory.cb = sizeof(memory);
+    GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+    s.privateMb = memory.PrivateUsage / 1048576.0;
+    DWORD handles = 0;
+    GetProcessHandleCount(GetCurrentProcess(), &handles);
+    s.handles = static_cast<long>(handles);
+    if (g_adapter) {
+        UINT64 gpu = 0;
+        for (const auto segment : {DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL}) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
+            if (SUCCEEDED(g_adapter->QueryVideoMemoryInfo(0, segment, &info))) gpu += info.CurrentUsage;
+        }
+        s.gpuMb = gpu / 1048576.0;
+    }
+    s.gdi = static_cast<long>(GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS));
+    s.user = static_cast<long>(GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS));
+    s.threads = ThreadCount();
+    WalkHeaps(s);
+    return s;
+}
+
+void Print(const wchar_t* label, const Snapshot& s) {
+    wprintf(L"  %-20s private %7.2f MB  gpu %6.2f MB  heap %6.2f MB in %6ld (%ld skipped)  handles %4ld  threads %3ld  gdi %2ld  user %2ld\n",
+            label, s.privateMb, s.gpuMb, s.heapMb, s.heapBlocks, s.heapsSkipped, s.handles, s.threads, s.gdi, s.user);
+    fflush(stdout);
+}
+
+// The lowest value of each measure over the samples of one half.
+struct Floor {
+    Snapshot low = {};
+    bool any = false;
+    double privates[128] = {};  // every sample's private MB; not a vector, which would be in the measured heaps
+    int count = 0;
+
+    double MedianPrivate() const {
+        double sorted[ARRAYSIZE(privates)];
+        std::copy(privates, privates + count, sorted);
+        std::sort(sorted, sorted + count);
+        return count ? (sorted[(count - 1) / 2] + sorted[count / 2]) / 2 : 0;
+    }
+
+    void Add(const Snapshot& s) {
+        if (count < static_cast<int>(ARRAYSIZE(privates))) privates[count++] = s.privateMb;
+        if (!any) {
+            low = s;
+            any = true;
+            return;
+        }
+        low.privateMb = std::min(low.privateMb, s.privateMb);
+        low.gpuMb = std::min(low.gpuMb, s.gpuMb);
+        low.heapMb = std::min(low.heapMb, s.heapMb);
+        low.heapBlocks = std::min(low.heapBlocks, s.heapBlocks);
+        low.handles = std::min(low.handles, s.handles);
+        low.threads = std::min(low.threads, s.threads);
+        low.gdi = std::min(low.gdi, s.gdi);
+        low.user = std::min(low.user, s.user);
+    }
+};
+
+// `operations` is how many ran in the second half. `afterUnload` < 0: not measured.
+//
+// `privateByMedian`: compare the halves' median private memory, not their lowest. A load now and then
+// reads about 6 MB low for one sample (a large block handed back to Windows and taken again): one
+// such reading in the first half failed a flat run, and one in the second would hide real growth.
+bool Judge(const Floor& first, const Floor& second, long operations, long ownBlocks, long afterUnload,
+           bool privateByMedian = false) {
+    const double privateGrowth = privateByMedian ? second.MedianPrivate() - first.MedianPrivate()
+                                                 : second.low.privateMb - first.low.privateMb;
+    const Snapshot& a = first.low;
+    const Snapshot& b = second.low;
+    struct Check {
+        const wchar_t* name;
+        double growth;
+        double allowed;
+    };
+    std::vector<Check> checks = {
+        // One block leaked per operation would be `operations` blocks: far above this.
+        {L"heap blocks", static_cast<double>(b.heapBlocks - a.heapBlocks), 200 + 0.02 * operations},
+        {L"heap MB", b.heapMb - a.heapMb, 1.0},
+        {L"private MB", privateGrowth, 3.0},
+        {L"GPU MB", b.gpuMb - a.gpuMb, 2.0},
+        {L"handles", static_cast<double>(b.handles - a.handles), 8},
+        {L"threads", static_cast<double>(b.threads - a.threads), 2},
+        {L"GDI objects", static_cast<double>(b.gdi - a.gdi), 0},
+        {L"USER objects", static_cast<double>(b.user - a.user), 2},
+        {L"own C++ blocks (whole run)", static_cast<double>(ownBlocks), 0},
+        {L"device references left", static_cast<double>(g_deviceReferences), 0},
+        {L"window pictures left", static_cast<double>(g_thumbnails), 0},
+    };
+    if (ownBlocks > 0 || g_deviceReferences > 0 || g_thumbnails > 0) g_ownFailure = true;
+    if (afterUnload >= 0)
+        checks.push_back({L"blocks left after unloading", static_cast<double>(afterUnload), kAfterUnloadBlocks});
+    bool passed = true;
+    wprintf(L"  floor of the first half -> floor of the second (%ld operations)%s:\n", operations,
+            privateByMedian ? L", private MB by median" : L"");
+    for (const Check& check : checks) {
+        const bool ok = check.growth <= check.allowed;
+        wprintf(L"    %-28s %+10.2f  (limit %.2f)%s\n", check.name, check.growth, check.allowed, ok ? L"" : L"  <-- LEAK");
+        passed = passed && ok;
+    }
+    return passed;
+}
+
+// ---- driving the panel ----------------------------------------------------------------
+
+HWND FindPanel() {
+    for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, tbf::kPanelClass, nullptr)) != nullptr;) {
+        DWORD process = 0;
+        GetWindowThreadProcessId(window, &process);
+        if (process == GetCurrentProcessId()) return window;
+    }
+    return nullptr;
+}
+
+bool Load(const wchar_t* path, Panel& panel) {
+    panel = {};
+    panel.module = LoadLibraryW(path);
+    if (!panel.module) {
+        wprintf(L"  LoadLibrary failed (%lu)\n", GetLastError());
+        return false;
+    }
+    panel.start = reinterpret_cast<BOOL (*)(const wchar_t*, BOOL, BOOL)>(GetProcAddress(panel.module, "TbfPanelStart"));
+    panel.ready = reinterpret_cast<BOOL (*)()>(GetProcAddress(panel.module, "TbfPanelReady"));
+    panel.stop = reinterpret_cast<void (*)()>(GetProcAddress(panel.module, "TbfPanelStop"));
+    panel.references = reinterpret_cast<unsigned long (*)()>(GetProcAddress(panel.module, "TbfTestDeviceReferences"));
+    panel.ownBlocks = reinterpret_cast<long (*)()>(GetProcAddress(panel.module, "TbfTestOwnBlocks"));
+    panel.thumbnails = reinterpret_cast<long (*)()>(GetProcAddress(panel.module, "TbfTestThumbnails"));
+    panel.recolours = reinterpret_cast<long (*)()>(GetProcAddress(panel.module, "TbfTestRecolours"));
+    g_thumbnailsNow = panel.thumbnails;
+    if (!panel.start || !panel.ready || !panel.stop || !panel.start(g_data.c_str(), FALSE, !g_launched || g_controlWake)) {
+        wprintf(L"  the panel would not start\n");
+        return false;
+    }
+    // Other tests may be running beside this one: allow for a busy machine.
+    for (const ULONGLONG since = GetTickCount64(); !panel.ready() && GetTickCount64() - since < 30000;) Sleep(2);
+    if (!panel.ready()) {
+        wprintf(L"  the panel was not ready after 30 s\n");
+        return false;
+    }
+    RememberModules();
+    if (GetProcAddress(panel.module, "TbfTestIsControl")) return true;
+    // Looking through the desktop's windows can come up empty while the panels of runs beside this
+    // one are being destroyed, so look again before giving up.
+    for (int i = 0; i < 100 && !(panel.window = FindPanel()); ++i) Sleep(10);
+    if (!panel.window) wprintf(L"  the panel's window was not found\n");
+    return panel.window != nullptr;
+}
+
+// Returns false if the DLL did not actually leave the process.
+bool Unload(const wchar_t* path, Panel& panel, long& ownBlocks) {
+    panel.stop();
+    if (panel.ownBlocks) ownBlocks += panel.ownBlocks();
+    if (panel.references) g_deviceReferences += panel.references();
+    if (panel.thumbnails) g_thumbnails += panel.thumbnails();
+    FreeLibrary(panel.module);
+    const bool gone = GetModuleHandleW(path) == nullptr;
+    if (!gone) g_ownFailure = true;
+    return gone;
+}
+
+LRESULT Ask(HWND window, tbf::Query question, LPARAM extra = 0) {
+    return SendMessageW(window, tbf::kQueryMessage, static_cast<WPARAM>(question), extra);
+}
+
+void Expect(bool ok, const wchar_t* what) {
+    if (ok) return;
+    if (++g_wrong <= 10) wprintf(L"  NOT AS ASKED: %s\n", what);
+}
+
+// Whether nothing is to move: Windows' setting is asked each time, as the DLL does, since it may be
+// switched while a run is under way.
+bool Still() {
+    BOOL moves = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0);
+    return g_stillRun || !moves;
+}
+
+// Just after asking for something that would move (at `asked`): with animation effects off nothing
+// may be on its way; with them on something has to be, unless this came too late to see it.
+void ExpectMotion(HWND window, ULONGLONG asked, const wchar_t* what) {
+    const bool moving = Ask(window, tbf::Query::Moving) == 1;
+    Expect(Still() ? !moving : moving || GetTickCount64() - asked > 100, what);
+}
+
+// Asks for a folder the way the pin stub does, then waits for the panel to reach that state.
+void Toggle(HWND window, bool wantOpen, const wchar_t* appId = kFolderAppId, LONG anchorX = MINLONG) {
+    tbf::OpenRequest request = {};
+    request.anchorX = anchorX != MINLONG ? anchorX : GetSystemMetrics(SM_CXSCREEN) / 2;
+    request.anchorY = GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 4000;
+    wcscpy_s(request.appId, appId);
+    COPYDATASTRUCT data = {tbf::kOpenRequest, sizeof(request), &request};
+    SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
+    for (int i = 0; i < 2000; ++i) {
+        if ((Ask(window, tbf::Query::Open) != 0) == wantOpen) return;
+        Sleep(i < 1000 ? 0 : 1);
+    }
+    Expect(false, wantOpen ? L"open" : L"close");
+}
+
+void Click(HWND window, LRESULT at) {
+    if (at == -1) return Expect(false, L"nothing to click there");
+    SendMessageW(window, WM_MOUSEMOVE, 0, at);
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, at);
+    SendMessageW(window, WM_LBUTTONUP, 0, at);
+}
+
+void Key(HWND window, WPARAM key) {
+    SendMessageW(window, WM_KEYDOWN, key, 0);
+}
+
+// One walk through everything a person can do with the panel, checking it happened.
+// Keeps the configuration changing, as editing it does: the panel must read the new one, keep
+// the last good one when the file is broken, and give the old one back.
+void ChangeConfig(int cycle) {
+    static std::string original;
+    const std::wstring path = g_data + L"\\config.json";
+    if (original.empty()) {
+        std::ifstream in(path.c_str(), std::ios::binary);
+        original.assign(std::istreambuf_iterator<char>(in), {});
+        if (original.empty()) return Expect(false, L"read config.json");
+    }
+    const int phase = cycle % 120;
+    if (phase != 0 && phase != 40 && phase != 80) return;
+    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
+    if (phase == 0) out << original;
+    if (phase == 40) out << original << std::string(1 + cycle % 7, ' ');  // another size: read again
+    if (phase == 80) out << original.substr(0, original.size() / 2);      // broken: the last good one stays
+}
+
+// make-testdata.ps1: the root folder has 200 items; item 3 is a folder holding a folder as its
+// item 0; item 4 is an empty folder called "Zebra".
+void Navigate(HWND window, int cycle) {
+    for (int i = 0; i < 6; ++i)
+        SendMessageW(window, WM_MOUSEMOVE, 0, Ask(window, tbf::Query::Cell, i));
+    SendMessageW(window, WM_MOUSELEAVE, 0, 0);
+
+    for (int i = 0; i < 3; ++i) SendMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+    Expect(Ask(window, tbf::Query::Scroll) > 0, L"scroll with the wheel");
+    Key(window, VK_HOME);
+    Expect(Ask(window, tbf::Query::Scroll) == 0, L"back to the top with Home");
+
+    const LRESULT thumb = Ask(window, tbf::Query::Thumb);
+    Expect(thumb != -1, L"a scrollbar for 200 items");
+    const LPARAM lower = MAKELPARAM(GET_X_LPARAM(thumb), GET_Y_LPARAM(thumb) + 180);
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, thumb);
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, lower);
+    SendMessageW(window, WM_LBUTTONUP, 0, lower);
+    Expect(Ask(window, tbf::Query::Scroll) > 0, L"scroll by dragging the thumb");
+    Expect(Ask(window, tbf::Query::Open) == 1, L"letting go of the thumb chooses nothing");
+    Key(window, VK_END);
+    Key(window, VK_HOME);
+
+    ULONGLONG asked = GetTickCount64();
+    Click(window, Ask(window, tbf::Query::Cell, 3));  // into "Sub"
+    Expect(Ask(window, tbf::Query::Depth) == 1, L"step into a folder");
+    ExpectMotion(window, asked, L"a step into a folder moves unless animations are off");
+    Click(window, Ask(window, tbf::Query::Cell, 0));  // into "Deeper"
+    Expect(Ask(window, tbf::Query::Depth) == 2, L"step into a folder inside it");
+    SendMessageW(window, WM_RBUTTONUP, 0, Ask(window, tbf::Query::Cell, 0));  // builds the menu
+    asked = GetTickCount64();
+    Click(window, Ask(window, tbf::Query::Back));
+    Expect(Ask(window, tbf::Query::Depth) == 1, L"back with the button");
+    ExpectMotion(window, asked, L"a step back moves unless animations are off");
+    Key(window, VK_BACK);
+    Expect(Ask(window, tbf::Query::Depth) == 0, L"back with Backspace");
+
+    SendMessageW(window, WM_CHAR, L'z', 0);
+    SendMessageW(window, WM_CHAR, L'e', 0);
+    Expect(Ask(window, tbf::Query::Selected) == 4, L"type the start of a name");
+    Key(window, VK_RETURN);
+    Expect(Ask(window, tbf::Query::Depth) == 1 && Ask(window, tbf::Query::Items) == 0, L"open the empty folder");
+    Key(window, VK_ESCAPE);
+    Expect(Ask(window, tbf::Query::Depth) == 0 && Ask(window, tbf::Query::Open) == 1, L"Esc goes up first");
+    Key(window, VK_RIGHT);
+    Key(window, VK_DOWN);
+    Key(window, VK_TAB);
+    if (cycle % 2) {
+        Click(window, Ask(window, tbf::Query::Cell, 1));  // starts nothing: a dry run
+        Expect(Ask(window, tbf::Query::Open) == 0, L"choosing an item closes the panel");
+    }
+}
+
+// make-testdata.ps1 -Program: two entries that start tests\noop.cpp, directly and through a shortcut.
+void OpenAndStart(HWND window, int cycle) {
+    Toggle(window, true, L"TaskbarFolders.Folder.launch");
+    for (int i = 0; i <= (cycle & 1); ++i) Key(window, VK_RIGHT);
+    Key(window, VK_RETURN);
+    Expect(Ask(window, tbf::Query::Open) == 0, L"choosing an item closes the panel");
+    if (g_controlWake) {
+        g_controlIndex = cycle & 1;
+        SetEvent(g_controlWake);
+    }
+    Expect(WaitForSingleObject(g_launched, 10000) == WAIT_OBJECT_0, L"the program was started");
+}
+
+// Explorer's side of an item's right-click list: asked for (a dry run, so none is shown), then told
+// what became of it, as TbfOpen.exe would. Returns false if that closed the panel.
+bool RightClick(HWND window, int item, int cycle) {
+    // A Shift-click asks for the plain menu and no list, and the panel may see the Shift key of
+    // whoever is typing at this machine. So: with Shift up, and again if it went down meanwhile.
+    LRESULT token = 0;
+    for (bool held = true; held && token <= 0;) {
+        while (GetAsyncKeyState(VK_SHIFT) < 0) Sleep(20);
+        SendMessageW(window, WM_RBUTTONUP, 0, Ask(window, tbf::Query::Cell, item));
+        token = Ask(window, tbf::Query::List);
+        held = GetAsyncKeyState(VK_SHIFT) < 0;
+    }
+    if (token <= 0 && g_wrong < 10)
+        wprintf(L"  no list: open %lld, depth %lld, items %lld, cell %llx\n",
+                static_cast<long long>(Ask(window, tbf::Query::Open)),
+                static_cast<long long>(Ask(window, tbf::Query::Depth)),
+                static_cast<long long>(Ask(window, tbf::Query::Items)),
+                static_cast<unsigned long long>(Ask(window, tbf::Query::Cell, item)));
+    Expect(token > 0, L"a right-click list is asked for");
+    const auto say = [&](tbf::run::Jump what) {
+        return SendMessageW(window, tbf::run::kJumpMessage, token, static_cast<LPARAM>(what));
+    };
+    const tbf::run::Jump ends[] = {tbf::run::Jump::Escaped, tbf::run::Jump::Failed, tbf::run::Jump::Chosen};
+    const tbf::run::Jump end = ends[(cycle / 4) % 3];
+    if (end != tbf::run::Jump::Failed) Expect(say(tbf::run::Jump::Shown) == 1, L"the list is wanted");
+    Expect(say(end) == 1, L"its end is heard");
+    Expect(say(end) == 0, L"and only once");
+    Expect(Ask(window, tbf::Query::Open) == (end == tbf::run::Jump::Chosen ? 0 : 1), L"a chosen row closes the panel");
+    return end != tbf::run::Jump::Chosen;
+}
+
+// A closed panel stays up for its closing animation, then a timer hides it and gives everything
+// back. This runs what the timer would, now: the same code, without the wait.
+void HideNow(HWND window) {
+    if (!window) return;
+    for (const ULONGLONG since = GetTickCount64(); IsWindowVisible(window);) {
+        SendMessageW(window, WM_TIMER, tbf::kHideTimer, 0);
+        if (!IsWindowVisible(window)) return;
+        if (GetTickCount64() - since > 5000) return Expect(false, L"the panel hid");
+        Sleep(15);  // a mouse button is held, so it put itself off
+    }
+}
+
+// Shows the windows of a folder's programs: the ones this test made (SourceWindows below).
+// make-testdata.ps1: folder "windows", items 0 and 1 stand for them (by identity, and through a
+// shortcut that targets.tsv explains), item 2 for a program that is not open.
+void OpenAndLook(HWND window, int cycle) {
+    if (cycle % 50 == 0) {  // TbfOpen.exe writing the file again: the panel must read it again
+        const std::wstring path = g_data + L"\\targets.tsv";
+        std::ifstream in(path.c_str(), std::ios::binary);
+        const std::string content((std::istreambuf_iterator<char>(in)), {});
+        in.close();
+        std::ofstream(path.c_str(), std::ios::binary | std::ios::trunc) << content;
+    }
+    Toggle(window, true, L"TaskbarFolders.Folder.windows");
+    const int item = cycle & 1;
+    const ULONGLONG shown = GetTickCount64();
+    Expect(Ask(window, tbf::Query::Preview, item) == 3, L"the item's windows are shown");
+    ExpectMotion(window, shown, L"the pictures fade in unless animations are off");
+    if (g_thumbnailsNow) Expect(g_thumbnailsNow() >= 3, L"window pictures registered");
+    HWND preview = nullptr;
+    for (DWORD process = 0; (preview = FindWindowExW(nullptr, preview, L"TaskbarFolders.Preview", nullptr)) != nullptr;) {
+        GetWindowThreadProcessId(preview, &process);
+        if (process == GetCurrentProcessId()) break;
+    }
+    Expect(preview != nullptr, L"a window for the pictures");
+    if (preview) {  // over the first card: it is drawn again, with its close button
+        SendMessageW(preview, WM_MOUSEMOVE, 0, MAKELPARAM(60, 60));
+        SendMessageW(preview, WM_MOUSELEAVE, 0, 0);
+    }
+    if (cycle % 3 == 0) Expect(Ask(window, tbf::Query::Preview, item ^ 1) == 3, L"another item while one is shown");
+    if (cycle % 5 == 0) Expect(Ask(window, tbf::Query::Preview, 2) == 0, L"nothing for a program that is not open");
+    if (cycle % 4 == 1 && !RightClick(window, item, cycle)) return;
+    Toggle(window, false, L"TaskbarFolders.Folder.windows");  // the same folder again closes it
+}
+
+// Runs a slide to its end at once, with the messages its timer would send.
+void SlideOver(HWND window) {
+    for (int i = 0; i < 100 && Ask(window, tbf::Query::Sliding) == 1; ++i)
+        SendMessageW(window, WM_TIMER, tbf::kSlideTimer, 0);
+}
+
+void Wheel(HWND window, UINT message, int delta) {
+    SendMessageW(window, message, MAKEWPARAM(0, delta), 0);
+}
+
+// make-testdata.ps1: folder "paged", four columns by two rows of thirty items, the first a folder.
+// Every way there is of getting from one page to another, checking it got there.
+void OpenAndFlip(HWND window, int cycle) {
+    Toggle(window, true, L"TaskbarFolders.Folder.paged");
+    const auto page = [&] { return Ask(window, tbf::Query::Page); };
+    Expect(Ask(window, tbf::Query::Pages) == 4 && page() == 0, L"four pages, starting on the first");
+
+    const ULONGLONG turned = GetTickCount64();
+    Wheel(window, WM_MOUSEWHEEL, -WHEEL_DELTA);
+    Expect(page() == 1, L"the wheel turns a page");
+    ExpectMotion(window, turned, L"a page slides unless animations are off");
+    SlideOver(window);
+    Expect(Ask(window, tbf::Query::Scroll) > 0, L"and it slides there");
+
+    Click(window, Ask(window, tbf::Query::Dot, 2));
+    SlideOver(window);
+    Expect(page() == 2, L"a dot goes to its page");
+
+    const LRESULT from = Ask(window, tbf::Query::Cell, 17);
+    const LPARAM to = MAKELPARAM(GET_X_LPARAM(from) + 300, GET_Y_LPARAM(from));
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, from);
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, to);
+    SendMessageW(window, WM_LBUTTONUP, 0, to);
+    SlideOver(window);
+    Expect(page() == 1 && Ask(window, tbf::Query::Open) == 1, L"dragging turns back a page and chooses nothing");
+
+    // A swipe as a touchpad sends one: many small steps, and more dying away once the fingers leave.
+    for (int i = 0; i < 40; ++i) Wheel(window, WM_MOUSEHWHEEL, i < 20 ? 40 : (i < 30 ? 10 : 3));
+    SendMessageW(window, WM_TIMER, tbf::kSnapTimer, 0);
+    SlideOver(window);
+    Expect(page() == 2, L"a sideways swipe turns one page, however long it goes on");
+    Wheel(window, WM_MOUSEHWHEEL, -WHEEL_DELTA);  // one notch of a tilting wheel
+    SendMessageW(window, WM_TIMER, tbf::kSnapTimer, 0);
+    SlideOver(window);
+    Expect(page() == 1, L"a sideways notch turns a page");
+    Wheel(window, WM_MOUSEWHEEL, -WHEEL_DELTA);
+    SlideOver(window);
+
+    Key(window, VK_HOME);
+    for (int i = 0; i < 9; ++i) Key(window, VK_RIGHT);
+    SlideOver(window);
+    Expect(page() == 1, L"the arrows cross from one page to the next");
+    Key(window, VK_NEXT);
+    SlideOver(window);
+    Expect(page() == 2, L"Page Down is a page");
+
+    Key(window, VK_HOME);
+    SlideOver(window);
+    Click(window, Ask(window, tbf::Query::Cell, 0));
+    Expect(Ask(window, tbf::Query::Depth) == 1 && Ask(window, tbf::Query::Pages) > 1, L"the folder inside is paged too");
+    Wheel(window, WM_MOUSEWHEEL, -WHEEL_DELTA);
+    SlideOver(window);
+    Key(window, VK_BACK);
+    Expect(Ask(window, tbf::Query::Depth) == 0 && page() == 0, L"back where we were");
+
+    if (cycle % 2) Wheel(window, WM_MOUSEWHEEL, -WHEEL_DELTA);  // and closed in mid-slide
+    Toggle(window, false, L"TaskbarFolders.Folder.paged");
+    Expect(Ask(window, tbf::Query::Sliding) == 0, L"nothing slides once closed");
+    if (cycle % 41 == 1) {  // a timer left running would draw on with nobody looking
+        HideNow(window);
+        const LRESULT drawn = Ask(window, tbf::Query::Paints);
+        for (const ULONGLONG since = GetTickCount64(); GetTickCount64() - since < 60;) {
+            MSG message;
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+            Sleep(5);
+        }
+        Expect(Ask(window, tbf::Query::Paints) == drawn, L"and nothing is drawn");
+    }
+}
+
+// make-testdata.ps1: folder "pinned" claims the first test pin's identity, so that where that is on
+// the taskbar the pin asked for takes the place of one.
+constexpr wchar_t kPinnedAppId[] = L"TaskbarFolders.SpikeTest";
+// And one of the identities a folder's pin takes as its name or picture changes.
+constexpr wchar_t kLaterAppId[] = L"TaskbarFolders.Folder.pinned.0badc0de";
+std::wstring g_pinShortcut, g_oldShortcut, g_strangeShortcut, g_otherShortcut, g_laterShortcut, g_neighbourShortcut;
+
+bool MakeShortcut(const std::wstring& path, const std::wstring& target, const wchar_t* appId) {
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPropertyStore> properties;
+    ComPtr<IPersistFile> file;
+    PROPVARIANT value;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
+        FAILED(link->SetPath(target.c_str())) || FAILED(link.As(&properties)) || FAILED(link.As(&file)) ||
+        FAILED(InitPropVariantFromString(appId, &value)))
+        return false;
+    const bool named = SUCCEEDED(properties->SetValue(PKEY_AppUserModel_ID, value)) && SUCCEEDED(properties->Commit());
+    PropVariantClear(&value);
+    return named && SUCCEEDED(file->Save(path.c_str(), TRUE));
+}
+
+void AskForPin(HWND window, const wchar_t* appId, const std::wstring& shortcut, const std::wstring& replaces = L"") {
+    tbf::PinRequest request = {};
+    wcscpy_s(request.appId, appId);
+    wcscpy_s(request.shortcut, shortcut.c_str());
+    wcscpy_s(request.replaces, replaces.c_str());
+    COPYDATASTRUCT data = {tbf::kPinRequest, sizeof(request), &request};
+    Expect(SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)) != 0, L"a pin request is taken");
+}
+
+// A new pin, one in the place of an old one and one under a later identity in the place of it, which are
+// made; one for a shortcut that is not ours, one in the place of another program's pin and one of another
+// folder's, and one for a folder there is not, which are not.
+void AskForPins(HWND window) {
+    const LRESULT before = Ask(window, tbf::Query::Pins);
+    AskForPin(window, kPinnedAppId, g_pinShortcut);
+    AskForPin(window, kPinnedAppId, g_pinShortcut, g_oldShortcut);
+    AskForPin(window, kPinnedAppId, g_strangeShortcut);
+    AskForPin(window, kPinnedAppId, g_pinShortcut, g_otherShortcut);
+    AskForPin(window, kPinnedAppId, g_pinShortcut, g_neighbourShortcut);
+    AskForPin(window, L"TaskbarFolders.Folder.nothing", g_pinShortcut);
+    AskForPin(window, kLaterAppId, g_laterShortcut, g_pinShortcut);
+    LRESULT now = before;
+    for (int i = 0; i < 1000 && LOWORD(now) + HIWORD(now) < LOWORD(before) + HIWORD(before) + 7; ++i) {
+        Sleep(1);  // the panel answers first and does them after
+        now = Ask(window, tbf::Query::Pins);
+    }
+    Expect(LOWORD(now) == LOWORD(before) + 3 && HIWORD(now) == HIWORD(before) + 4,
+           L"three pins are made and four are turned down");
+}
+
+// The panel stays put and its callout goes after the button, to the panel's edge and no further;
+// what is heard during a step into a folder is shown once the step is over. The reports are the ones
+// TbfOpen.exe would make, here told of a button that wanders.
+void OpenAndFollow(HWND window, int cycle) {
+    // The monitor the panel takes a button below the screens to be on, and a button in its middle:
+    // a report from another monitor is not followed.
+    const LONG top = GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 4000;
+    MONITORINFO monitor = {sizeof(monitor)};
+    GetMonitorInfoW(MonitorFromPoint({GetSystemMetrics(SM_CXSCREEN) / 2, top}, MONITOR_DEFAULTTONEAREST), &monitor);
+    const LONG anchorX = (monitor.rcMonitor.left + monitor.rcMonitor.right) / 2;
+    // Counted before opening: on a busy machine the panel's own timer can beat the one sent below.
+    const LRESULT watchers = Ask(window, tbf::Query::Follows);
+    Toggle(window, true, kFolderAppId, anchorX);
+    const WPARAM token = static_cast<WPARAM>(Ask(window, tbf::Query::Follow));
+    const auto say = [&](LONG x) {
+        return SendMessageW(window, tbf::run::kFollowMessage, token, MAKELPARAM(x, top));
+    };
+    const auto callout = [&] { return static_cast<int>(LOWORD(Ask(window, tbf::Query::Callout))); };
+    const auto width = [&] { return static_cast<int>(HIWORD(Ask(window, tbf::Query::Callout))); };
+    const auto about = [](int a, int b) { return abs(a - b) <= 1; };  // half pixels, on a scaled monitor
+    SendMessageW(window, WM_TIMER, tbf::kFollowTimer, 0);  // starts the watching: dry, in this test
+    SendMessageW(window, WM_TIMER, tbf::kFollowTimer, 0);
+    Expect(Ask(window, tbf::Query::Follows) == watchers + 1, L"one watcher is started to an opening");
+
+    Expect(say(anchorX + 40) == 1, L"a report is taken while the folder is shown");
+    const int home = callout();
+    say(anchorX + 70);
+    Expect(about(callout(), home + 30), L"the callout goes after the button");
+    say(monitor.rcMonitor.left + 1);
+    const int least = callout();
+    say(monitor.rcMonitor.left + 40);
+    Expect(least > 0 && least < home && about(callout(), least), L"and stops at the panel's edge");
+    say(monitor.rcMonitor.right - 2);
+    Expect(about(callout(), width() - least), L"at either edge");
+    say(anchorX + 40);
+    Expect(about(callout(), home), L"and comes back with it");
+    say(tbf::run::kNowhere);
+    Expect(about(callout(), home), L"a button that cannot be seen leaves it where it was");
+    Expect(SendMessageW(window, tbf::run::kFollowMessage, token - 1, MAKELPARAM(anchorX, top)) == 0 &&
+               about(callout(), home),
+           L"a report meant for an earlier opening is turned away");
+
+    say(anchorX + 80);
+    const int off = callout() - width() / 2;
+    Click(window, Ask(window, tbf::Query::Cell, 3));  // into "Sub"
+    SendMessageW(window, WM_TIMER, tbf::kSettleTimer, 0);
+    Expect(about(callout() - width() / 2, off), L"a folder stepped into later opens where the panel is");
+    Key(window, VK_BACK);
+    SendMessageW(window, WM_TIMER, tbf::kSettleTimer, 0);
+    say(anchorX + 40);
+
+    Click(window, Ask(window, tbf::Query::Cell, 3));
+    say(monitor.rcMonitor.left + 1);
+    SendMessageW(window, WM_TIMER, tbf::kSettleTimer, 0);
+    Expect(about(callout(), least), L"what was said during a step is shown after it");
+    Key(window, VK_BACK);
+    SendMessageW(window, WM_TIMER, tbf::kSettleTimer, 0);
+    Expect(about(callout(), least), L"and the folder behind points the same way");
+    if (cycle % 2) say(anchorX + 40);
+    Toggle(window, false, kFolderAppId, anchorX);
+    Expect(say(anchorX) == 0, L"a report after closing is turned away");
+}
+
+void OpenAndClose(HWND window, const Options& options, int cycle) {
+    if (!window) return;
+    if (options.pins) return AskForPins(window);
+    if (options.follow) {
+        OpenAndFollow(window, cycle);
+        if (options.paced) HideNow(window);
+        return;
+    }
+    if (options.pages) {
+        OpenAndFlip(window, cycle);
+        if (options.paced) HideNow(window);
+        return;
+    }
+    if (options.preview) return OpenAndLook(window, cycle);
+    if (options.launch) return OpenAndStart(window, cycle);
+    if (options.nav) ChangeConfig(cycle);
+    // Every other time as from a pin that has been renamed: the folder's identity and something after it.
+    const wchar_t* identity = cycle % 2 ? L"TaskbarFolders.Folder.test.0badc0de" : kFolderAppId;
+    Toggle(window, true, identity);
+    if (options.nav) Expect(Ask(window, tbf::Query::Items) == 200, L"the folder has its 200 items");
+    if (options.nav) Navigate(window, cycle);
+    if (options.paced) Sleep(30);
+    if (Ask(window, tbf::Query::Open)) Toggle(window, false, identity);
+    if (options.paced) HideNow(window);
+}
+
+// Lets the compositor and the threads that are ending catch up: until two readings in a row
+// agree with the one before them, for five seconds at most.
+Snapshot Settled() {
+    Sleep(1000);
+    Snapshot last = Take();
+    for (int quiet = 0, i = 0; quiet < 2 && i < 16; ++i) {
+        Sleep(250);
+        const Snapshot next = Take();
+        const bool same = next.handles == last.handles && next.threads == last.threads &&
+                          std::abs(next.heapBlocks - last.heapBlocks) <= 2;
+        quiet = same ? quiet + 1 : 0;
+        last = next;
+    }
+    return last;
+}
+
+int Cycles(const wchar_t* path, int cycles, const Options& options) {
+    wprintf(L"Open and close x %d%s%s%s%s\n", cycles, options.paced ? L", paced" : L"",
+            options.nav ? L", with navigation" : L"", options.launch ? L", starting a program each time" : L"",
+            options.pages ? L", turning pages" : options.follow ? L", following the button" : L"");
+    const Snapshot unloaded = Take();
+    Print(L"before loading", unloaded);
+    Panel panel;
+    long ownBlocks = 0;
+    if (!Load(path, panel)) return wprintf(L"  could not load the panel\n"), 4;
+    std::map<std::wstring, long> typesBefore, threadsBefore;
+    Floor first, second;
+    // Heap size was measured to level off at about 2000 fast opens; anything less counts
+    // the filling of caches as growth.
+    const int warmUp = options.paced ? 200
+                       : options.nav || options.pages || options.pins || options.follow ? std::min(600, cycles)
+                                                      : std::min(2000, cycles);
+    const int step = cycles >= 24 ? cycles / 24 : 1;
+    std::map<HWND, std::wstring> windowsBefore;
+    g_panelThread = panel.window ? GetWindowThreadProcessId(panel.window, nullptr) : 0;
+    for (int i = -warmUp; i < cycles; ++i) {
+        g_opening = i + warmUp;
+        if (g_opening == 5) {
+            RememberModules();
+            windowsBefore = OwnWindows();
+        }
+        if (i >= 0 && (i % step == 0 || i == cycles / 2)) {
+            const bool settle = i == 0 || i == cycles / 2;
+            if (i == 0) {
+                threadsBefore = ThreadStarts();
+                typesBefore = HandleTypes();
+                MarkBlocks();
+            }
+            if (!settle) {  // every sample with the panel hidden, so they compare
+                HideNow(panel.window);
+                Sleep(100);
+            }
+            const Snapshot s = settle ? Settled() : Take();
+            (i < cycles / 2 ? first : second).Add(s);
+            wchar_t label[32];
+            swprintf_s(label, L"%d cycles%s", i, settle ? L" (quiet)" : L"");
+            Print(label, s);
+        }
+        OpenAndClose(panel.window, options, i + warmUp);
+        if (!options.paced && i % 25 == 0) HideNow(panel.window);  // the whole way shut now and then
+        if (g_wrong > 100) break;
+    }
+    const Snapshot end = Settled();
+    second.Add(end);
+    Print(L"end (quiet)", end);
+    PrintHandleChanges(typesBefore);
+    PrintThreadChanges(threadsBefore);
+    wprintf(L"  what was allocated since warm-up and kept:\n");
+    PrintNewBlocks(std::max(50, cycles / 4));
+    PrintArrivals(windowsBefore, warmUp);
+    if (panel.window) wprintf(L"  panel drawn %ld times\n", static_cast<long>(Ask(panel.window, tbf::Query::Paints)));
+    // Our own heap is compared across the whole life of the panel, so stop before judging.
+    if (GetEnvironmentVariableW(L"TBF_TEST_THEMES", nullptr, 0) ||
+        GetEnvironmentVariableW(L"TBF_TEST_REMAKE", nullptr, 0)) {
+        // A run that is about changing colours, or making the graphics again, has to have done it at
+        // nearly every opening.
+        const long changes = panel.recolours ? panel.recolours() : 0;
+        wprintf(L"  colour changes or graphics made again: %ld in %d openings\n", changes, cycles);
+        if (changes < cycles / 2) ++g_wrong;
+    }
+    const bool gone = Unload(path, panel, ownBlocks);
+    const Snapshot after = Settled();
+    Print(L"after unloading", after);
+    if (!gone) return wprintf(L"  the DLL stayed loaded\n"), 3;
+    const bool passed = Judge(first, second, cycles - cycles / 2, ownBlocks,
+                              std::max(0L, after.heapBlocks - unloaded.heapBlocks));
+    return passed ? 0 : 1;
+}
+
+int Reloads(const wchar_t* path, int rounds, const Options& options) {
+    wprintf(L"Load, start%s, stop, unload x %d\n", options.noOpen ? L"" : L", open, close", rounds);
+    Panel panel;
+    long ownBlocks = 0;
+    std::map<std::wstring, long> typesBefore, threadsBefore;
+    std::map<ULONG_PTR, std::wstring> namesBefore;
+    Floor first, second;
+    double previousPrivate = 0;
+    const int step = rounds >= 24 ? rounds / 24 : 1;
+    // The first few hundred loads are not measured. Opening a folder fills one-time caches in the
+    // graphics libraries (private memory was recorded climbing until about 600 and level after, with
+    // heap blocks steady), and loading alone is still enough for Windows' thread pool to add a
+    // worker, after a few dozen loads. It may add two more at any time later, which uses up all of
+    // what the thread limit allows: a row that fails on threads alone, all of them starting in
+    // ntdll.dll and none after a long run, is that.
+    const int warmUp = 600;
+    for (int i = -warmUp; i < rounds; ++i) {
+        if (i >= 0 && (i % step == 0 || i == rounds / 2)) {
+            const bool settle = i == 0 || i == rounds / 2;
+            if (i == 0) {
+                threadsBefore = ThreadStarts();
+                typesBefore = HandleTypes();
+                namesBefore = NamedHandles();
+                ownBlocks = 0;
+            }
+            if (i == rounds / 2) {
+                MarkBlocks();
+                MarkRegions();
+            }
+            const Snapshot s = settle ? Settled() : Take();
+            if (i > 0 && s.privateMb < previousPrivate - 3)
+                PrintRegionChanges(g_regionsPrevious, g_regionsPreviousCount, L"the sample before (which was higher)");
+            previousPrivate = s.privateMb;
+            g_regionsPreviousCount = ListRegions(g_regionsPrevious);
+            (i < rounds / 2 ? first : second).Add(s);
+            wchar_t label[32];
+            swprintf_s(label, L"%d rounds%s", i, settle ? L" (quiet)" : L"");
+            Print(label, s);
+            const Memory memory = PrivateMemory();
+            wprintf(L"      of which: code %.2f MB, stacks %.2f MB, rest %.2f MB\n", memory.code, memory.stacks, memory.rest);
+        }
+        if (!Load(path, panel)) return wprintf(L"  could not load the DLL\n"), 4;
+        if (!options.noOpen) OpenAndClose(panel.window, options, i);
+        if (!Unload(path, panel, ownBlocks)) return wprintf(L"  the DLL stayed loaded\n"), 3;
+    }
+    const Snapshot end = Settled();
+    second.Add(end);
+    Print(L"end (quiet)", end);
+    wprintf(L"  what the second half allocated and kept:\n");
+    PrintRegionChanges(g_regionsBefore, g_regionsBeforeCount, L"half way");
+    PrintNewBlocks((rounds - rounds / 2) / 2);
+    PrintHandleChanges(typesBefore);
+    PrintThreadChanges(threadsBefore);
+    PrintNewNames(namesBefore);
+    return Judge(first, second, rounds - rounds / 2, ownBlocks, -1, true) ? 0 : 1;
+}
+
+// A crash of the panel code must be a loud failure that says where, not a silent exit.
+LONG WINAPI ReportCrash(EXCEPTION_POINTERS* fault) {
+    void* address = fault->ExceptionRecord->ExceptionAddress;
+    HMODULE module = nullptr;
+    wchar_t name[MAX_PATH] = L"?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCWSTR>(address), &module))
+        GetModuleFileNameW(module, name, ARRAYSIZE(name));
+    wprintf(L"CRASH 0x%08lX at %s+0x%llX\n", fault->ExceptionRecord->ExceptionCode, name,
+            static_cast<unsigned long long>(static_cast<BYTE*>(address) - reinterpret_cast<BYTE*>(module)));
+    fflush(stdout);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetUnhandledExceptionFilter(ReportCrash);
+    if (argc < 3)
+        return wprintf(L"usage: leaktest <dll> <data> [cycles] [rounds] [--paced] [--nav] [--no-open]\n"), 2;
+    wchar_t path[MAX_PATH], data[MAX_PATH];
+    if (!GetFullPathNameW(argv[1], ARRAYSIZE(path), path, nullptr)) return 2;
+    if (!GetFullPathNameW(argv[2], ARRAYSIZE(data), data, nullptr)) return 2;
+    g_data = data;
+    g_stillRun = GetEnvironmentVariableW(L"TBF_TEST_STILL", nullptr, 0) != 0;
+    wprintf(L"animations: %s\n", Still() ? L"off" : L"on");
+    const int cycles = argc > 3 ? _wtoi(argv[3]) : 4000;
+    const int rounds = argc > 4 ? _wtoi(argv[4]) : 0;
+    Options options = {};
+    bool softwareHost = false;
+    for (int i = 5; i < argc; ++i) {
+        if (wcscmp(argv[i], L"--software-host") == 0) softwareHost = true;
+        else if (wcscmp(argv[i], L"--paced") == 0) options.paced = true;
+        else if (wcscmp(argv[i], L"--nav") == 0) options.nav = true;
+        else if (wcscmp(argv[i], L"--no-open") == 0) options.noOpen = true;
+        else if (wcscmp(argv[i], L"--launch") == 0) options.launch = true;
+        else if (wcscmp(argv[i], L"--preview") == 0) options.preview = true;
+        else if (wcscmp(argv[i], L"--pages") == 0) options.pages = true;
+        else if (wcscmp(argv[i], L"--pins") == 0) options.pins = true;
+        else if (wcscmp(argv[i], L"--follow") == 0) options.follow = true;
+        else if (wcscmp(argv[i], L"--launch-control") == 0 || wcscmp(argv[i], L"--launch-process") == 0) {
+            g_controlBare = wcscmp(argv[i], L"--launch-process") == 0;
+            options.launch = true;
+            g_controlWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        }
+        else return wprintf(L"unknown option %s\n", argv[i]), 2;
+    }
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return wprintf(L"%s is not there\n", path), 4;
+    if (GetFileAttributesW((g_data + L"\\config.json").c_str()) == INVALID_FILE_ATTRIBUTES)
+        return wprintf(L"no config.json in %s\n", data), 4;
+
+    if (options.pins) {
+        const std::wstring dll = path;
+        const std::wstring folder = dll.substr(0, dll.find_last_of(L'\\'));
+        if (_wcsicmp(dll.c_str() + folder.size() + 1, L"TbfShellTest_d.dll") != 0)
+            return wprintf(L"--pins is for the test DLL: any other would change this computer's taskbar\n"), 4;
+        g_pinShortcut = g_data + L"\\pin.lnk";
+        g_oldShortcut = g_data + L"\\old.lnk";
+        g_strangeShortcut = g_data + L"\\strange.lnk";
+        g_otherShortcut = g_data + L"\\other.lnk";
+        g_laterShortcut = g_data + L"\\later.lnk";
+        g_neighbourShortcut = g_data + L"\\neighbour.lnk";
+        const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        const bool made = MakeShortcut(g_pinShortcut, folder + L"\\TbfOpen.exe", kPinnedAppId) &&
+                          MakeShortcut(g_oldShortcut, L"C:\\Windows\\notepad.exe", kPinnedAppId) &&
+                          MakeShortcut(g_strangeShortcut, L"C:\\Windows\\notepad.exe", kPinnedAppId) &&
+                          MakeShortcut(g_otherShortcut, folder + L"\\TbfOpen.exe", L"Some.Other.Program") &&
+                          MakeShortcut(g_laterShortcut, folder + L"\\TbfOpen.exe", kLaterAppId) &&
+                          MakeShortcut(g_neighbourShortcut, folder + L"\\TbfOpen.exe", L"TaskbarFolders.Folder.eight");
+        if (com) CoUninitialize();
+        if (!made) return wprintf(L"could not make the shortcuts to ask for\n"), 4;
+    }
+
+    ComPtr<IDXGIFactory1> factory;
+    ComPtr<IDXGIAdapter1> adapter;
+    if (!softwareHost && SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) &&
+        SUCCEEDED(factory->EnumAdapters1(0, &adapter)))
+        adapter.As(&g_adapter);
+
+    if (options.launch) {
+        // noop.exe is told the name through the environment, which every program started passes on.
+        const std::wstring name = L"TaskbarFolders.LeakTest.Launched." + std::to_wstring(GetCurrentProcessId());
+        g_launched = CreateSemaphoreW(nullptr, 0, LONG_MAX, name.c_str());
+        if (!g_launched || !SetEnvironmentVariableW(L"TBF_TEST_LAUNCHED", name.c_str()))
+            return wprintf(L"could not create the launch semaphore\n"), 4;
+    }
+    if (g_controlWake) {
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+        const std::wstring host = self;
+        g_controlTargets[0] = host.substr(0, host.find_last_of(L'\\')) + L"\\noop.exe";
+        g_controlTargets[1] = g_data + L"\\program.lnk";
+        if (!CreateThread(nullptr, 0, ControlLauncher, nullptr, 0, nullptr))
+            return wprintf(L"could not start the control launcher\n"), 4;
+    }
+
+    // Windows for the panel to find, as many as a busy desktop has, up in every run.
+    HANDLE sourcesReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (options.preview) {
+        if (!sourcesReady || !CreateThread(nullptr, 0, SourceWindows, sourcesReady, 0, nullptr) ||
+            WaitForSingleObject(sourcesReady, 20000) != WAIT_OBJECT_0)
+            return wprintf(L"could not make the windows to look at\n"), 4;
+    }
+
+    const HANDLE trayReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!trayReady || !CreateThread(nullptr, 0, Tray, trayReady, 0, nullptr) ||
+        WaitForSingleObject(trayReady, 20000) != WAIT_OBJECT_0)
+        return wprintf(L"could not make the stand-in taskbar\n"), 4;
+
+    WatchModules();
+    HostGraphics host;
+    if (!host.Create(softwareHost)) return wprintf(L"could not set up the host's graphics objects\n"), 4;
+    wprintf(softwareHost ? L"Host: holds software graphics objects; no graphics card driver in the process\n"
+                         : L"Host: holds its own graphics objects, like explorer\n");
+
+    int result = 0;
+    if (cycles > 0) result = Cycles(path, cycles, options);
+    if (rounds > 0) result = std::max(result, Reloads(path, rounds, options));
+    if (g_wrong) {
+        wprintf(L"RESULT: INVALID, the panel did not do what was asked %ld times\n", g_wrong);
+        return 4;
+    }
+    wprintf(result == 0 ? L"RESULT: PASS\n" : L"RESULT: FAIL (%d)\n", result);
+    if (g_ownFailure) return wprintf(L"our own code did not give everything back\n"), 3;
+    return result;
+}

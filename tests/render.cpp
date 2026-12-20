@@ -1,0 +1,59 @@
+// Draws a folder into a PNG file, as it would look on a given monitor. No window is shown.
+//
+//   render.exe <data> <appId> <out.png> [--scale 1.5] [--monitor 2560x1600] [--into 3,0]
+//              [--scroll rows] [--select n] [--hover n] [--theme light|dark] [--accent RRGGBB]
+//              [--taskbar-accent 1]
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <string>
+
+#include "../src/shell/panel.h"
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 4) return wprintf(L"usage: render <data> <appId> <out.png> [options]\n"), 2;
+    tbf::panel::Picture picture;
+    bool light = false, accentOnTaskbar = false, hasAccent = false;
+    BYTE palette[32] = {};
+    for (int i = 4; i + 1 < argc; i += 2) {
+        const std::wstring option = argv[i];
+        const wchar_t* value = argv[i + 1];
+        if (option == L"--scale") {
+            picture.scale = static_cast<float>(_wtof(value));
+        } else if (option == L"--monitor") {
+            picture.monitor.cx = _wtoi(value);
+            if (const wchar_t* by = wcschr(value, L'x')) picture.monitor.cy = _wtoi(by + 1);
+        } else if (option == L"--into") {
+            for (const wchar_t* at = value; at && *at; at = wcschr(at, L',') ? wcschr(at, L',') + 1 : nullptr)
+                picture.into.push_back(_wtoi(at));
+        } else if (option == L"--scroll") {
+            picture.scrolledRows = static_cast<float>(_wtof(value));
+        } else if (option == L"--select") {
+            picture.selected = _wtoi(value);
+        } else if (option == L"--hover") {
+            picture.hover = _wtoi(value);
+        } else if (option == L"--theme") {
+            light = wcscmp(value, L"light") == 0;
+        } else if (option == L"--taskbar-accent") {
+            accentOnTaskbar = _wtoi(value) != 0;
+        } else if (option == L"--accent") {  // every shade the one colour
+            const unsigned long color = wcstoul(value, nullptr, 16);
+            for (int shade = 0; shade < 8; ++shade) {
+                palette[4 * shade] = static_cast<BYTE>(color >> 16);
+                palette[4 * shade + 1] = static_cast<BYTE>(color >> 8);
+                palette[4 * shade + 2] = static_cast<BYTE>(color);
+            }
+            hasAccent = true;
+        } else {
+            return wprintf(L"unknown option %s\n", option.c_str()), 2;
+        }
+    }
+    picture.colours = tbf::MakeTheme(light, accentOnTaskbar, hasAccent ? palette : nullptr);
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
+    const bool drawn = tbf::panel::RenderPng(argv[3], argv[1], argv[2], picture);
+    CoUninitialize();
+    wprintf(drawn ? L"wrote %s\n" : L"could not draw %s\n", argv[3]);
+    return drawn ? 0 : 1;
+}

@@ -1,0 +1,29 @@
+// A small strict JSON reader, enough for config.json. It never trusts its input: depth and size
+// are bounded, and any mistake fails the whole parse.
+#pragma once
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace tbf::json {
+
+enum class Type { Null, Bool, Number, String, Array, Object };
+
+struct Value {
+    Type type = Type::Null;
+    bool boolean = false;
+    double number = 0;
+    std::wstring text;
+    std::vector<Value> items;                              // array
+    std::vector<std::pair<std::wstring, Value>> members;  // object
+
+    const Value* Get(const wchar_t* key) const {
+        for (const auto& member : members)
+            if (member.first == key) return &member.second;
+        return nullptr;
+    }
+};
+
+bool Parse(const char* utf8, size_t length, Value& out, std::wstring* error);
+
+}  // namespace tbf::json

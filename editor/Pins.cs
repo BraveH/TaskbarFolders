@@ -1,0 +1,198 @@
+// The taskbar pin of a folder: a shortcut with the folder's identity, and its icon.
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Media.Imaging;
+
+namespace TbfSettings;
+
+public static class Pins
+{
+    static readonly int[] IconSizes = { 16, 20, 24, 32, 40, 48, 64, 256 };
+
+    public static string Programs(Store store) => store.IsDefault
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Taskbar Folders")
+        : Path.Combine(store.Directory, "programs");
+
+    public static string Pinned =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                     @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+
+    public static string StubPath => Path.Combine(AppContext.BaseDirectory, "TbfOpen.exe");
+
+    static string FileName(Node folder)
+    {
+        var name = string.Concat(folder.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c)).Trim().TrimEnd('.');
+        return (name.Length > 0 ? name : "Folder") + ".lnk";
+    }
+
+    // The identity a folder's pin is given. Windows holds a button's name by its identity for as long as
+    // Explorer runs, so a folder that is renamed or repainted takes another one: its own, then a few
+    // characters that stand for the name and picture it has now (the icon file is named after its content).
+    static string Identity(Node folder, string icon) =>
+        Config.AppIdPrefix + folder.Id + "." + Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(folder.Name + "\n" + Path.GetFileName(icon))))[..8].ToLowerInvariant();
+
+    // Whether a pin of this identity is this folder's: the one it goes by in the configuration, or one
+    // given to it here.
+    public static bool Belongs(string identity, Node folder)
+    {
+        if (identity.Equals(Config.AppIdOf(folder), StringComparison.OrdinalIgnoreCase)) return true;
+        var own = Config.AppIdPrefix + folder.Id;
+        return folder.Id is { Length: > 0 } && (identity.Equals(own, StringComparison.OrdinalIgnoreCase) ||
+                                        identity.StartsWith(own + ".", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The identity a shortcut of ours was made with, told by what it starts the stub with. Null if the
+    // shortcut is not ours.
+    static string? IdentityOf(ShellInterop.Shortcut? link)
+    {
+        if (link == null || !link.Target.EndsWith("TbfOpen.exe", StringComparison.OrdinalIgnoreCase)) return null;
+        var words = link.Arguments.Split(' ', 2);
+        if (words.Length != 2) return null;
+        return words[0] == "--appid" ? words[1] : words[0] == "--open" ? Config.AppIdPrefix + words[1] : null;
+    }
+
+    static bool IsFor(string file, Node folder) =>
+        IdentityOf(ShellInterop.ReadShortcut(file)) is { } identity && Belongs(identity, folder);
+
+    // Two folders may share a name, and each needs a shortcut of its own: the second gets "(2)".
+    static string ShortcutPath(Store store, Node folder)
+    {
+        // The one it has, if that is still named for it; only then a free name.
+        var had = Directory.Exists(Programs(store))
+            ? Directory.GetFiles(Programs(store), "*.lnk").FirstOrDefault(file =>
+                NamedFor(file, folder) && IsFor(file, folder))
+            : null;
+        if (had != null) return had;
+        var stem = Path.GetFileNameWithoutExtension(FileName(folder));
+        for (var n = 1; ; n++)
+        {
+            var path = Path.Combine(Programs(store), n == 1 ? stem + ".lnk" : $"{stem} ({n}).lnk");
+            var link = File.Exists(path) ? ShellInterop.ReadShortcut(path) : null;
+            if (link == null) return path;
+        }
+    }
+
+    // Whether a shortcut's file name is still one this folder would be given.
+    static bool NamedFor(string file, Node folder)
+    {
+        string name = Path.GetFileNameWithoutExtension(file), stem = Path.GetFileNameWithoutExtension(FileName(folder));
+        return name.Equals(stem, StringComparison.OrdinalIgnoreCase)
+               || name.StartsWith(stem + " (", StringComparison.OrdinalIgnoreCase) && name.EndsWith(')');
+    }
+
+    static byte[] IconFile(Store store, Node folder)
+    {
+        var images = new List<byte[]>();
+        foreach (var size in IconSizes)
+        {
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(FolderArt.Draw(store, folder, size)));
+            using var memory = new MemoryStream();
+            encoder.Save(memory);
+            images.Add(memory.ToArray());
+        }
+        using var file = new MemoryStream();
+        var writer = new BinaryWriter(file);
+        writer.Write((ushort)0);
+        writer.Write((ushort)1);  // an icon
+        writer.Write((ushort)images.Count);
+        int offset = 6 + 16 * images.Count;
+        for (int i = 0; i < images.Count; i++)
+        {
+            writer.Write((byte)(IconSizes[i] >= 256 ? 0 : IconSizes[i]));
+            writer.Write((byte)(IconSizes[i] >= 256 ? 0 : IconSizes[i]));
+            writer.Write((byte)0);
+            writer.Write((byte)0);
+            writer.Write((ushort)1);
+            writer.Write((ushort)32);
+            writer.Write(images[i].Length);
+            writer.Write(offset);
+            offset += images[i].Length;
+        }
+        foreach (var image in images) writer.Write(image);
+        writer.Flush();
+        return file.ToArray();
+    }
+
+    // The folder's .ico files: one, but for those of earlier pictures not yet cleared away.
+    static string[] Icons(Store store, Node folder)
+    {
+        var directory = Path.Combine(store.Directory, "pins");
+        return Directory.Exists(directory)
+            ? Directory.GetFiles(directory, folder.Id + "*.ico")
+            : Array.Empty<string>();
+    }
+
+    // Whether this folder was ever given a shortcut, which then has to follow it.
+    public static bool Written(Store store, Node folder) => Icons(store, folder).Length > 0;
+
+    // The pinned shortcuts of this folder, however they are named.
+    public static List<string> PinnedCopies(Node folder) => Directory.Exists(Pinned)
+        ? Directory.GetFiles(Pinned, "*.lnk").Where(file => IsFor(file, folder)).ToList()
+        : new List<string>();
+
+    // Writes the folder's icon and shortcut. Returns the shortcut, and the identity its pin should have.
+    public static (string Shortcut, string Identity) Write(Store store, Node folder)
+    {
+        // Named after its content: the shell keeps what it has read of an icon file, so a picture that
+        // changes has to arrive as another file to reach the taskbar.
+        var bytes = IconFile(store, folder);
+        var icon = Path.Combine(store.Directory, "pins",
+            folder.Id + "-" + Convert.ToHexString(SHA256.HashData(bytes))[..12] + ".ico");
+        if (!File.Exists(icon))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(icon)!);
+            File.WriteAllBytes(icon, bytes);
+        }
+        var identity = Identity(folder, icon);
+        var shortcut = ShortcutPath(store, folder);
+        ShellInterop.WriteShortcut(shortcut, StubPath, "--appid " + identity, icon, identity, folder.Name);
+        // Earlier pictures go, but for one that a pin still shows until it has been replaced.
+        var shown = store.OnTaskbar
+            ? PinnedCopies(folder).Select(copy => ShellInterop.ReadShortcut(copy)?.IconPath ?? "").ToList()
+            : new List<string>();
+        foreach (var old in Icons(store, folder))
+            if (!old.Equals(icon, StringComparison.OrdinalIgnoreCase) && !shown.Contains(old, StringComparer.OrdinalIgnoreCase))
+                File.Delete(old);
+        return (shortcut, identity);
+    }
+
+    // Windows names a new pin after the shortcut it is made from, and adds "(2)" while the pin being
+    // replaced still has that name. Where the two would meet, the pin is made from a copy whose name
+    // differs by a character that does not show.
+    public static string Source(Store store, string shortcut, string replaced)
+    {
+        if (!Path.GetFileName(shortcut).Equals(Path.GetFileName(replaced), StringComparison.OrdinalIgnoreCase))
+            return shortcut;
+        var copy = Path.Combine(store.Directory, "pins", "swap", Path.GetFileNameWithoutExtension(shortcut) + "\u200B.lnk");
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        File.Copy(shortcut, copy, true);
+        return copy;
+    }
+
+    // Pins of ours that belong to no folder at the top any more: the identities to unpin.
+    public static List<string> Orphans(Config config)
+    {
+        var found = new List<string>();
+        if (!Directory.Exists(Pinned)) return found;
+        foreach (var file in Directory.GetFiles(Pinned, "*.lnk"))
+            if (IdentityOf(ShellInterop.ReadShortcut(file)) is { } identity &&
+                !config.Folders.Any(folder => Belongs(identity, folder)))
+                found.Add(identity);
+        return found;
+    }
+
+    // The Start menu entry of a folder that was renamed or removed.
+    public static void RemoveStale(Store store, Config config)
+    {
+        if (!Directory.Exists(Programs(store))) return;
+        foreach (var file in Directory.GetFiles(Programs(store), "*.lnk"))
+        {
+            if (IdentityOf(ShellInterop.ReadShortcut(file)) is not { } identity) continue;
+            var folder = config.Folders.FirstOrDefault(f => Belongs(identity, f));
+            if (folder == null || !NamedFor(file, folder)) File.Delete(file);
+        }
+    }
+}

@@ -1,0 +1,60 @@
+// The folders, as the editor saves them in config.json. Read-only here: nothing in explorer
+// writes the file.
+#pragma once
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace tbf {
+
+struct Item {
+    bool isFolder = false;
+    std::wstring name;
+    std::wstring target;      // program, file, folder, shortcut, URL or shell:AppsFolder\...
+    std::wstring args;
+    std::wstring workingDir;
+    std::wstring icon;        // a PNG file name in icons\, or empty
+    bool runAsAdmin = false;
+    int columns = 0;          // folders only; 0 = choose automatically
+    std::vector<Item> items;  // folders only
+};
+
+// A folder that is pinned to the taskbar. How its panel lays itself out goes for every folder inside.
+struct Folder : Item {
+    std::wstring id;
+    std::wstring appId;              // the pin's AppUserModelID
+    bool paged = false;              // pages that slide sideways, not a list that scrolls
+    int maxColumns = 0, maxRows = 0;  // both set: at most this many; 0: as much of the screen as allowed
+};
+
+struct Settings {
+    float maxWidthShare = 0.40f;  // of the monitor
+    float maxHeightShare = 0.50f;
+    bool keepTaskbarShown = true;
+};
+
+struct Config {
+    Settings settings;
+    std::vector<Folder> folders;
+
+    const Folder* Find(const wchar_t* appId) const;
+};
+
+// Parses the file's text (UTF-8). Returns null if it is not a usable configuration.
+std::shared_ptr<const Config> ParseConfig(const char* bytes, size_t length, std::wstring* error);
+
+// Reads config.json from a data directory, again only when the file has changed. A file that
+// cannot be read or understood leaves the last good configuration in place.
+class ConfigStore {
+public:
+    std::shared_ptr<const Config> Load(const std::wstring& dataDirectory);
+    void Forget();
+    unsigned long long Written() const { return written_; }  // of the file it last read
+
+private:
+    std::shared_ptr<const Config> config_;
+    unsigned long long written_ = 0;
+    unsigned long long size_ = 0;
+};
+
+}  // namespace tbf

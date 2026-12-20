@@ -1,0 +1,153 @@
+#include "config.h"
+
+#include <cwchar>
+
+#include "../common/product.h"
+#include "../common/util.h"
+#include "json.h"
+#include "log.h"
+
+namespace tbf {
+namespace {
+
+constexpr unsigned long long kLargestFile = 4 << 20;
+constexpr size_t kMostItems = 4000;  // in the whole configuration
+
+std::wstring Text(const json::Value& object, const wchar_t* key) {
+    const json::Value* value = object.Get(key);
+    return value && value->type == json::Type::String ? value->text : std::wstring();
+}
+
+double Number(const json::Value& object, const wchar_t* key, double otherwise) {
+    const json::Value* value = object.Get(key);
+    return value && value->type == json::Type::Number ? value->number : otherwise;
+}
+
+bool Flag(const json::Value& object, const wchar_t* key, bool otherwise) {
+    const json::Value* value = object.Get(key);
+    return value && value->type == json::Type::Bool ? value->boolean : otherwise;
+}
+
+// An icon is a file name inside icons\, never a path that could point elsewhere.
+std::wstring IconName(const json::Value& object) {
+    std::wstring name = Text(object, L"icon");
+    if (name.find_first_of(L"\\/:") != std::wstring::npos) name.clear();
+    return name;
+}
+
+void ReadItems(const json::Value& object, Item& folder, size_t& count);
+
+void ReadItem(const json::Value& object, Item& item, size_t& count) {
+    item.isFolder = Text(object, L"kind") == L"folder" || object.Get(L"items") != nullptr;
+    item.name = Text(object, L"name");
+    item.target = Text(object, L"target");
+    item.args = Text(object, L"args");
+    item.workingDir = Text(object, L"workingDir");
+    item.icon = IconName(object);
+    item.runAsAdmin = Flag(object, L"runAsAdmin", false);
+    const double columns = Number(object, L"columns", 0);
+    item.columns = columns >= 1 && columns <= 64 ? static_cast<int>(columns) : 0;
+    if (item.isFolder) ReadItems(object, item, count);
+}
+
+void ReadItems(const json::Value& object, Item& folder, size_t& count) {
+    const json::Value* items = object.Get(L"items");
+    if (!items || items->type != json::Type::Array) return;
+    for (const json::Value& value : items->items) {
+        if (value.type != json::Type::Object || count >= kMostItems) continue;
+        ++count;
+        folder.items.emplace_back();
+        ReadItem(value, folder.items.back(), count);
+    }
+}
+
+}  // namespace
+
+// The identity of a folder, or one of the identities its pin takes: the prefix, the folder's id, and
+// then perhaps a dot and what tells one name or picture from another (editor\Pins.cs).
+const Folder* Config::Find(const wchar_t* appId) const {
+    for (const Folder& folder : folders)
+        if (_wcsicmp(folder.appId.c_str(), appId) == 0) return &folder;
+    constexpr size_t kPrefix = ARRAYSIZE(kAppIdPrefix) - 1;
+    if (_wcsnicmp(appId, kAppIdPrefix, kPrefix) != 0) return nullptr;
+    const wchar_t* id = appId + kPrefix;
+    const size_t length = wcscspn(id, L".");
+    for (const Folder& folder : folders)
+        if (length && folder.id.size() == length && _wcsnicmp(folder.id.c_str(), id, length) == 0) return &folder;
+    return nullptr;
+}
+
+std::shared_ptr<const Config> ParseConfig(const char* bytes, size_t length, std::wstring* error) {
+    json::Value root;
+    if (!json::Parse(bytes, length, root, error)) return nullptr;
+    const json::Value* folders = root.Get(L"folders");
+    if (root.type != json::Type::Object || !folders || folders->type != json::Type::Array) {
+        if (error) *error = L"there is no \"folders\" list";
+        return nullptr;
+    }
+    auto config = std::make_shared<Config>();
+    if (const json::Value* settings = root.Get(L"settings")) {
+        const double width = Number(*settings, L"maxWidthPercent", 40), height = Number(*settings, L"maxHeightPercent", 50);
+        if (width >= 10 && width <= 95) config->settings.maxWidthShare = static_cast<float>(width / 100);
+        if (height >= 10 && height <= 95) config->settings.maxHeightShare = static_cast<float>(height / 100);
+        config->settings.keepTaskbarShown = Flag(*settings, L"keepTaskbarShown", true);
+    }
+    size_t count = 0;
+    for (const json::Value& value : folders->items) {
+        if (value.type != json::Type::Object) continue;
+        Folder folder;
+        ReadItem(value, folder, count);
+        folder.isFolder = true;
+        if (folder.items.empty()) ReadItems(value, folder, count);
+        folder.paged = Text(value, L"view") == L"pages";
+        if (Text(value, L"sizing") == L"grid") {
+            const double columns = Number(value, L"maxColumns", 4), rows = Number(value, L"maxRows", 3);
+            folder.maxColumns = columns >= 1 && columns <= 100 ? static_cast<int>(columns) : 4;
+            folder.maxRows = rows >= 1 && rows <= 100 ? static_cast<int>(rows) : 3;
+        }
+        folder.id = Text(value, L"id");
+        folder.appId = Text(value, L"appId");
+        if (folder.appId.empty() && !folder.id.empty()) folder.appId = kAppIdPrefix + folder.id;
+        if (!folder.appId.empty()) config->folders.push_back(std::move(folder));
+    }
+    return config;
+}
+
+std::shared_ptr<const Config> ConfigStore::Load(const std::wstring& dataDirectory) {
+    const std::wstring path = dataDirectory + L"\\config.json";
+    const Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!file) return config_;
+    BY_HANDLE_FILE_INFORMATION information;
+    if (!GetFileInformationByHandle(file.Get(), &information)) return config_;
+    const auto written = static_cast<unsigned long long>(information.ftLastWriteTime.dwHighDateTime) << 32 |
+                         information.ftLastWriteTime.dwLowDateTime;
+    const auto size = static_cast<unsigned long long>(information.nFileSizeHigh) << 32 | information.nFileSizeLow;
+    if (config_ && written == written_ && size == size_) return config_;
+    if (size == 0 || size > kLargestFile) {
+        Log(L"config: ignored, it is %llu bytes", size);
+        return config_;
+    }
+    std::vector<char> bytes(static_cast<size_t>(size));
+    DWORD read = 0;
+    if (!ReadFile(file.Get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())
+        return config_;
+    std::wstring error;
+    std::shared_ptr<const Config> parsed = ParseConfig(bytes.data(), bytes.size(), &error);
+    if (!parsed) {
+        Log(L"config: not used (%s)", error.c_str());
+        return config_;
+    }
+    config_ = parsed;
+    written_ = written;
+    size_ = size;
+    Log(L"config: %zu folders", config_->folders.size());
+    return config_;
+}
+
+void ConfigStore::Forget() {
+    config_.reset();
+    written_ = size_ = 0;
+}
+
+}  // namespace tbf

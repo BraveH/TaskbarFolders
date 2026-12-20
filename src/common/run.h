@@ -1,0 +1,70 @@
+// How the DLL in explorer asks TbfOpen.exe to start something, or to read what the folders'
+// shortcuts stand for:
+//
+//   TbfOpen.exe --run <open|runas|show> <target> <arguments> <working directory>
+//   TbfOpen.exe --resolve <data directory>
+//
+// and for the taskbar's right-click list of an item (its jump list), which TbfOpen.exe shows:
+//
+//   TbfOpen.exe --jump <data directory> <panel window> <token> <x> <y> <name> <target> <arguments> <working directory>
+//
+// x, y are screen pixels: the list's bottom edge sits there, centred on x. TbfOpen.exe stays while
+// the list is up, and says what became of it by sending kJumpMessage to the panel window, with the
+// token as wParam and a Jump as lParam. The panel answers 0 if it no longer wants the list.
+#pragma once
+#include <string>
+
+namespace tbf::run {
+
+constexpr wchar_t kSwitch[] = L"--run";
+constexpr wchar_t kOpen[] = L"open";
+constexpr wchar_t kRunAsAdmin[] = L"runas";
+constexpr wchar_t kShow[] = L"show";  // show the target in File Explorer
+constexpr wchar_t kResolve[] = L"--resolve";
+constexpr wchar_t kTargetsFile[] = L"targets.tsv";  // what --resolve writes into the data directory
+constexpr wchar_t kJump[] = L"--jump";
+constexpr int kJumpArguments = 11;  // the program's name included
+constexpr unsigned kJumpMessage = 0x8000 + 9;  // WM_APP + 9
+constexpr wchar_t kListClass[] = L"Windows.UI.Core.CoreWindow";  // the class of the list's window
+// While a folder is shown, TbfOpen.exe says where its pin's button is (--follow panel token appId x y,
+// the point being somewhere on the panel's monitor): the message's lParam holds the button's middle
+// and top in screen pixels, both kNowhere if it cannot be seen. The panel answers 0 once it has no
+// more use for it.
+constexpr wchar_t kFollow[] = L"--follow";
+constexpr int kFollowArguments = 7;  // the program's name included
+constexpr unsigned kFollowMessage = 0x8000 + 12;  // WM_APP + 12
+constexpr short kNowhere = -32768;
+// Shown: the list is up. Failed: this item has none here. Chosen: a row was pressed. Escaped: closed
+// with Esc. Away: something else was pressed.
+enum class Jump { Shown = 1, Failed, Chosen, Escaped, Away };
+
+// Appends `value` so that CommandLineToArgvW gives it back unchanged, whatever is in it.
+inline void Append(std::wstring& line, const std::wstring& value) {
+    line += L" \"";
+    size_t slashes = 0;
+    for (const wchar_t c : value) {
+        if (c == L'\\') {
+            ++slashes;
+            continue;
+        }
+        // Backslashes are literal, except before a quote, where each one has to be doubled.
+        line.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        slashes = 0;
+        line += c;
+    }
+    line.append(slashes * 2, L'\\');  // these come before our closing quote
+    line += L'"';
+}
+
+inline std::wstring CommandLine(const std::wstring& helper, const wchar_t* verb, const std::wstring& target,
+                                const std::wstring& arguments, const std::wstring& workingDir) {
+    std::wstring line = L"\"" + helper + L"\"";  // a path cannot hold a quote
+    Append(line, kSwitch);
+    Append(line, verb);
+    Append(line, target);
+    Append(line, arguments);
+    Append(line, workingDir);
+    return line;
+}
+
+}  // namespace tbf::run

@@ -1,0 +1,390 @@
+// TbfOpen.exe: what a folder's pin points at. Its click normally never gets this far, because the
+// hook answers it inside explorer. It runs when the hook is not there (after a restart of
+// explorer, or before anything loaded it): it loads the DLL and asks the panel to open. If folders
+// cannot load, it shows the folder as an ordinary menu instead.
+//
+//   TbfOpen.exe --open <folder id>
+//   TbfOpen.exe --appid <AppUserModelID>
+//
+// It also starts what is chosen in the panel, so that explorer never calls the shell for that itself
+// (see common\run.h):
+//
+//   TbfOpen.exe --run <open|runas|show> <target> <arguments> <working directory>
+//
+// And it asks what the taskbar files each program and shortcut of the folders under, so that the panel
+// can tell which windows are theirs:  TbfOpen.exe --resolve <data directory>
+// And it shows the taskbar's right-click list for an item of a folder:  --jump  (common\run.h, jump.h)
+#include <windows.h>
+
+#include <shellapi.h>
+#include <shellscalingapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <uiautomation.h>
+#include <wrl/client.h>
+
+#include <string>
+#include <vector>
+
+#include "../common/inject.h"
+#include "../common/product.h"
+#include "../common/run.h"
+#include "../common/state.h"
+#include "../common/taskbar.h"
+#include "../common/util.h"
+#include "../shell/apps.h"
+#include "../shell/config.h"
+#include "../shell/log.h"
+#include "jump.h"
+#include "shortcut.h"
+
+namespace {
+
+std::wstring DirectoryOf(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L'\\');
+    // Only for something that looks like a file on a drive or a share.
+    return slash != std::wstring::npos && path.find(L":\\") != std::wstring::npos ? path.substr(0, slash)
+                                                                               : std::wstring();
+}
+
+// Where a shortcut leads, or the path itself.
+std::wstring LinkTarget(const std::wstring& path) {
+    if (path.size() < 4 || _wcsicmp(path.c_str() + path.size() - 4, L".lnk") != 0) return path;
+    Microsoft::WRL::ComPtr<IShellLinkW> link;
+    Microsoft::WRL::ComPtr<IPersistFile> file;
+    wchar_t target[MAX_PATH] = {};
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
+        FAILED(link.As(&file)) || FAILED(file->Load(path.c_str(), STGM_READ)) ||
+        link->GetPath(target, ARRAYSIZE(target), nullptr, 0) != S_OK || !target[0])
+        return path;
+    return target;
+}
+
+void ShowInExplorer(const std::wstring& path) {
+    const std::wstring target = LinkTarget(path);
+    PIDLIST_ABSOLUTE item = nullptr;
+    HRESULT hr = SHParseDisplayName(target.c_str(), nullptr, &item, 0, nullptr);
+    if (SUCCEEDED(hr)) hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+    ILFree(item);
+    if (FAILED(hr)) tbf::Log(L"launch: could not show %s (0x%08lX)", target.c_str(), hr);
+}
+
+void Start(const wchar_t* verb, const std::wstring& target, const std::wstring& arguments,
+           const std::wstring& workingDir) {
+    AllowSetForegroundWindow(ASFW_ANY);  // hand on the foreground we were given
+    if (wcscmp(verb, tbf::run::kShow) == 0) return ShowInExplorer(target);
+    const std::wstring directory = workingDir.empty() ? DirectoryOf(target) : workingDir;
+    SHELLEXECUTEINFOW info = {sizeof(info)};
+    info.fMask = SEE_MASK_NOASYNC;  // we end as soon as this returns
+    info.lpVerb = wcscmp(verb, tbf::run::kRunAsAdmin) == 0 ? tbf::run::kRunAsAdmin : nullptr;
+    info.lpFile = target.c_str();
+    info.lpParameters = arguments.empty() ? nullptr : arguments.c_str();
+    info.lpDirectory = directory.empty() ? nullptr : directory.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&info)) tbf::Log(L"launch: could not open %s (%lu)", target.c_str(), GetLastError());
+}
+
+// What is known of one program or shortcut of the folders.
+struct Target {
+    std::wstring key, exe, appId;
+    bool arguments;
+};
+
+void FindTargets(const tbf::Item& folder, tbf::apps::Resolver& resolver, std::vector<Target>& found) {
+    for (const tbf::Item& item : folder.items) {
+        if (item.isFolder) {
+            FindTargets(item, resolver, found);
+            continue;
+        }
+        const size_t size = item.target.size();
+        const wchar_t* const end = size > 4 ? item.target.c_str() + size - 4 : L"";
+        Target target = {tbf::apps::Key(item), L"", L"", !item.args.empty()};
+        if (_wcsicmp(end, L".lnk") == 0) {
+            const tbf::shortcut::Shortcut read = tbf::shortcut::Read(item.target);
+            target.exe = read.Program();
+            target.appId = resolver.ForShortcut(item.target);
+            if (target.appId.empty()) target.appId = read.appId;
+            target.arguments = target.arguments || read.hasArguments;
+        } else if (_wcsicmp(end, L".exe") == 0) {
+            target.exe = item.target;
+            target.appId = resolver.ForProgram(item.target, item.args, item.workingDir);
+        } else {
+            continue;
+        }
+        found.push_back(std::move(target));
+    }
+}
+
+// The file's lines: the program whose windows are the item's own, and what the taskbar files it
+// under. `listed`: also by the Start menu's own list, which takes a second to read.
+std::wstring Lines(const std::vector<Target>& targets, bool listed) {
+    std::wstring lines;
+    for (const Target& target : targets) {
+        const std::wstring appId =
+            listed ? tbf::shortcut::Preferred(target.exe, target.appId, target.arguments) : target.appId;
+        const tbf::apps::Identity identity = tbf::apps::Filed(target.exe, appId, target.arguments);
+        lines += target.key + L"\t" + identity.exe + L"\t" + identity.appId + L"\n";
+    }
+    return lines;
+}
+
+// Writes the file the panel reads, in one step, so that it never sees half of it.
+void WriteTargets(const std::wstring& data, const std::wstring& lines) {
+    const std::wstring path = data + L"\\" + tbf::run::kTargetsFile;
+    const std::wstring partial = path + L"." + std::to_wstring(GetCurrentProcessId());
+    const HANDLE file = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    const DWORD bytes = static_cast<DWORD>(lines.size() * sizeof(wchar_t));
+    const bool ok = WriteFile(file, lines.data(), bytes, &written, nullptr) && written == bytes;
+    CloseHandle(file);
+    if (!ok || !MoveFileExW(partial.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(partial.c_str());
+}
+
+// The first time, first with what can be had at once, for the folder that has just been opened. A
+// file that is there already is only replaced by a complete one: it has the Start menu's names.
+void Resolve(const std::wstring& data) {
+    tbf::ConfigStore store;
+    const std::shared_ptr<const tbf::Config> config = store.Load(data);
+    if (!config) return;
+    tbf::apps::Resolver resolver;
+    std::vector<Target> targets;
+    for (const tbf::Folder& folder : config->folders) FindTargets(folder, resolver, targets);
+    if (GetFileAttributesW((data + L"\\" + tbf::run::kTargetsFile).c_str()) == INVALID_FILE_ATTRIBUTES)
+        WriteTargets(data, Lines(targets, false));
+    WriteTargets(data, Lines(targets, true));
+}
+
+bool OpenInExplorer(const std::wstring& appId, const tbf::inject::Taskbar& taskbar) {
+    HWND panel = nullptr;
+    for (int i = 0; i < 50 && !panel; ++i) {
+        panel = tbf::inject::PanelOf(taskbar.process);
+        if (!panel) Sleep(100);
+    }
+    if (!panel) return false;
+
+    // The pointer is still on the pin that was clicked; the panel opens above its taskbar.
+    POINT cursor = {};
+    GetCursorPos(&cursor);
+    const HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    UINT dpiX = 96, dpiY = 96;
+    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
+    MONITORINFO info = {sizeof(info)};
+    GetMonitorInfoW(monitor, &info);
+
+    tbf::OpenRequest request = {};
+    request.anchorX = cursor.x - MulDiv(22, dpiX, 96);
+    request.anchorY = info.rcMonitor.bottom - MulDiv(48, dpiY, 96);
+    wcsncpy_s(request.appId, appId.c_str(), _TRUNCATE);
+
+    AllowSetForegroundWindow(taskbar.process);
+    COPYDATASTRUCT data = {tbf::kOpenRequest, sizeof(request), &request};
+    DWORD_PTR accepted = 0;
+    return SendMessageTimeoutW(panel, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 3000,
+                               &accepted) &&
+           accepted;
+}
+
+// The folder as a menu, with submenus for folders inside it.
+HMENU BuildMenu(const tbf::Item& folder, std::vector<const tbf::Item*>& items) {
+    const HMENU menu = CreatePopupMenu();
+    if (!menu) return nullptr;
+    for (const tbf::Item& item : folder.items) {
+        if (items.size() >= 2000) break;
+        if (item.isFolder) {
+            const HMENU child = BuildMenu(item, items);
+            if (child && !AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(child), item.name.c_str()))
+                DestroyMenu(child);
+        } else {
+            items.push_back(&item);
+            AppendMenuW(menu, MF_STRING, items.size(), item.name.c_str());
+        }
+    }
+    if (folder.items.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"(empty)");
+    return menu;
+}
+
+void ShowMenu(const std::wstring& appId, const std::wstring& data, const wchar_t* why) {
+    tbf::ConfigStore store;
+    const std::shared_ptr<const tbf::Config> config = store.Load(data);
+    const tbf::Folder* folder = config ? config->Find(appId.c_str()) : nullptr;
+
+    std::vector<const tbf::Item*> items;
+    const HMENU menu = folder ? BuildMenu(*folder, items) : CreatePopupMenu();
+    if (!menu) return;
+    constexpr UINT kRetry = 5000, kEdit = 5001;
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, why);
+    AppendMenuW(menu, MF_STRING, kRetry, L"Try again");
+    AppendMenuW(menu, MF_STRING, kEdit, L"Edit folders\x2026");
+
+    const HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                                       GetModuleHandleW(nullptr), nullptr);
+    if (owner) {
+        POINT cursor = {};
+        GetCursorPos(&cursor);
+        SetForegroundWindow(owner);
+        const UINT chosen = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, cursor.x, cursor.y,
+                                             owner, nullptr);
+        const std::wstring here = tbf::ModuleDirectory(nullptr);
+        if (chosen >= 1 && chosen <= items.size()) {
+            const tbf::Item& item = *items[chosen - 1];
+            Start(item.runAsAdmin ? tbf::run::kRunAsAdmin : tbf::run::kOpen, item.target, item.args, item.workingDir);
+        } else if (chosen == kRetry) {
+            ShellExecuteW(nullptr, nullptr, (here + L"\\TbfLoader.exe").c_str(), L"--repair", nullptr, SW_HIDE);
+        } else if (chosen == kEdit) {
+            ShellExecuteW(nullptr, nullptr, (here + L"\\TbfSettings.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        DestroyWindow(owner);
+    }
+    DestroyMenu(menu);  // submenus included
+}
+
+// Tells the panel where the pin's button is, for as long as the panel wants to know, so that its
+// callout can go after the button when the taskbar moves it. The asking is done here: explorer only
+// answers, as it does any screen reader.
+void Follow(HWND panel, WPARAM token, const std::wstring& appId, POINT at) {
+    using Microsoft::WRL::ComPtr;
+    const HMONITOR monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+    // The bar is the XAML in a taskbar window of that monitor. Other programs have windows of the
+    // taskbar's class names too, without it.
+    HWND bridge = nullptr;
+    for (const wchar_t* name : {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"})
+        for (HWND tray = FindWindowExW(nullptr, nullptr, name, nullptr); tray && !bridge;
+             tray = FindWindowExW(nullptr, tray, name, nullptr))
+            if (MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST) == monitor)
+                bridge = FindWindowExW(tray, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr);
+    ComPtr<IUIAutomation> automation;
+    ComPtr<IUIAutomationElement> bar, button;
+    ComPtr<IUIAutomationCondition> condition;
+    VARIANT id;
+    VariantInit(&id);
+    id.vt = VT_BSTR;
+    id.bstrVal = SysAllocString((L"Appid: " + appId).c_str());
+    const bool able =
+        bridge && id.bstrVal &&
+        SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))) &&
+        SUCCEEDED(automation->ElementFromHandle(bridge, &bar)) &&
+        SUCCEEDED(automation->CreatePropertyCondition(UIA_AutomationIdPropertyId, id, &condition));
+    VariantClear(&id);
+    if (!able) return;
+    // While buttons slide to new places the bar says where one is going, then where it is on the way:
+    // only a place read twice running is passed on, so that the callout goes there once.
+    const LPARAM nowhere = MAKELPARAM(tbf::run::kNowhere, tbf::run::kNowhere);
+    LPARAM read = nowhere, settled = nowhere;
+    // A button that cannot be found is looked for less often: looking goes through the whole bar.
+    for (const ULONGLONG began = GetTickCount64(); GetTickCount64() - began < 30 * 60 * 1000;
+         Sleep(button ? 150 : 1000)) {
+        LPARAM where = MAKELPARAM(tbf::run::kNowhere, tbf::run::kNowhere);
+        RECT area = {};
+        // The bar uses its buttons again for other programs: is this one still ours?
+        if (button) {
+            BSTR now = nullptr;
+            if (FAILED(button->get_CurrentAutomationId(&now)) || !now || L"Appid: " + appId != now) button.Reset();
+            SysFreeString(now);
+        }
+        if (!button) bar->FindFirst(TreeScope_Descendants, condition.Get(), &button);
+        if (button && SUCCEEDED(button->get_CurrentBoundingRectangle(&area)) && area.right > area.left)
+            where = MAKELPARAM((area.left + area.right) / 2, area.top);
+        else
+            button.Reset();  // gone, or made anew: looked for again
+        if (where == read) settled = where;
+        read = where;
+        DWORD_PTR wanted = 0;
+        if (!SendMessageTimeoutW(panel, tbf::run::kFollowMessage, token, settled, SMTO_ABORTIFHUNG, 1000, &wanted)) {
+            if (!IsWindow(panel)) return;  // else explorer was busy
+        } else if (!wanted) {
+            return;
+        }
+    }
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int count = 0;
+    wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (arguments && count == 6 && wcscmp(arguments[1], tbf::run::kSwitch) == 0) {
+        // Something chosen in the panel: start it and end.
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+        tbf::LogOpen(tbf::DefaultDataDirectory());  // written to only if it cannot be started
+        Start(arguments[2], arguments[3], arguments[4], arguments[5]);
+        CoUninitialize();
+        LocalFree(arguments);
+        return 0;
+    }
+    if (arguments && count == 3 && wcscmp(arguments[1], tbf::run::kResolve) == 0) {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+        Resolve(arguments[2]);
+        CoUninitialize();
+        LocalFree(arguments);
+        return 0;
+    }
+    if (arguments && count == tbf::run::kJumpArguments && wcscmp(arguments[1], tbf::run::kJump) == 0) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+        tbf::jump::Request request;
+        request.data = arguments[2];
+        request.panel = reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3])));
+        request.token = static_cast<WPARAM>(_wtoi64(arguments[4]));
+        request.at = {_wtoi(arguments[5]), _wtoi(arguments[6])};
+        request.name = arguments[7];
+        request.target = arguments[8];
+        request.args = arguments[9];
+        request.workingDir = arguments[10];
+        tbf::LogOpen(tbf::DefaultDataDirectory());
+        tbf::jump::Show(request);
+        CoUninitialize();
+        LocalFree(arguments);
+        return 0;
+    }
+    if (arguments && count == tbf::run::kFollowArguments && wcscmp(arguments[1], tbf::run::kFollow) == 0) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
+        Follow(reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[2]))),
+               static_cast<WPARAM>(_wtoi64(arguments[3])), arguments[4],
+               {_wtoi(arguments[5]), _wtoi(arguments[6])});
+        CoUninitialize();  // after the automation objects above have gone
+        LocalFree(arguments);
+        return 0;
+    }
+    // Our own identity: any window of ours must never be filed under a folder's pin.
+    SetCurrentProcessExplicitAppUserModelID(L"TaskbarFolders.Open");
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    std::wstring appId;
+    if (arguments && count >= 3 && wcscmp(arguments[1], L"--open") == 0)
+        appId = std::wstring(tbf::kAppIdPrefix) + arguments[2];
+    if (arguments && count >= 3 && wcscmp(arguments[1], L"--appid") == 0) appId = arguments[2];
+    LocalFree(arguments);
+    if (appId.empty()) return 2;
+
+    const std::wstring data = tbf::DefaultDataDirectory();
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+    tbf::state::Create(data);
+    tbf::LogOpen(data);
+    const wchar_t* why = L"Folders could not load into the taskbar";
+    bool opened = false;
+    if (tbf::state::FailedLoads(data) >= tbf::state::kMostFailedLoads) {
+        why = L"Folders stopped after explorer kept ending unexpectedly";
+    } else if (tbf::inject::Taskbar taskbar; tbf::inject::FindTaskbar(taskbar) &&
+                                             !tbf::inject::IsLoaded(taskbar.process) && !tbf::HaveOffsets(data)) {
+        // Windows has been updated. The loader can work out where things are now; it takes a moment,
+        // and the next click finds the folders back.
+        if (tbf::SymbolDownloadAllowed()) {
+            ShellExecuteW(nullptr, nullptr, (tbf::ModuleDirectory(nullptr) + L"\\TbfLoader.exe").c_str(), L"--load",
+                          nullptr, SW_HIDE);
+            why = L"Windows was updated: folders will be back shortly";
+        } else {
+            why = L"Windows was updated: install Taskbar Folders again";
+        }
+    } else {
+        const tbf::inject::Result result = tbf::inject::Load(tbf::ModuleDirectory(nullptr) + L"\\TbfShell.dll");
+        if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
+            tbf::inject::FindTaskbar(taskbar))
+            opened = OpenInExplorer(appId, taskbar);
+        if (!opened) tbf::Log(L"stub: could not open in explorer (%s)", tbf::inject::Describe(result));
+    }
+    if (!opened) ShowMenu(appId, data, why);
+    CoUninitialize();
+    return 0;
+}

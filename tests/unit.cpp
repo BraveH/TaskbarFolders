@@ -1,0 +1,373 @@
+// Checks of the parts that need no window: the JSON reader, the configuration, the layout.
+#include <windows.h>
+
+#include <objbase.h>
+#include <shellapi.h>
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "../src/common/jumplayout.h"
+#include "../src/common/run.h"
+#include "../src/common/taskbar.h"
+#include "../src/shell/apps.h"
+#include "../src/shell/config.h"
+#include "../src/shell/json.h"
+#include "../src/shell/layout.h"
+#include "../src/shell/theme.h"
+
+namespace {
+
+int g_failed;
+
+void Check(bool ok, const char* what) {
+    if (ok) return;
+    ++g_failed;
+    std::printf("FAIL %s\n", what);
+}
+
+bool Parses(const char* text) {
+    tbf::json::Value value;
+    std::wstring error;
+    return tbf::json::Parse(text, std::strlen(text), value, &error);
+}
+
+void Json() {
+    Check(Parses("{}"), "empty object");
+    Check(Parses("\xEF\xBB\xBF [1, -2.5e3, true, false, null, \"a\\u00e9\\n\"]"), "values with a byte order mark");
+    for (const char* bad : {"", "{", "}", "[1,]", "{\"a\":}", "{a:1}", "[1 2]", "\"abc", "\"\\x\"", "nul", "01x", "{} {}",
+                            "\"\x01\"", "\xFF\xFE", "-", "1.2.3"})
+        Check(!Parses(bad), bad);
+    Check(!Parses(std::string(5000, '[').c_str()), "very deep nesting is refused, not a crash");
+    std::string deep(150, '[');
+    deep += std::string(150, ']');
+    Check(Parses(deep.c_str()), "150 levels are fine");
+}
+
+void Colours() {
+    BYTE palette[32] = {};  // shade n is (10n+5, 10n+6, 10n+7)
+    for (int shade = 0; shade < 8; ++shade)
+        for (int part = 0; part < 3; ++part) palette[4 * shade + part] = static_cast<BYTE>(10 * shade + 5 + part);
+    const tbf::Theme dark = tbf::MakeTheme(false, false, palette), light = tbf::MakeTheme(true, false, palette);
+    Check(tbf::MakeTheme(false, false, nullptr) == tbf::Theme(), "before Windows is asked, as in dark mode");
+    Check(dark.accent == 0x0F1011, "dark mode takes a lighter shade of the accent");
+    Check(light.accent == 0x2D2E2F, "light mode takes a darker one");
+    Check(dark.body != light.body && dark.ink != light.ink && dark.onAccent == 0xFFFFFF, "light and dark differ");
+    Check(tbf::MakeTheme(false, true, palette).body == 0x373839, "the accent on the taskbar is on the panel too");
+    Check(tbf::MakeTheme(true, true, palette) == light, "but the taskbar takes it in dark mode only");
+    std::memset(palette, 0xF0, sizeof(palette));
+    Check(tbf::MakeTheme(false, false, palette).onAccent == 0x000000, "dark text on a pale accent");
+}
+
+void Offsets() {
+    tbf::TaskbarOffsets read;
+    const char* good = "TBF1 CB8CDBEF 3B5000 2350A0 7 12E190 235D90 13 A3A0\r\n";
+    Check(tbf::ParseOffsets(good, std::strlen(good), read) && read.timeDateStamp == 0xCB8CDBEF &&
+              read.launchSlot == 7 && read.getAppIdSlot == 0x13 && read.getAppId == 0xA3A0,
+          "offsets are read");
+    for (const char* bad : {"", "TBF1", "TBF2 1 2 3 4 5 6 7 8", "TBF1 1 2000 10 7 20 30", "TBF1 1 2000 10 7 20 30 3 zz",
+                            "TBF1 1 2000 2000 7 20 30 3 40", "TBF1 1 2000 1FF8 7 20 30 3 40",
+                            "TBF1 1 2000 10 200 20 30 3 40", "TBF1 1 2000 10 7 20000 30 3 40",
+                            "TBF1 100000000 2000 10 7 20 30 3 40"})
+        Check(!tbf::ParseOffsets(bad, std::strlen(bad), read), bad);
+    Check(tbf::Plausible(tbf::BuiltInOffsets()), "the built-in offsets are plausible");
+
+    IMAGE_NT_HEADERS64 headers = {};
+    headers.FileHeader.TimeDateStamp = tbf::BuiltInOffsets().timeDateStamp;
+    headers.OptionalHeader.SizeOfImage = tbf::BuiltInOffsets().sizeOfImage;
+    Check(tbf::OffsetsFor(L"Z:\\nowhere", headers, read), "the built-in offsets are used where they fit");
+    ++headers.FileHeader.TimeDateStamp;
+    Check(!tbf::OffsetsFor(L"Z:\\nowhere", headers, read), "and nothing where they do not and there is no file");
+
+    // As after a Windows update: the file TbfLoader wrote is for the new Taskbar.dll.
+    wchar_t temporary[MAX_PATH] = {};
+    GetTempPathW(ARRAYSIZE(temporary), temporary);
+    const std::wstring directory = temporary + std::wstring(L"tbf-unit-") + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(directory.c_str(), nullptr);
+    char text[200];
+    const int length = std::snprintf(text, sizeof(text), "TBF1 %lX 3B5000 2350A0 7 12E190 235D90 13 A3A0\r\n",
+                                     headers.FileHeader.TimeDateStamp);
+    headers.OptionalHeader.SizeOfImage = 0x3B5000;
+    const std::wstring path = directory + L"\\offsets.txt";
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    Check(file != INVALID_HANDLE_VALUE && WriteFile(file, text, length, &written, nullptr), "an offsets file to read");
+    CloseHandle(file);
+    Check(tbf::OffsetsFor(directory, headers, read) && read.timeDateStamp == headers.FileHeader.TimeDateStamp,
+          "offsets from the file are used where the built-in ones do not fit");
+    ++headers.OptionalHeader.SizeOfImage;
+    Check(!tbf::OffsetsFor(directory, headers, read), "but not if the file is for another Taskbar.dll");
+    DeleteFileW(path.c_str());
+    RemoveDirectoryW(directory.c_str());
+}
+
+void JumpPlaces() {
+    namespace jumplist = tbf::jumplist;
+    const jumplist::Layout builtIn = jumplist::BuiltIn();
+    Check(jumplist::Plausible(builtIn), "the built-in places are plausible");
+    const std::string good = jumplist::Format(builtIn);
+    jumplist::Layout read;
+    Check(jumplist::Parse(good.c_str(), read) && jumplist::Format(read) == good, "jump.txt reads back as written");
+    for (std::string bad : {std::string(), std::string("TBFJ1"), std::string("TBFJ2") + good.substr(5),
+                            good.substr(0, good.size() - 5), good.substr(0, good.size() - 2) + " 7\r\n",
+                            good.substr(0, good.size() - 4) + "zz\r\n"})
+        Check(!jumplist::Parse(bad.c_str(), read), "a damaged jump.txt is refused");
+    for (const DWORD place : {0u, 5u, 200u}) {
+        jumplist::Layout silly = builtIn;
+        silly.params[jumplist::Method] = place;
+        Check(!jumplist::Parse(jumplist::Format(silly).c_str(), read), "as is a place no function could be at");
+    }
+
+    Check(jumplist::For(L"Z:\\nowhere", builtIn.timeDateStamp, builtIn.sizeOfImage, read),
+          "the built-in places are used for their DLL");
+    Check(!jumplist::For(L"Z:\\nowhere", builtIn.timeDateStamp + 1, builtIn.sizeOfImage, read),
+          "and none for another with no file");
+
+    wchar_t temporary[MAX_PATH] = {};
+    GetTempPathW(ARRAYSIZE(temporary), temporary);
+    const std::wstring directory = temporary + std::wstring(L"tbf-unit-jump-") + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(directory.c_str(), nullptr);
+    jumplist::Layout other = builtIn;
+    ++other.timeDateStamp;
+    const std::string text = jumplist::Format(other);
+    const std::wstring path = directory + L"\\jump.txt";
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    Check(file != INVALID_HANDLE_VALUE &&
+              WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr),
+          "a jump.txt to read");
+    CloseHandle(file);
+    Check(jumplist::For(directory, other.timeDateStamp, other.sizeOfImage, read), "places from the file are used");
+    Check(!jumplist::For(directory, other.timeDateStamp, other.sizeOfImage + 1, read), "for that DLL only");
+    DeleteFileW(path.c_str());
+    RemoveDirectoryW(directory.c_str());
+}
+
+void Configuration() {
+    const char* text =
+        "{\"settings\":{\"maxWidthPercent\":60,\"keepTaskbarShown\":false},\"folders\":["
+        "{\"id\":\"a\",\"name\":\"A\",\"items\":[{\"name\":\"x\",\"target\":\"C:\\\\x.exe\",\"icon\":\"..\\\\evil.png\"},"
+        "{\"name\":\"F\",\"kind\":\"folder\",\"columns\":3,\"items\":[{\"name\":\"y\",\"target\":\"y\",\"icon\":\"1.png\"}]}]},"
+        "{\"id\":\"b\",\"appId\":\"TaskbarFolders.SpikeTest\",\"name\":\"B\",\"items\":[]},"
+        "{\"id\":\"c\",\"view\":\"pages\",\"sizing\":\"grid\",\"maxColumns\":5,\"maxRows\":0,\"items\":[]},"
+        "{\"id\":\"d\",\"maxColumns\":5,\"maxRows\":2,\"items\":[]},"
+        "{\"name\":\"no id\",\"items\":[]}]}";
+    std::wstring error;
+    const auto config = tbf::ParseConfig(text, std::strlen(text), &error);
+    Check(config != nullptr, "a configuration parses");
+    if (!config) return;
+    Check(config->folders.size() == 4, "a folder without an id is left out");
+    const tbf::Folder* c = config->Find(L"TaskbarFolders.Folder.c");
+    Check(c && c->paged && c->maxColumns == 5 && c->maxRows == 3, "pages and a limit, a silly number put right");
+    const tbf::Folder* d = config->Find(L"TaskbarFolders.Folder.d");
+    Check(d && !d->paged && !d->maxColumns && !d->maxRows, "scrolling and the screen's share unless said");
+    Check(config->settings.maxWidthShare > 0.59f && !config->settings.keepTaskbarShown, "settings");
+    const tbf::Folder* a = config->Find(L"taskbarfolders.folder.A");
+    Check(a && a->items.size() == 2, "found by AppUserModelID, any case");
+    if (a && a->items.size() == 2) {
+        Check(a->items[0].icon.empty(), "an icon that is a path is refused");
+        Check(a->items[1].isFolder && a->items[1].columns == 3 && a->items[1].items.size() == 1, "a nested folder");
+    }
+    Check(config->Find(L"TaskbarFolders.SpikeTest") != nullptr, "a folder can claim an AppUserModelID");
+    Check(c && config->Find(L"TaskbarFolders.Folder.c.0badc0de") == c, "a later identity of a folder's pin finds it");
+    Check(config->Find(L"TaskbarFolders.Folder.b.1") == config->Find(L"TaskbarFolders.SpikeTest"),
+          "also for a folder that claimed an AppUserModelID");
+    Check(!config->Find(L"TaskbarFolders.Folder.cc") && !config->Find(L"TaskbarFolders.Folder.") &&
+              !config->Find(L"TaskbarFolders.Folder..c") && !config->Find(L"Other.Folder.c"),
+          "but no other identity does");
+    Check(!tbf::ParseConfig("[]", 2, &error), "a list is not a configuration");
+}
+
+void Layouts() {
+    using namespace tbf::metrics;
+    const tbf::Limits hd = {1920, 1080, 1000, 0.40f, 0.50f};
+    const tbf::Limits portrait = {1080, 1920, 1850, 0.40f, 0.50f};
+    for (const tbf::Limits& limits : {hd, portrait}) {
+        for (int items : {0, 1, 2, 4, 5, 9, 16, 30, 100, 1000}) {
+            const tbf::Layout layout = tbf::LayoutFor(items, 0, limits);
+            Check(layout.width <= tbf::WidthLimit(limits), "no wider than the limit");
+            Check(layout.height <= tbf::HeightLimit(limits), "no taller than the limit");
+            Check(layout.columns * layout.visibleRows >= items || layout.Scrolls(), "everything shown or scrollable");
+            if (items) {
+                const float last = layout.MaxScroll();
+                const tbf::Box cell = layout.Cell(items - 1, layout.Reveal(items - 1, 0));
+                Check(cell.bottom <= layout.gridTop + layout.GridHeight() + 0.01f, "the last item can be revealed");
+                Check(layout.Reveal(items - 1, 0) <= last + 0.01f, "without scrolling past the end");
+                const tbf::Box first = layout.Cell(0, 0);
+                Check(layout.ItemAt(first.left + 1, first.top + 1, 0) == 0, "the first cell is item 0");
+                Check(layout.ItemAt(first.left - 1, first.top + 1, 0) == -1, "beside the grid is nothing");
+            }
+        }
+    }
+    Check(tbf::LayoutFor(7, 3, hd).columns == 3, "a folder's own column count");
+    Check(tbf::LayoutFor(2, 3, hd).columns == 2, "but no empty columns");
+    Check(tbf::LayoutFor(8, 0, hd).columns == 4 && tbf::LayoutFor(8, 0, hd).rows == 2, "eight items are 4 x 2");
+
+    // A folder limited to so many columns and rows.
+    tbf::Limits capped = hd;
+    capped.maxColumns = 3;
+    capped.maxRows = 2;
+    tbf::Layout layout = tbf::LayoutFor(30, 0, capped);
+    Check(layout.columns == 3 && layout.visibleRows == 2 && layout.Scrolls(), "at most 3 x 2, then it scrolls");
+    Check(tbf::LayoutFor(2, 0, capped).columns == 2 && tbf::LayoutFor(2, 0, capped).visibleRows == 1,
+          "and no larger than what it holds");
+    capped.maxColumns = capped.maxRows = 1;
+    layout = tbf::LayoutFor(30, 0, capped);
+    Check(layout.columns == 1 && layout.visibleRows == 1 && layout.width == kMinWidth, "as small as one by one");
+    capped.maxColumns = capped.maxRows = 1000;
+    layout = tbf::LayoutFor(10000, 0, capped);
+    Check(layout.width <= 1920 - 2 * kScreenMargin && layout.height <= capped.roomAbove,
+          "limits beyond the screen stop at the screen");
+
+    // The same, cut into pages.
+    capped.maxColumns = 4;
+    capped.maxRows = 2;
+    capped.paged = true;
+    layout = tbf::LayoutFor(30, 0, capped);
+    Check(layout.pages == 4 && layout.PerPage() == 8 && !layout.Scrolls(), "30 items are four pages of 8");
+    Check(layout.height <= tbf::HeightLimit(capped), "with room for the dots");
+    Check(layout.MaxScroll() == 3 * layout.width, "a page is as wide as the panel");
+    const tbf::Box ninth = layout.Cell(8, layout.ScrollOf(1));
+    Check(ninth.left == layout.gridLeft && ninth.top == layout.gridTop, "the ninth item starts the second page");
+    Check(layout.ItemAt(ninth.left + 1, ninth.top + 1, layout.ScrollOf(1)) == 8, "and is found there");
+    Check(layout.ItemAt(ninth.left + 1, ninth.top + 1, 0) == 0, "where the first item is on the first");
+    Check(layout.ItemAt(layout.gridLeft + 40, layout.gridTop + 1, -30) == 0 &&
+              layout.ItemAt(layout.gridLeft + 1, layout.gridTop + 1, -30) == -1,
+          "a page dragged past its end: the items are where they are drawn");
+    Check(layout.Reveal(29, 0) == layout.MaxScroll(), "the last item is on the last page");
+    Check(layout.PageAt(layout.width * 0.6f) == 1 && layout.PageAt(-50) == 0 && layout.PageAt(1e6f) == 3,
+          "the page most in view");
+    int first = 0, last = 0;
+    layout.InView(layout.ScrollOf(3), first, last);
+    Check(first == 24 && last == 30, "what is drawn on the last page");
+    for (int page = 0; page < layout.pages; ++page)
+        Check(layout.DotAt(layout.DotX(page), layout.DotY()) == page, "each dot can be pressed");
+    Check(layout.DotAt(layout.width / 2, layout.gridTop) == -1, "the grid is no dot");
+    Check(tbf::LayoutFor(8, 0, capped).pages == 1 && tbf::LayoutFor(8, 0, capped).DotAt(0, 0) == -1,
+          "one page has no dots");
+    // Pages with no limit of their own: as large as the screen's share, the rest on further pages.
+    tbf::Limits shared = hd;
+    shared.paged = true;
+    layout = tbf::LayoutFor(200, 0, shared);
+    Check(layout.pages > 1 && layout.width <= tbf::WidthLimit(shared) && layout.height <= tbf::HeightLimit(shared),
+          "pages within the screen's share");
+    Check(layout.PerPage() == layout.columns * layout.visibleRows && layout.pages * layout.PerPage() >= 200,
+          "holding everything");
+    // A folder asking for more columns than its root allows.
+    tbf::Limits narrow = hd;
+    narrow.maxColumns = 3;
+    Check(tbf::LayoutFor(30, 9, narrow).columns == 3, "the limit wins over the folder's own column count");
+
+    layout = tbf::LayoutFor(2000, 0, capped);
+    Check(layout.DotX(0) >= 0 && layout.DotX(layout.pages - 1) <= layout.width, "many dots stay on the panel");
+}
+
+// The panel hands what was chosen to TbfOpen.exe on its command line.
+void CommandLines() {
+    const wchar_t* const values[] = {L"", L"plain", L"two words", L"C:\\folder with space\\", L"a \"quoted\" word",
+                                     L"ends in slash\\", L"\\\\server\\share\\", L"slash then quote\\\"x",
+                                     L"\"", L"\\", L"tab\tand\nline", L"--switch=\"a b\" -x"};
+    for (const wchar_t* value : values) {
+        const std::wstring line = tbf::run::CommandLine(L"C:\\a b\\TbfOpen.exe", tbf::run::kOpen, value, value, L"");
+        int count = 0;
+        wchar_t** arguments = CommandLineToArgvW(line.c_str(), &count);
+        Check(arguments && count == 6 && wcscmp(arguments[0], L"C:\\a b\\TbfOpen.exe") == 0 &&
+                  wcscmp(arguments[1], L"--run") == 0 && wcscmp(arguments[2], L"open") == 0 &&
+                  wcscmp(arguments[3], value) == 0 && wcscmp(arguments[4], value) == 0 && arguments[5][0] == L'\0',
+              "a command line comes back as it was given");
+        LocalFree(arguments);
+    }
+}
+
+// Which windows are an item's: the panel's bar, its pictures and the right-click list's count.
+void Matching() {
+    namespace apps = tbf::apps;
+    const auto window = [](int number, const wchar_t* exe, const wchar_t* appId) {
+        return apps::Window{reinterpret_cast<HWND>(static_cast<INT_PTR>(number)), exe, appId};
+    };
+    const std::vector<apps::Window> open = {window(1, L"C:\\b\\browser.exe", L"Browser"),
+                                            window(2, L"C:\\b\\browser.exe", L"Browser._crx_mail"),
+                                            window(3, L"C:\\t\\tool.exe", L"{6D809377}\\t\\tool.exe"),
+                                            window(4, L"C:\\o\\old.exe", L"")};
+    const auto of = [&](const wchar_t* exe, const wchar_t* appId) {
+        std::wstring numbers;
+        for (const HWND found : apps::WindowsOf({exe, appId}, open))
+            numbers += std::to_wstring(reinterpret_cast<INT_PTR>(found));
+        return numbers;
+    };
+    Check(of(L"C:\\b\\browser.exe", L"browser") == L"1", "by identity, in any case, and only those");
+    Check(of(L"", L"Claude_x!App").empty(), "an installed app that is not open has no windows");
+    Check(of(L"C:\\B\\BROWSER.EXE", L"") == L"12", "known only by its program: every window of it");
+    Check(of(L"C:\\b\\browser.exe", L"Browser.UserData.Work").empty(),
+          "windows that named themselves something else are not claimed");
+    Check(of(L"C:\\t\\tool.exe", L"Tool.FromItsShortcut") == L"3", "a window that chose no name is");
+    Check(of(L"C:\\o\\old.exe", L"Old.FromItsShortcut") == L"4", "as is one nothing could be asked about");
+    Check(of(L"C:\\t\\tool.exe", L"{6D809377}\\elsewhere\\tool.exe") == L"3", "a name made from a path is no choice");
+
+    Check(apps::Derived(L"{1AC14E77}\\notepad.exe") && apps::Derived(L"D:\\x\\y.exe") && !apps::Derived(L"Chrome") &&
+              !apps::Derived(L""),
+          "which names are made from a path");
+    Check(apps::Filed(L"C:\\b.exe", L"Web.App", true).exe.empty(), "a web app is not its browser");
+    Check(apps::Filed(L"C:\\b.exe", L"Browser", false).exe == L"C:\\b.exe", "a program is itself");
+    Check(apps::Filed(L"C:\\b.exe", L"D:\\b.exe", true).exe == L"C:\\b.exe", "as is one with arguments and no name");
+
+    tbf::Item item;
+    item.target = L"C:\\b.exe";
+    Check(apps::Key(item) == item.target, "an item's line is named by its target");
+    item.args = L"--app=1\t2";
+    Check(apps::Key(item) == L"C:\\b.exe\x1f--app=1 2", "and its arguments, without tabs");
+}
+
+}  // namespace
+
+// The thread pool has one persistent thread for the whole process, explorer's included. Whatever
+// sits on it must not hang the panel, and the windows must still be named.
+void CALLBACK SitOn(PTP_CALLBACK_INSTANCE, void* release, PTP_WORK) {
+    WaitForSingleObject(release, 3000);
+}
+
+void BusyPoolThread() {
+    namespace apps = tbf::apps;
+    Check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "COM, as on the panel's thread");
+    const std::vector<apps::Window> idle = apps::OpenWindows();
+    const HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    TP_CALLBACK_ENVIRON environment;
+    InitializeThreadpoolEnvironment(&environment);
+    SetThreadpoolCallbackPersistent(&environment);
+    const PTP_WORK sitter = CreateThreadpoolWork(SitOn, release, &environment);
+    SubmitThreadpoolWork(sitter);
+    Sleep(100);
+    const ULONGLONG start = GetTickCount64();
+    const std::vector<apps::Window> busy = apps::OpenWindows();
+    const ULONGLONG took = GetTickCount64() - start;
+    SetEvent(release);
+    WaitForThreadpoolWorkCallbacks(sitter, FALSE);
+    CloseThreadpoolWork(sitter);
+    DestroyThreadpoolEnvironment(&environment);
+    CloseHandle(release);
+    Check(took < 1500, "a busy pool thread does not hang the caller");
+    int named = 0, differ = 0;
+    for (const apps::Window& was : idle)
+        for (const apps::Window& now : busy)
+            if (was.handle == now.handle && !was.appId.empty()) {
+                ++named;
+                if (now.appId != was.appId) ++differ;
+            }
+    Check(named > 0 && differ == 0, "and every window keeps its name");
+    CoUninitialize();
+}
+
+int main() {
+    Matching();
+    BusyPoolThread();
+    CommandLines();
+    Json();
+    Configuration();
+    Colours();
+    Offsets();
+    JumpPlaces();
+    Layouts();
+    std::printf(g_failed ? "%d check(s) failed\n" : "all checks passed\n", g_failed);
+    return g_failed != 0;
+}

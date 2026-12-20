@@ -1,0 +1,13 @@
+# Built by build.ps1 and installer\make-installer.ps1
+/build/
+/dist/
+/editor/bin/
+/editor/obj/
+
+# Microsoft's symbol files, fetched by tools\Get-Symbols.ps1 (theirs, not to be republished)
+/symbols/
+
+# Local working notes and early experiments (their logs name this machine's user and windows)
+/PROGRESS.md
+/IMPLEMENTATION_PLAN.md
+/spike/

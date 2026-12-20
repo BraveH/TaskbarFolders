@@ -1,0 +1,32 @@
+// The panel's colours, as the taskbar's: light or dark with Windows' mode, with Windows' accent.
+#pragma once
+#include <windows.h>
+
+namespace tbf {
+
+// Colours are 0xRRGGBB. As it stands, before Windows has been asked: dark.
+struct Theme {
+    UINT32 body = 0x2B2B2F;      // the bubble
+    UINT32 edge = 0x4F4F52;      // the line around it, as it looks over the fill
+    UINT32 ink = 0xFFFFFF;       // text, and the faint washes over the bubble
+    UINT32 accent = 0x0A66DA;    // behind the selected item's name
+    UINT32 onAccent = 0xFFFFFF;  // that name
+    UINT32 mark = 0xA6A6AE;      // the bar under an open program
+    UINT32 rim = 0x8C8C96;       // the edge of the disc a folder's page comes out in
+    float line = 0.17f;          // how strong the line around the bubble is
+};
+
+bool operator==(const Theme& a, const Theme& b);
+
+// `light` is the taskbar's mode. `palette` is Windows' eight shades of the accent, four bytes each
+// (red, green, blue, unused), or null. The accent is on the taskbar itself only in dark mode.
+Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette);
+
+// As Windows is set now.
+Theme SystemTheme();
+
+// What is drawn with. The panel's thread does all the drawing, and is the only one to set it.
+const Theme& Colours();
+void SetColours(const Theme& theme);
+
+}  // namespace tbf

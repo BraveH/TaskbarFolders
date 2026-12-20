@@ -1,0 +1,119 @@
+// Getting TbfShell.dll into explorer, and asking it to leave. Used by the loader and the stub.
+#pragma once
+#include <windows.h>
+#include <strsafe.h>
+#include <tlhelp32.h>
+
+#include <string>
+
+#include "product.h"
+#include "util.h"
+
+namespace tbf::inject {
+
+struct Taskbar {
+    DWORD process = 0;
+    DWORD thread = 0;
+};
+
+enum class Result { Loaded, AlreadyLoaded, NoTaskbar, Busy, Refused };
+
+inline const wchar_t* Describe(Result result) {
+    switch (result) {
+        case Result::Loaded: return L"loaded";
+        case Result::AlreadyLoaded: return L"already loaded";
+        case Result::NoTaskbar: return L"the taskbar was not found";
+        case Result::Busy: return L"a file copy or move is in progress; try again when it has finished";
+        default: return L"explorer did not load it (see shell.log in %LOCALAPPDATA%\\TaskbarFolders)";
+    }
+}
+
+// The primary taskbar's process and thread, only if it really is explorer.exe.
+inline bool FindTaskbar(Taskbar& out) {
+    const HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!tray) return false;
+    out.thread = GetWindowThreadProcessId(tray, &out.process);
+    const Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, out.process));
+    wchar_t image[MAX_PATH] = {};
+    DWORD size = ARRAYSIZE(image);
+    if (!out.thread || !process || !QueryFullProcessImageNameW(process.Get(), 0, image, &size)) return false;
+    const wchar_t* name = wcsrchr(image, L'\\');
+    return name && _wcsicmp(name + 1, L"explorer.exe") == 0;
+}
+
+inline std::wstring NameFor(const wchar_t* prefix, DWORD process) {
+    wchar_t name[96];
+    StringCchPrintfW(name, ARRAYSIZE(name), L"%s%lu", prefix, process);
+    return name;
+}
+
+inline bool IsLoaded(DWORD process) {
+    return static_cast<bool>(Handle(OpenMutexW(SYNCHRONIZE, FALSE, NameFor(kLoadedMutex, process).c_str())));
+}
+
+// The panel's window in that process. Others can have one too (the tests load the DLL themselves).
+inline HWND PanelOf(DWORD process) {
+    for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, kPanelClass, kPanelTitle)) != nullptr;) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+        if (owner == process) return window;
+    }
+    return nullptr;
+}
+
+// Loads the DLL through a message hook on the taskbar's thread, then removes the hook; the DLL
+// keeps itself mapped. Returns once it has said it is in, or after ten seconds.
+inline Result Load(const std::wstring& dll) {
+    Taskbar taskbar;
+    if (!FindTaskbar(taskbar)) return Result::NoTaskbar;
+    if (IsLoaded(taskbar.process)) return Result::AlreadyLoaded;
+    // A crash of explorer would abort a copy or move under way, so do not load while one is open.
+    if (FindWindowW(L"OperationStatusWindow", nullptr)) return Result::Busy;
+
+    const HMODULE module = LoadLibraryW(dll.c_str());
+    const auto procedure = module ? reinterpret_cast<HOOKPROC>(GetProcAddress(module, "TbfHookProc")) : nullptr;
+    const HHOOK hook = procedure ? SetWindowsHookExW(WH_GETMESSAGE, procedure, module, taskbar.thread) : nullptr;
+    Result result = Result::Refused;
+    if (hook) {
+        PostThreadMessageW(taskbar.thread, WM_NULL, 0, 0);  // makes the taskbar thread run the hook
+        for (int i = 0; i < 100 && result == Result::Refused; ++i) {
+            Sleep(100);
+            // The mutex is created first and closed again if the DLL declines, so ask for the
+            // panel's window too.
+            if (IsLoaded(taskbar.process) && PanelOf(taskbar.process)) result = Result::Loaded;
+        }
+        UnhookWindowsHookEx(hook);
+        PostThreadMessageW(taskbar.thread, WM_NULL, 0, 0);
+    }
+    if (module) FreeLibrary(module);
+    return result;
+}
+
+// Whether the process still has the DLL mapped. Its file cannot be replaced until it has not, and it
+// stays mapped a moment after the DLL has said it is leaving.
+inline bool Mapped(DWORD process) {
+    const Handle modules(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, process));
+    if (!modules) return false;
+    MODULEENTRY32W module = {sizeof(module)};
+    for (BOOL more = Module32FirstW(modules.Get(), &module); more; more = Module32NextW(modules.Get(), &module))
+        if (_wcsicmp(module.szModule, L"TbfShell.dll") == 0) return true;
+    return false;
+}
+
+// Asks the DLL to unhook and leave, and waits until it has.
+inline bool Unload() {
+    Taskbar taskbar;
+    if (!FindTaskbar(taskbar) || !IsLoaded(taskbar.process)) return true;
+    const Handle event(OpenEventW(EVENT_MODIFY_STATE, FALSE, NameFor(kUnloadEvent, taskbar.process).c_str()));
+    if (!event || !SetEvent(event.Get())) return false;
+    for (int i = 0; i < 150; ++i) {
+        if (!IsLoaded(taskbar.process) && !Mapped(taskbar.process)) {
+            Sleep(100);  // the file itself is let go just after
+            return true;
+        }
+        Sleep(100);
+    }
+    return false;
+}
+
+}  // namespace tbf::inject
