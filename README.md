@@ -27,8 +27,10 @@ There is nothing to switch on: folders work for as long as it is installed. It l
 taskbar at once and at every sign-in, and after a Windows update that changes the taskbar or its
 right-click list it downloads the matching symbol files from Microsoft so that both keep working.
 
-To update, run the newer installer. Nothing needs closing first: it closes the settings window,
-which saves as it goes, and takes the panel out of explorer and back in. Explorer is not restarted.
+To update, choose **Update** when the settings window says a newer version is available (see
+*Updates*), or run the newer installer yourself. Nothing needs closing first: the installer closes
+the settings window, which saves as it goes, and takes the panel out of explorer and back in.
+Explorer is not restarted.
 
 To remove it, uninstall **Taskbar Folders** in Windows' *Installed apps*. That takes the folders off
 the taskbar, the panel out of explorer, and the files and sign-in entry away. Your folders stay in
@@ -175,8 +177,26 @@ the settings window shows **Repair**; both do what `TbfLoader.exe --repair` does
 ## Updates
 
 The settings window asks GitHub for the latest release when it opens, and on **Help › Check for
-updates**. When there is a newer one it offers that release's page; it never downloads or installs
-anything by itself. The check on opening can be switched off in Settings.
+updates**. The check on opening can be switched off in Settings. When there is a newer release it
+says so, with an **Update** button; nothing is downloaded or installed until that is clicked. Then:
+
+1. It downloads `TaskbarFolders-<version>-x64.msi` from that release into
+   `%LOCALAPPDATA%\TaskbarFolders\updates`. The address is built from the release's tag, not taken
+   from GitHub's answer.
+2. It checks the file against the SHA-256 the release publishes (GitHub's digest of the file, or
+   else the release's `SHA256SUMS.txt`), and that it is a Taskbar Folders installer of that version.
+   A release with no checksum, or a file that does not match, is not installed.
+3. It starts the installer with a progress bar and no restart, through `cmd.exe` from Windows,
+   which waits for it outside the install folder, then opens the settings window again. The settings
+   window closes meanwhile, since the installer replaces it.
+4. Opened again, the settings window says whether the new version is in place, or, if it is not,
+   where the installer's log is, with **Try again**.
+
+This is how [PhotoCraft](https://github.com/storytold/photocraft) updates an installed copy, with
+one difference: PhotoCraft also wants the new installer signed by the same publisher, and these
+installers are not code-signed, so the checksum is the check. A copy that the installer did not put
+in `%LOCALAPPDATA%\Programs\TaskbarFolders` (a build folder, for instance) opens the release's page
+instead. `tests\updates.ps1` tries all of this against a stand-in for GitHub on this computer.
 
 ## Data
 
@@ -203,8 +223,8 @@ only `TbfOpen.exe` reads. Without it, right-click gives the plain menu and folde
 This follows things that move, not things that change. An update can also change more than
 addresses; then a newer build is needed.
 
-Apart from that download and the settings window's check for a newer version, nothing here goes on
-the network.
+Apart from that download, the settings window's check for a newer version and the download of one
+you choose to install, nothing here goes on the network.
 
 ## Tests
 
@@ -217,6 +237,7 @@ the network.
 | `tests\run-leaktests.ps1` | the leak matrix, canaries included; rows run side by side, so it wants an otherwise idle computer |
 | `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
 | `tests\live-check.ps1 -Step list -Into name -Items a,b` | the right-click list on those items |
+| `tests\updates.ps1 -Installer <new msi> -Older <other msi>` | updating, against `tests\fake-github.py` on this computer: what is downloaded, what is refused and what the window says after; installs nothing |
 
 The leak matrix is the gate for anything that goes into explorer: every run must pass, and each
 deliberate "canary" leak must be caught. For a small change, run the rows that execute what changed
@@ -234,6 +255,11 @@ build, run the leak matrix, then `tools\New-Release.ps1`. It makes the installer
 from `build\` and prints the commands that publish them. Do not rebuild between the matrix and the
 release: a rebuild makes different binaries. To build again and still release the ones tested, keep
 `TbfShell.dll`, `TbfLoader.exe` and `TbfOpen.exe` somewhere and pass that folder as `-From`.
+
+Installed copies update themselves from what the release carries, so keep its shape: the tag
+`v<version>`, and the two files named as `New-Release.ps1` names them, `TaskbarFolders-<version>-x64.msi`
+and `SHA256SUMS.txt`. A release without them is offered as a page, not installed. The installer's
+`UpgradeCode` must never change: the settings window checks a download for it.
 
 ## Licence
 

@@ -392,11 +392,28 @@ public partial class MainWindow
             config.Settings.CheckForUpdates = value;
             Changed();
         });
-        Caption(updates, "Asks github.com for the latest release. Nothing is downloaded or installed by itself.");
-        if (update != null) Text(updates, Updates.Describe(update), null, new Thickness(0, 10, 0, 0));
+        var itself = Updates.CanUpdateItself;
+        Caption(updates, itself
+            ? "Asks github.com for the latest release. Update downloads that release's installer, checks it against the " +
+              "checksum the release publishes and installs it over this copy. This window closes and opens again, and your " +
+              "folders stay as they are. Nothing is installed until you choose Update."
+            : "Asks github.com for the latest release. This copy was not put here by the installer, so for a newer " +
+              "version it offers the release's page.");
+        updateLine = Text(updates, updateStatus ?? (update != null ? Updates.Describe(update) : ""), null, new Thickness(0, 10, 0, 0));
+        if (failedUpdate is { } failed)
+            Text(updates, failed.Text + (failed.Log != null ? " The installer's log says why." : ""), "Muted", new Thickness(0, 6, 0, 0));
         var buttons = Line(updates);
         if (update is { Kind: Updates.Kind.Newer } found)
-            Action(buttons, "Download " + found.Tag!.TrimStart('v'), () => OpenPage(found.Page), "Primary");
+        {
+            if (itself)
+            {
+                var go = Action(buttons, "Update to " + found.Version, () => _ = UpdateNow(), "Primary");
+                go.IsEnabled = !updating;
+                Action(buttons, "What's new", () => OpenPage(found.Page));
+            }
+            else Action(buttons, "Download " + found.Version, () => OpenPage(found.Page), "Primary");
+        }
+        if (failedUpdate?.Log is { } log) Action(buttons, "Open the log", () => OpenPage(log));
         Button? check = null;
         check = Action(buttons, "Check now", async () =>
         {
@@ -404,6 +421,7 @@ public partial class MainWindow
             check.Content = "Checking…";
             await CheckForUpdates(announce: false);
         });
+        check.IsEnabled = !updating;
 
         var about = Card("About");
         Text(about, $"Taskbar Folders {Updates.Current}", null, new Thickness(0, 6, 0, 0));

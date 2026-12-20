@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => Theme.TitleBar(this);
         Closing += (_, _) =>
         {
+            closing.Cancel();  // a download under way stops
             Save();
             LeaveTaskbar();
             // Only now: a picture of something removed is wanted back if the removal is undone.
@@ -58,7 +59,13 @@ public partial class MainWindow : Window
                 await SyncTaskbar();
             }
             var started = Start();
-            if (config.Settings.CheckForUpdates) await CheckForUpdates(announce: true);
+            // What came of an update, if one was installing: said after the check, which would otherwise
+            // cover it with its own news.
+            var outcome = Updates.TakeOutcome(store.Directory, final: AfterUpdate);
+            failedUpdate = outcome is { Updated: false } ? outcome : null;
+            if (config.Settings.CheckForUpdates) await CheckForUpdates(announce: outcome == null);
+            if (outcome is { Updated: true }) ShowToast(outcome.Text);
+            else if (outcome != null) ShowToast(outcome.Text, "Try again", () => _ = UpdateNow());
             await started;
         };
         KeyDown += Window_KeyDown;
@@ -391,10 +398,10 @@ public partial class MainWindow : Window
 
     async void CheckNow_Click(object sender, RoutedEventArgs e)
     {
+        if (updating) return;
         await CheckForUpdates(announce: false);
         if (settingsShown || update == null) return;
-        if (update.Kind == Updates.Kind.Newer)
-            ShowToast(Updates.Describe(update), "Download", () => OpenPage(update.Page));
+        if (update.Kind == Updates.Kind.Newer) OfferUpdate(Updates.Describe(update));
         else ShowToast(Updates.Describe(update));
     }
 
@@ -586,7 +593,13 @@ public partial class MainWindow : Window
 
     // ---- newer versions -------------------------------------------------------------------
 
-    Updates.Result? update;  // what the last check found
+    Updates.Result? update;        // what the last check found
+    Updates.Outcome? failedUpdate; // the last update, if it did not install
+    bool updating;                 // downloading or starting the installer
+    string? updateStatus;          // how far that has got, for the Settings card
+    TextBlock? updateLine;         // where the Settings card shows it
+    readonly CancellationTokenSource closing = new();
+    public bool AfterUpdate { get; set; }  // opened again by the update's waiter, after the installer
 
     async Task CheckForUpdates(bool announce)
     {
@@ -594,7 +607,64 @@ public partial class MainWindow : Window
         var newer = update.Kind == Updates.Kind.Newer;
         UpdateBadge.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
         if (settingsShown) ShowSettings();
-        else if (newer && announce) ShowToast(Updates.Describe(update), "Download", () => OpenPage(update.Page));
+        else if (newer && announce) OfferUpdate(Updates.Describe(update));
+    }
+
+    // A newer version, with the one button that gets it.
+    void OfferUpdate(string text)
+    {
+        if (update is not { Kind: Updates.Kind.Newer } found) return;
+        if (Updates.CanUpdateItself) ShowToast(text, "Update", () => _ = UpdateNow());
+        else ShowToast(text, "Download", () => OpenPage(found.Page));
+    }
+
+    // The newer version downloaded, checked and installed over this copy. The installer closes this
+    // window and the waiter opens it again (see Updates).
+    async Task UpdateNow()
+    {
+        if (updating) return;
+        if (update is not { Kind: Updates.Kind.Newer }) await CheckForUpdates(announce: false);
+        if (update is not { Kind: Updates.Kind.Newer } found)
+        {
+            ShowToast(update == null ? "Could not reach GitHub to check. Try again later." : Updates.Describe(update));
+            return;
+        }
+        if (!Updates.CanUpdateItself)
+        {
+            OpenPage(found.Page);
+            return;
+        }
+        updating = true;
+        failedUpdate = null;
+        updateStatus = $"Downloading version {found.Version}…";
+        if (settingsShown) ShowSettings();  // its buttons off while this runs
+        else ShowToast(updateStatus);
+        try
+        {
+            var progress = new Progress<double?>(share =>
+                UpdateStatus($"Downloading version {found.Version}…{(share is { } s ? $" {s:P0}" : "")}"));
+            var installer = await Updates.Download(store.Directory, found, progress, closing.Token);
+            Save();
+            Updates.Install(store, installer, found);
+            UpdateStatus($"Installing version {found.Version}. This window closes now and opens again when it is done.");
+            await Task.Delay(1500);  // long enough to read
+            Close();
+        }
+        catch (Updates.Failed failure)
+        {
+            updating = false;
+            updateStatus = null;
+            if (settingsShown) ShowSettings();
+            ShowToast($"Could not update: {failure.Message}.", "Release page", () => OpenPage(found.Page));
+        }
+        catch (OperationCanceledException) { updating = false; }  // the window is closing
+    }
+
+    void UpdateStatus(string text)
+    {
+        updateStatus = text;
+        if (settingsShown && updateLine != null) updateLine.Text = text;
+        else ShowToast(text);
     }
 
     static void OpenPage(string address) => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });

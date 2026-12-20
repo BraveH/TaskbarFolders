@@ -10,4 +10,6 @@ What it does on this computer, for your account only:
 - After a Windows update that changes the taskbar or its right-click list, downloads the matching
   symbol files from Microsoft, so that folders and their right-click lists keep working.
 - The settings window asks github.com whether a newer version exists. You can switch that off in
-  its Settings; it never downloads or installs anything by itself.
+  its Settings. When you choose Update, it downloads that version's installer from its GitHub
+  release, checks it against the checksum the release publishes, and installs it over this one;
+  nothing is installed until you choose to.

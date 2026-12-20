@@ -13,6 +13,12 @@
 //   --drop <path or shell:AppsFolder\id> [--drop ...] [--into <folder>] [--report <file>]
 //                                                takes these as if dragged in, and leaves
 //   --check-updates [--report <file>]            asks whether there is a newer release, and leaves
+//   --update [--download-only] [--report <file>] what the Update button does, without the window: checks,
+//                                                downloads and checks the installer, starts it and leaves
+//                                                (TBF_UPDATE_API and TBF_UPDATE_WEB for a server of one's own)
+//   --update-outcome [--report <file>]           says what came of the last update, as Settings does when
+//                                                the update's waiter opens it
+//   --after-update                               (the update's waiter) open, and say what came of it
 using System.IO;
 using System.Windows;
 
@@ -37,6 +43,22 @@ public partial class App : Application
             if (Value("--report") is { } report)
                 File.WriteAllText(report, $"{result.Kind} {result.Tag} | {Updates.Describe(result)} | {result.Page}");
             Shutdown(result.Kind == Updates.Kind.Newer ? 10 : 0);
+            return;
+        }
+        if (arguments.Contains("--update"))
+        {
+            var lines = new List<string>();
+            var code = Task.Run(() => UpdateWithoutWindow(store, arguments.Contains("--download-only"), lines)).GetAwaiter().GetResult();
+            if (Value("--report") is { } report) File.WriteAllLines(report, lines);
+            Shutdown(code);
+            return;
+        }
+        if (arguments.Contains("--update-outcome"))
+        {
+            var outcome = Updates.TakeOutcome(store.Directory, final: true);
+            if (Value("--report") is { } report)
+                File.WriteAllText(report, outcome == null ? "none" : $"{(outcome.Updated ? "updated" : "failed")} | {outcome.Text} | {outcome.Log}");
+            Shutdown(outcome == null ? 0 : outcome.Updated ? 0 : 1);
             return;
         }
         if (Value("--theme") is { } theme) Theme.Forced = theme == "light";
@@ -70,7 +92,10 @@ public partial class App : Application
             Shutdown(1);
             return;
         }
-        var window = new MainWindow(store, config) { Unattended = Value("--screenshot") != null };
+        var window = new MainWindow(store, config)
+        {
+            Unattended = Value("--screenshot") != null, AfterUpdate = arguments.Contains("--after-update"),
+        };
         MainWindow = window;
         var dropped = arguments.Zip(arguments.Skip(1)).Where(pair => pair.First == "--drop").Select(pair => pair.Second).ToList();
         if (dropped.Count > 0)
@@ -85,6 +110,34 @@ public partial class App : Application
                 Value("--menu"), arguments.Contains("--fault"));
         }
         else window.Show();
+    }
+
+    // The Update button's work, for tests: 0 nothing newer, 10 the installer started (or downloaded, with
+    // --download-only), 1 it did not go ahead.
+    static async Task<int> UpdateWithoutWindow(Store store, bool downloadOnly, List<string> lines)
+    {
+        var found = await Updates.Check(store.Directory);
+        lines.Add($"check {found.Kind} {found.Tag} sha256={found.Sha256 ?? "none"}");
+        if (found.Kind != Updates.Kind.Newer) return found.Kind == Updates.Kind.CouldNotCheck ? 1 : 0;
+        if (!downloadOnly && !Updates.CanUpdateItself)
+        {
+            lines.Add($"not the installed copy: offers {found.Page}");
+            return 1;
+        }
+        try
+        {
+            var installer = await Updates.Download(store.Directory, found, null, CancellationToken.None);
+            lines.Add($"downloaded {installer}");
+            if (downloadOnly) return 10;
+            Updates.Install(store, installer, found);
+            lines.Add("installing");
+            return 10;
+        }
+        catch (Updates.Failed failure)
+        {
+            lines.Add($"failed: {failure.Message}");
+            return 1;
+        }
     }
 
     // Each folder's shortcut and picture written, and the taskbar brought to what the folders say.

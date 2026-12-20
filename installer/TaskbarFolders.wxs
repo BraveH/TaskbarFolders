@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Taskbar Folders: installs for the current user only, no administrator rights.
      Built by installer\make-installer.ps1, which passes Source (the folder with the built files),
-     Version (the VERSION file), Root (the repository) and License (what the installer shows). -->
+     Version (the VERSION file), Root (the repository) and License (what the installer shows).
+     The UpgradeCode never changes: editor\Updates.cs checks a downloaded update for it. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="Taskbar Folders" Manufacturer="Amro Thabet" Version="$(var.Version)"
            UpgradeCode="F5EE001B-C44E-44F9-B0ED-A5AFDD95370D" Scope="perUser" InstallerVersion="500" Language="1033">
