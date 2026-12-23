@@ -133,6 +133,19 @@ struct Layout {
     }
 };
 
+// Where the pin's button is, given what the taskbar says of a click (the button's top left corner).
+// Opened from the keyboard it may say nothing of use, and a point that is not on the bar would put the
+// panel out of sight: then the bar's own top, and its middle if the point is not along it either. A bar
+// that is tucked away counts where it will come up. Only for a bar along the bottom.
+inline POINT OnBar(POINT at, const RECT& bar, const RECT& screen, LONG button) {
+    const LONG tall = bar.bottom - bar.top, wide = bar.right - bar.left;
+    if (tall <= 0 || wide <= tall || bar.bottom < (screen.top + screen.bottom) / 2) return at;
+    const LONG top = bar.top < screen.bottom - tall ? bar.top : screen.bottom - tall;
+    if (at.y < top - 8 || at.y >= top + tall) at.y = top;
+    if (at.x + button / 2 < bar.left || at.x + button / 2 > bar.right) at.x = (bar.left + bar.right - button) / 2;
+    return at;
+}
+
 struct Limits {
     float monitorWidth, monitorHeight;
     float roomAbove;  // between the top of the monitor and the pin

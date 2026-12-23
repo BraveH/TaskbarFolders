@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/BraveH/TaskbarFolders/security
+    about: Please do not describe it in a public issue. SECURITY.md says how to report it.

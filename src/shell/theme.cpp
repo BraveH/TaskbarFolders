@@ -1,5 +1,7 @@
 #include "theme.h"
 
+#include <cstdlib>
+
 #pragma comment(lib, "advapi32.lib")
 
 namespace tbf {
@@ -65,7 +67,27 @@ Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette) {
     return theme;
 }
 
+Theme ContrastTheme(DWORD window, DWORD text, DWORD highlight, DWORD onHighlight) {
+    const auto rgb = [](DWORD c) { return (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF); };
+    Theme theme;
+    theme.body = rgb(window);
+    theme.ink = theme.edge = theme.rim = theme.mark = rgb(text);
+    theme.accent = rgb(highlight);
+    theme.onAccent = rgb(onHighlight);
+    theme.line = 1.0f;
+    return theme;
+}
+
 Theme SystemTheme() {
+    // From the registry: SystemParametersInfo(SPI_GETHIGHCONTRAST) hands out a string at every call
+    // that nothing can give back.
+    wchar_t flags[16] = {};
+    DWORD bytes = sizeof(flags);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Accessibility\\HighContrast", L"Flags", RRF_RT_REG_SZ, nullptr,
+                     flags, &bytes) == ERROR_SUCCESS &&
+        (_wtoi(flags) & HCF_HIGHCONTRASTON))
+        return ContrastTheme(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_HIGHLIGHT),
+                             GetSysColor(COLOR_HIGHLIGHTTEXT));
     BYTE palette[32] = {};
     DWORD size = sizeof(palette);
     const bool has = RegGetValueW(HKEY_CURRENT_USER,

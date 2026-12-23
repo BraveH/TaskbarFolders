@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
 
@@ -144,7 +145,7 @@ public partial class MainWindow
 
     // ---- the pane ---------------------------------------------------------------------------
 
-    void ShowInspector()
+    void FillInspector()
     {
         Inspector.Children.Clear();
         if (current == null) return;
@@ -371,7 +372,35 @@ public partial class MainWindow
         into.Children.Add(slider);
     }
 
-    void ShowSettings()
+    // Filling a pane anew takes the keyboard's place in it away. It goes back to the control that stands
+    // where the old one stood.
+    void Refill(Panel pane, Action fill)
+    {
+        var at = Keyboard.FocusedElement is UIElement focused ? Stops(pane).IndexOf(focused) : -1;
+        fill();
+        if (at < 0) return;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            var stops = Stops(pane);
+            if (stops.Count > 0) stops[Math.Min(at, stops.Count - 1)].Focus();
+        });
+    }
+
+    static List<UIElement> Stops(DependencyObject pane)
+    {
+        var found = new List<UIElement>();
+        foreach (var child in LogicalTreeHelper.GetChildren(pane).OfType<DependencyObject>())
+        {
+            if (child is Control { Focusable: true, IsTabStop: true } stop) found.Add(stop);
+            else found.AddRange(Stops(child));
+        }
+        return found;
+    }
+
+    void ShowInspector() => Refill(Inspector, FillInspector);
+    void ShowSettings() => Refill(SettingsPanel, FillSettings);
+
+    void FillSettings()
     {
         settingsShown = true;
         HideToast();

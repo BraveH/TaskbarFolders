@@ -74,6 +74,8 @@ bool Preview::CreateWindowAndVisuals(HINSTANCE instance, HWND owner, const Tools
     window_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kClass,
                               L"Taskbar Folders windows", WS_POPUP, 0, 0, 1, 1, owner, nullptr, instance, this);
     if (!window_) return false;
+    // Not mirrored on a right-to-left Windows, as the panel is not.
+    SetWindowLongPtrW(window_, GWL_EXSTYLE, GetWindowLongPtrW(window_, GWL_EXSTYLE) & ~WS_EX_LAYOUTRTL);
     HRESULT hr = tools.composition->CreateTargetForHwnd(window_, TRUE, &target_);
     if (SUCCEEDED(hr)) hr = tools.composition->CreateVisual(&visual_);
     if (SUCCEEDED(hr)) hr = tools.composition->CreateEffectGroup(&fade_);

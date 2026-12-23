@@ -16,7 +16,8 @@ It installs for one user, without administrator rights, into
   `SetWindowsHookEx` function, then exits.
 - The DLL changes one entry in one table inside `Taskbar.dll`, in memory only, so that clicking a
   folder's pin opens the folder. No Windows file is changed. It refuses if the entry is not what it
-  expects, and stops loading after three crashes in a row.
+  expects, and stops loading after three crashes in a row. A fault in the panel's own code is
+  contained: the panel closes, and after three it steps aside until it is repaired.
 - Explorer draws the panel and makes the pins, so Windows does not ask you to confirm each pin.
   Explorer is asked to pin only shortcuts that open one of your folders.
 - There is no background service, no driver and no telemetry.
@@ -40,7 +41,8 @@ All of it is HTTPS. Nothing about you or your folders is sent.
 - **Updates:** the installer must match the SHA-256 the release publishes and be a Taskbar Folders
   installer of that version. A code-signed copy also requires the same publisher's signature.
 - **.NET:** the setup program carries the SHA-512 of the Microsoft installer it fetches.
-- **Symbols:** only a file that matches the Windows DLL on your computer exactly is read.
+- **Symbols:** only a file that matches the Windows DLL on your computer exactly is read. It is
+  deleted once the few places it is needed for have been written down.
 
 ## What it trusts, and its limits
 

@@ -7,6 +7,7 @@
 //                                          panel still draws after its graphics are made again
 //   pictures.exe <dll> <data> --still      with a test DLL: as with Windows' animation effects off,
 //                                          looking at once, so that anything still on its way shows
+//   pictures.exe <dll> <data> --recover    with a test DLL: its graphics are lost, once or for good
 //
 // The panel is opened below the screens, so nothing shows. Exit code: 0 all as expected.
 #define NOMINMAX
@@ -115,6 +116,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 3) return printf("usage: pictures <dll> <data> [--themes]\n"), 2;
     const bool themes = argc > 3 && wcscmp(argv[3], L"--themes") == 0;
     if (themes) SetEnvironmentVariableW(L"TBF_TEST_THEMES", L"1");
+    const bool recover = argc > 3 && wcscmp(argv[3], L"--recover") == 0;
     const bool still = argc > 3 && wcscmp(argv[3], L"--still") == 0;
     if (still) SetEnvironmentVariableW(L"TBF_TEST_STILL", L"1");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -165,6 +167,59 @@ int wmain(int argc, wchar_t** argv) {
         Check(seen[bright].clear > seen[bright].drawn / 2, "one is light");
         Check(seen[1 - bright].clear < seen[1 - bright].drawn / 3, "the next is dark");
         Check(Near(seen[2].clear, seen[0].clear), "and the third is the first again");
+    } else if (recover) {
+        const auto trouble = reinterpret_cast<void (*)(long, long)>(GetProcAddress(module, "TbfTestTrouble"));
+        const auto blocks = reinterpret_cast<long (*)()>(GetProcAddress(module, "TbfTestOwnBlocks"));
+        const auto references = reinterpret_cast<unsigned long (*)()>(GetProcAddress(module, "TbfTestDeviceReferences"));
+        if (!trouble || !blocks || !references) return printf("not a test DLL\n"), 4;
+        const auto shown = [&] { return Ask(window, tbf::Query::Open) == 1 && Look(window).clear > 1000; };
+        const auto gone = [&] { return Ask(window, tbf::Query::Open) == 0 && !IsWindowVisible(window) && Ticks() > 0; };
+        const auto accepted = [&] { return SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)) != 0; };
+
+        trouble(1, 0);
+        pin();
+        settle();
+        Check(shown(), "a device lost at an opening is made again, and the folder opens");
+        trouble(1, 1);  // lost, with a folder already open on the screen
+        wcscpy_s(request.appId, L"TaskbarFolders.Folder.paged");
+        pin();
+        settle();
+        Check(gone(), "where it cannot be, nothing is left: no window, and the taskbar is let go");
+        pin();
+        settle();
+        Check(shown(), "and the next click opens the folder");
+        pin();  // closes
+        Sleep(400);
+        trouble(1, 3);
+        for (int i = 0; i < 3; ++i) {
+            Check(accepted(), "a click is taken while there is hope");
+            settle();
+            Check(gone(), "and leaves nothing behind when it fails");
+        }
+        wchar_t title[64] = L"";
+        GetWindowTextW(window, title, ARRAYSIZE(title));
+        Check(!accepted() && !title[0], "after three it stands down, and says so");
+        Check(FindWindowExW(nullptr, nullptr, tbf::kPanelClass, L"") != nullptr, "in a way the loader can look for");
+        stop();
+        Check(references() == 0, "no device is left");
+        const long left = blocks();
+        if (left) printf("%ld blocks of our own left\n", left);
+        Check(left == 0, "nor memory of our own");
+        // What a repair does: loaded afresh.
+        trouble(0, 0);
+        Check(start(argv[2], FALSE, TRUE) != FALSE, "it starts again");
+        for (int i = 0; i < 1000 && !ready(); ++i) Sleep(10);
+        window = nullptr;
+        for (DWORD process = 0; (window = FindWindowExW(nullptr, window, tbf::kPanelClass, tbf::kPanelTitle)) != nullptr;) {
+            GetWindowThreadProcessId(window, &process);
+            if (process == GetCurrentProcessId()) break;
+        }
+        Check(window != nullptr, "and is a working panel to everyone else");
+        if (window) {
+            pin();
+            settle();
+            Check(shown(), "that opens folders");
+        }
     } else {
         // With animations off, what is seen at once has to be what is still seen much later.
         const auto atOnce = [&](const Seen& early, const char* what) {

@@ -185,6 +185,13 @@ bool OpenInExplorer(const std::wstring& appId, const tbf::inject::Taskbar& taskb
            accepted;
 }
 
+// A name as a menu shows it: a lone & would underline the next letter instead.
+std::wstring Shown(const std::wstring& name) {
+    std::wstring shown;
+    for (const wchar_t c : name) shown.append(c == L'&' ? 2 : 1, c);
+    return shown;
+}
+
 // The folder as a menu, with submenus for folders inside it.
 HMENU BuildMenu(const tbf::Item& folder, std::vector<const tbf::Item*>& items) {
     const HMENU menu = CreatePopupMenu();
@@ -193,11 +200,11 @@ HMENU BuildMenu(const tbf::Item& folder, std::vector<const tbf::Item*>& items) {
         if (items.size() >= 2000) break;
         if (item.isFolder) {
             const HMENU child = BuildMenu(item, items);
-            if (child && !AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(child), item.name.c_str()))
+            if (child && !AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(child), Shown(item.name).c_str()))
                 DestroyMenu(child);
         } else {
             items.push_back(&item);
-            AppendMenuW(menu, MF_STRING, items.size(), item.name.c_str());
+            AppendMenuW(menu, MF_STRING, items.size(), Shown(item.name).c_str());
         }
     }
     if (folder.items.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"(empty)");
@@ -216,7 +223,7 @@ void ShowMenu(const std::wstring& appId, const std::wstring& data, const wchar_t
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, why);
     AppendMenuW(menu, MF_STRING, kRetry, L"Try again");
-    AppendMenuW(menu, MF_STRING, kEdit, L"Edit folders\x2026");
+    AppendMenuW(menu, MF_STRING, kEdit, L"Edit folder\x2026");
 
     const HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                                        GetModuleHandleW(nullptr), nullptr);
@@ -233,7 +240,10 @@ void ShowMenu(const std::wstring& appId, const std::wstring& data, const wchar_t
         } else if (chosen == kRetry) {
             ShellExecuteW(nullptr, nullptr, (here + L"\\TbfLoader.exe").c_str(), L"--repair", nullptr, SW_HIDE);
         } else if (chosen == kEdit) {
-            ShellExecuteW(nullptr, nullptr, (here + L"\\TbfSettings.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            std::wstring at;
+            tbf::run::Append(at, tbf::run::kAtFolder);
+            tbf::run::Append(at, appId);
+            ShellExecuteW(nullptr, nullptr, (here + L"\\TbfSettings.exe").c_str(), at.c_str(), nullptr, SW_SHOWNORMAL);
         }
         DestroyWindow(owner);
     }
@@ -380,8 +390,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
     } else {
         const tbf::inject::Result result = tbf::inject::Load(tbf::ModuleDirectory(nullptr) + L"\\TbfShell.dll");
+        if (result == tbf::inject::Result::WrongProcessor) why = L"Folders need a computer with an x64 processor";
         if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
-            tbf::inject::FindTaskbar(taskbar))
+            tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process))
             opened = OpenInExplorer(appId, taskbar);
         if (!opened) tbf::Log(L"stub: could not open in explorer (%s)", tbf::inject::Describe(result));
     }

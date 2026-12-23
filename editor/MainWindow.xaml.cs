@@ -36,23 +36,38 @@ public partial class MainWindow : Window
         this.store = store;
         this.config = config;
         InitializeComponent();
+        // A laptop's screen can be smaller than the window likes to be: its title bar stays on it.
+        var room = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, room.Width);
+        MinHeight = Math.Min(MinHeight, room.Height);
+        Width = Math.Min(Width, room.Width);
+        Height = Math.Min(Height, room.Height);
         foreach (var folder in config.Folders) Library.Show(store, folder);
         Tree.ItemsSource = config.Folders;
         saveTimer.Tick += (_, _) => Save();
         toastTimer.Tick += (_, _) => HideToast();
         SourceInitialized += (_, _) => Theme.TitleBar(this);
-        Closing += (_, _) =>
+        Closing += (_, e) =>
         {
+            for (var tries = 0; !Save() && tries < 3; tries++) System.Threading.Thread.Sleep(300);
+            if (dirty && !Unattended && MessageBox.Show(this,
+                    $"Your last changes could not be saved: {unsaved}\n\nClose anyway, and lose them?",
+                    "Taskbar Folders", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
             closing.Cancel();  // a download under way stops
-            Save();
             LeaveTaskbar();
             // Only now: a picture of something removed is wanted back if the removal is undone.
             Library.Tidy(store, config);
         };
         Loaded += async (_, _) =>
         {
+            if (StartAt is { } place) GoTo(place);
             if (Unattended) return;
             WatchPins();
+            if (store.Recovered is { } recovered) new Notice("Your folders", recovered) { Owner = this }.ShowDialog();
             async Task Start()
             {
                 await KeepRunning(repair: false);
@@ -83,25 +98,75 @@ public partial class MainWindow : Window
 
     // ---- saving ---------------------------------------------------------------------------
 
+    static readonly TimeSpan Soon = TimeSpan.FromMilliseconds(400), Again = TimeSpan.FromSeconds(5);
+    string? unsaved;  // why the last try to save did not work
+
     void Changed()
     {
         dirty = true;
         saveTimer.Stop();
+        saveTimer.Interval = Soon;
         saveTimer.Start();
     }
 
-    void Save()
+    // False if the folders could not be written; they still count as changed then, and it is tried again.
+    bool Save()
     {
         saveTimer.Stop();
-        if (!dirty) return;
+        if (!dirty) return true;
+        Exception? trouble = null;
+        // The pictures can be drawn again; the folders cannot. One that fails does not stop the other.
+        try { foreach (var folder in config.Folders) FolderArt.Keep(store, folder); }
+        catch (Exception e) when (Files.IsTrouble(e)) { trouble = e; }
+        var written = false;
+        try
+        {
+            store.Save(config);
+            written = true;
+            // Each folder at the top has a shortcut, which follows its name and pictures; so does the pin.
+            foreach (var folder in config.Folders)
+                if (store.OnTaskbar || Pins.Written(store, folder)) Pins.Write(store, folder);
+            Pins.RemoveStale(store, config);
+        }
+        catch (Exception e) when (Files.IsTrouble(e) || e is System.Runtime.InteropServices.COMException) { trouble ??= e; }
+        if (trouble != null)
+        {
+            var first = unsaved == null;
+            unsaved = trouble.Message;
+            if (first)
+                ShowToast(written ? $"Saved, but a picture or shortcut could not be written: {unsaved} Trying again."
+                                  : $"Not saved yet: {unsaved} Trying again.");
+            saveTimer.Interval = Again;
+            saveTimer.Start();
+            return written;
+        }
         dirty = false;
-        foreach (var folder in config.Folders) FolderArt.Keep(store, folder);
-        store.Save(config);
-        // Each folder at the top has a shortcut, which follows its name and pictures; so does the pin.
-        foreach (var folder in config.Folders)
-            if (store.OnTaskbar || Pins.Written(store, folder)) Pins.Write(store, folder);
-        Pins.RemoveStale(store, config);
+        if (unsaved != null)
+        {
+            unsaved = null;
+            ShowToast("Saved.");
+        }
         ScheduleSync();
+        return true;
+    }
+
+    public Place? StartAt { get; init; }
+
+    // Started again while open: this window is the one. It stays where it is while a dialog is up, which
+    // is about the folder shown.
+    public void ComeForward(Place? place)
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        if (place != null && !System.Windows.Interop.ComponentDispatcher.IsThreadModal) GoTo(place);
+    }
+
+    void GoTo(Place place)
+    {
+        if (place.In(config) is not { } at) return;
+        OpenFolder(at.Folder, at.Item);
+        if (at.Item != null) Items.ScrollIntoView(at.Item);
+        Items.Focus();
     }
 
     // ---- where things are -----------------------------------------------------------------
@@ -465,11 +530,11 @@ public partial class MainWindow : Window
 
     void AddAddress()
     {
-        var prompt = new Prompt("Add a web address", "Address", "https://") { Owner = this };
-        if (prompt.ShowDialog() != true) return;
-        var address = prompt.Value.Trim();
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri)) return;
-        Add(RequireFolder(), new[] { Library.FromThing(store, new Incoming.Thing(address, uri.Host.Length > 0 ? uri.Host : address)) });
+        var prompt = new Prompt("Add a web address", "Address", "https://",
+            typed => Library.AddressFrom(typed) == null ? "That is not a web address. One looks like https://example.com." : null) { Owner = this };
+        if (prompt.ShowDialog() != true || Library.AddressFrom(prompt.Value) is not { } address) return;
+        var host = new Uri(address).Host;
+        Add(RequireFolder(), new[] { Library.FromThing(store, new Incoming.Thing(address, host.Length > 0 ? host : address)) });
     }
 
     void Import_Click(object sender, RoutedEventArgs e)
@@ -550,6 +615,7 @@ public partial class MainWindow : Window
         Toast.Visibility = Visibility.Visible;
         toastTimer.Stop();
         toastTimer.Start();
+        Prompt.Announce(ToastText);
     }
 
     void HideToast()
@@ -576,10 +642,15 @@ public partial class MainWindow : Window
         var shown = Shown(current!);
         PinGlyph.Text = shown ? "\uE73E" : "\uE718";
         PinLabel.Text = shown ? "On taskbar" : "Show on taskbar";
+        System.Windows.Automation.AutomationProperties.SetName(PinButton, PinLabel.Text);  // also when only its sign shows
         PinButton.ToolTip = shown
             ? "Click to take it off the taskbar. The folder is kept here."
             : "Pins this folder to the taskbar.";
     }
+
+    // In a narrow window the button keeps its sign and gives its words' room to the folder's name.
+    void Header_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        PinLabel.Visibility = e.NewSize.Width < 430 ? Visibility.Collapsed : Visibility.Visible;
 
     void Pin_Click(object sender, RoutedEventArgs e)
     {
@@ -644,20 +715,20 @@ public partial class MainWindow : Window
             var progress = new Progress<double?>(share =>
                 UpdateStatus($"Downloading version {found.Version}…{(share is { } s ? $" {s:P0}" : "")}"));
             var installer = await Updates.Download(store.Directory, found, progress, closing.Token);
-            Save();
+            if (!Save()) throw new Updates.Failed($"your folders could not be saved first ({unsaved})");
             Updates.Install(store, installer, found);
             UpdateStatus($"Installing version {found.Version}. This window closes now and opens again when it is done.");
             await Task.Delay(1500);  // long enough to read
             Close();
         }
-        catch (Updates.Failed failure)
+        catch (OperationCanceledException) { updating = false; }  // the window is closing
+        catch (Exception failure)
         {
             updating = false;
             updateStatus = null;
             if (settingsShown) ShowSettings();
-            ShowToast($"Could not update: {failure.Message}.", "Release page", () => OpenPage(found.Page));
+            ShowToast($"Could not update: {failure.Message.TrimEnd('.')}.", "Release page", () => OpenPage(found.Page));
         }
-        catch (OperationCanceledException) { updating = false; }  // the window is closing
     }
 
     void UpdateStatus(string text)
@@ -695,21 +766,30 @@ public partial class MainWindow : Window
         }
         RepairButton.IsEnabled = false;
         var tripped = false;
+        var said = "";
         var running = await Task.Run(() =>
         {
             var status = Loader("--status");
             if (status.code == 0) return true;
             tripped = status.output.Contains("breaker");
             if (tripped && !repair) return false;  // only the user's say-so resets the breaker
-            Loader(repair ? "--repair" : "--load");
+            said = Loader(repair ? "--repair" : "--load").output;
             status = Loader("--status");
             tripped = status.output.Contains("breaker");
             return status.code == 0;
         });
         RepairButton.IsEnabled = true;
         if (running) Fault(null, canRepair: false);
-        else Fault(tripped ? "Folders stopped after Windows Explorer kept closing."
-                           : "Folders are not running in the taskbar.", canRepair: true);
+        else if (tripped) Fault("Folders stopped after Windows Explorer kept closing.", canRepair: true);
+        // The loader's own words (src\loader): why it could not follow a Windows update.
+        else if (said.Contains("x64 processor")) Fault("Folders need a PC with an Intel or AMD processor: they cannot work on Windows on Arm.", canRepair: false);
+        else if (said.Contains("does not have this build's symbols"))
+            Fault("Windows was updated, and Microsoft has not yet published what folders need to follow it. They come back " +
+                  "at a later sign-in, once it has.", canRepair: true);
+        else if (said.Contains("symbol server could not be reached") || said.Contains("download did not finish"))
+            Fault("Windows was updated, and what folders need to follow it could not be fetched from Microsoft. It is being " +
+                  "tried again for a few minutes; check the internet connection.", canRepair: true);
+        else Fault("Folders are not running in the taskbar.", canRepair: true);
     }
 
     void Fault(string? text, bool canRepair)

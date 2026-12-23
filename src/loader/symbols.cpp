@@ -123,6 +123,12 @@ bool Download(const std::wstring& url, const std::wstring& path, std::wstring& w
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX))
         return worthRetrying = true, why = L"the symbol server could not be reached", false;
     if (status != 200) return why = L"the symbol server does not have this build's symbols", false;
+    // How long it is to be, if the server says: a connection cut short can look like the end.
+    DWORD promised = 0;
+    size = sizeof(promised);
+    if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &promised, &size, WINHTTP_NO_HEADER_INDEX))
+        promised = 0;
 
     const std::wstring partial = path + L".partial";
     bool whole = false;
@@ -135,7 +141,7 @@ bool Download(const std::wstring& url, const std::wstring& path, std::wstring& w
             DWORD read = 0, written = 0;
             if (!WinHttpReadData(request.handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) break;
             if (!read) {
-                whole = total > 0;
+                whole = total > 0 && (!promised || total == promised);
                 break;
             }
             if ((total += read) > kLargest || !WriteFile(file.Get(), buffer.data(), read, &written, nullptr) ||
@@ -197,6 +203,12 @@ bool Publics(const Image& image, const std::wstring& dll, const std::wstring& ca
     search.base = SymLoadModuleExW(session, nullptr, dll.c_str(), nullptr, 0x180000000ull, 0, nullptr, 0);
     const bool listed = search.base && SymEnumSymbolsW(session, search.base, L"*", Symbol, &search);
     SymCleanup(session);
+    // Read once and not kept: what is needed of it is written down, and a damaged one would be in the
+    // way of a good one for ever.
+    DeleteFileW(pdb.c_str());
+    RemoveDirectoryW(directory.c_str());
+    RemoveDirectoryW((cache + L"\\" + pdbName).c_str());
+    RemoveDirectoryW(cache.c_str());
     if (!listed) return why = L"the symbol file could not be read", false;
     for (const Wanted& wanted : search.wanted)
         if (!wanted.found) return why = std::wstring(L"Windows changed too much: there is no ") + wanted.name, false;

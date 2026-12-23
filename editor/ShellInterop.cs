@@ -189,11 +189,11 @@ public static class ShellInterop
 
     public static void SavePng(BitmapSource picture, string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(picture));
-        using var file = File.Create(path);
-        encoder.Save(file);
+        using var memory = new MemoryStream();
+        encoder.Save(memory);
+        Files.Write(path, memory.ToArray());
     }
 
     // ---- shortcuts ------------------------------------------------------------------------

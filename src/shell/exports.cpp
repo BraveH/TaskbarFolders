@@ -50,6 +50,10 @@ extern "C" __declspec(dllexport) long TbfTestRecolours() {
     return tbf::panel::Recolours();
 }
 
+extern "C" __declspec(dllexport) void TbfTestTrouble(long lose, long unable) {
+    tbf::panel::Trouble(lose, unable);
+}
+
 extern "C" __declspec(dllexport) long TbfTestThumbnails() {
     return tbf::panel::ThumbnailsLeft();
 }

@@ -1,10 +1,13 @@
 // TbfLoader.exe: puts TbfShell.dll into explorer and exits. Nothing stays running.
 //
-//   TbfLoader.exe              load (does nothing if already loaded)
+//   TbfLoader.exe              load (does nothing if already loaded); at sign-in, when the network
+//                              may not be up yet, it keeps trying for a few minutes
+//   TbfLoader.exe --load       the same with one try: what someone is waiting for
 //   TbfLoader.exe --unload     unhook and leave explorer
+//   TbfLoader.exe --unload-for-setup <level>   the same, and says so in a window if it cannot
 //   TbfLoader.exe --reload     both
-//   TbfLoader.exe --status     say whether it is loaded
-//   TbfLoader.exe --repair     reset the crash-loop breaker and load
+//   TbfLoader.exe --status     say whether it is loaded and works
+//   TbfLoader.exe --repair     reset the crash-loop breaker and load afresh, whatever is there now
 //   TbfLoader.exe --close <directory>  close the programs installed there (Setup and uninstall)
 //   TbfLoader.exe --refresh-offsets    work out where things are in this Windows build's taskbar,
 //                                      and in the DLL behind its right-click list
@@ -13,6 +16,8 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -54,17 +59,23 @@ bool MakeOffsets(const std::wstring& dll, const std::wstring& directory, bool ma
     return false;
 }
 
-// After a Windows update has changed Taskbar.dll, if the user lets us fetch its symbols. At sign-in
-// the network may not be up yet, so it tries for a few minutes.
-void RefreshOffsets(const std::wstring& data) {
-    if (tbf::HaveOffsets(data) || !tbf::SymbolDownloadAllowed()) return;
+// Tries for a few minutes if `patient`, else once. False if it is worth trying again later.
+template <typename Try>
+bool Attempt(bool patient, const Try& once) {
+    bool worthRetrying = false;
+    for (int left = patient ? 10 : 1; left > 0; --left) {
+        if (once(worthRetrying) || !worthRetrying) return true;
+        if (left > 1) Sleep(30000);
+    }
+    return false;
+}
+
+// After a Windows update has changed Taskbar.dll, if the user lets us fetch its symbols.
+bool RefreshOffsets(const std::wstring& data, bool patient) {
+    if (tbf::HaveOffsets(data) || !tbf::SymbolDownloadAllowed() || !tbf::inject::RightProcessor()) return true;
     tbf::state::Create(data);
     tbf::LogOpen(data);
-    bool worthRetrying = false;
-    for (int attempt = 0; attempt < 10; ++attempt) {
-        if (MakeOffsets(tbf::TaskbarDllPath(), data, true, worthRetrying) || !worthRetrying) break;
-        Sleep(30000);
-    }
+    return Attempt(patient, [&](bool& worth) { return MakeOffsets(tbf::TaskbarDllPath(), data, true, worth); });
 }
 
 // The same for the DLL behind the right-click list, which updates replace on their own. Without it
@@ -105,21 +116,16 @@ void RefreshJump(const std::wstring& data) {
     if (HaveJump(data) || !tbf::SymbolDownloadAllowed()) return;
     tbf::state::Create(data);
     tbf::LogOpen(data);
-    bool worthRetrying = false;
-    for (int attempt = 0; attempt < 10; ++attempt) {
-        if (MakeJump(tbf::jumplist::DllPath(), data, true, worthRetrying) || !worthRetrying) break;
-        Sleep(30000);
-    }
+    Attempt(true, [&](bool& worth) { return MakeJump(tbf::jumplist::DllPath(), data, true, worth); });
 }
 
-// In a process of its own that takes none of our handles: whoever started us, and may be reading
-// what we print, is not kept waiting for a download.
-void RefreshJumpLater(const std::wstring& data) {
-    if (HaveJump(data) || !tbf::SymbolDownloadAllowed()) return;
+// Runs this program again with `arguments`, in a process of its own that takes none of our handles:
+// whoever started us, and may be reading what we print, is not kept waiting for a download.
+void Later(const wchar_t* arguments) {
     wchar_t self[MAX_PATH] = {};
     const DWORD length = GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
     if (!length || length >= ARRAYSIZE(self)) return;
-    std::wstring line = L"\"" + std::wstring(self) + L"\" --refresh-jump";
+    std::wstring line = L"\"" + std::wstring(self) + L"\" " + arguments;
     STARTUPINFOW startup = {sizeof(startup)};
     PROCESS_INFORMATION process = {};
     if (!CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &startup,
@@ -129,8 +135,23 @@ void RefreshJumpLater(const std::wstring& data) {
     CloseHandle(process.hProcess);
 }
 
-int Load() {
-    RefreshOffsets(tbf::DefaultDataDirectory());
+// What earlier versions kept of the symbol files once they had been read, 8 MB for each update.
+void ForgetSymbols(const std::wstring& data) {
+    if (data.empty()) return;
+    std::error_code ignored;
+    std::filesystem::remove_all(data + L"\\symbols", ignored);
+}
+
+int Unload();
+
+int Load(bool patient) {
+    const std::wstring data = tbf::DefaultDataDirectory();
+    if (!RefreshOffsets(data, patient) && !patient) Later(L"--load-patiently");  // which ends by itself
+    ForgetSymbols(data);
+    // One that is in but does nothing would only be in the way of a new one.
+    if (tbf::inject::Taskbar taskbar; tbf::inject::FindTaskbar(taskbar) && tbf::inject::IsLoaded(taskbar.process) &&
+                                      !tbf::inject::Works(taskbar.process))
+        Unload();
     const std::wstring dll = tbf::ModuleDirectory(nullptr) + L"\\TbfShell.dll";
     tbf::inject::Result result = tbf::inject::Result::NoTaskbar;
     // At sign-in the taskbar may not be there yet.
@@ -140,7 +161,8 @@ int Load() {
         Sleep(1000);
     }
     Say(tbf::inject::Describe(result));
-    RefreshJumpLater(tbf::DefaultDataDirectory());
+    if (result != tbf::inject::Result::WrongProcessor && !HaveJump(data) && tbf::SymbolDownloadAllowed())
+        Later(L"--refresh-jump");
     return result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded ? 0 : 1;
 }
 
@@ -148,6 +170,19 @@ int Unload() {
     const bool left = tbf::inject::Unload();
     Say(left ? L"unloaded" : L"it did not leave; restarting explorer removes it");
     return left ? 0 : 1;
+}
+
+// For Setup, whose own words when this fails are that a program did not finish as expected. Says what
+// to do instead, if there is anyone to read it: `level` is Windows Installer's, 2 for no windows at all.
+int UnloadForSetup(int level) {
+    const int result = Unload();
+    if (result && level > 2)
+        MessageBoxW(nullptr,
+                    L"Windows Explorer still holds the folders, because another program that changes the taskbar "
+                    L"depends on them.\n\nClose that program, or sign out and in again, and then run this once more. "
+                    L"Your folders are safe.",
+                    L"Taskbar Folders", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    return result;
 }
 
 // This product's own programs. Explorer, which has the DLL, is not one of them: that is --unload.
@@ -246,7 +281,7 @@ int Close(const std::wstring& where) {
 
 int Status() {
     tbf::inject::Taskbar taskbar;
-    const bool loaded = tbf::inject::FindTaskbar(taskbar) && tbf::inject::IsLoaded(taskbar.process);
+    const bool loaded = tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process);
     const std::wstring data = tbf::DefaultDataDirectory();
     Say(loaded ? L"loaded" : L"not loaded");
     if (tbf::state::FailedLoads(data) >= tbf::state::kMostFailedLoads) Say(L"the crash-loop breaker has tripped");
@@ -259,15 +294,18 @@ int wmain(int argc, wchar_t** argv) {
     AttachConsole(ATTACH_PARENT_PROCESS);
     const std::wstring command = argc > 1 ? argv[1] : L"";
     const std::wstring data = tbf::DefaultDataDirectory();
-    if (command.empty() || command == L"--load") return Load();
+    if (command.empty() || command == L"--load-patiently") return Load(true);
+    if (command == L"--load") return Load(false);
     if (command == L"--unload") return Unload();
-    if (command == L"--reload") return Unload() == 0 ? Load() : 1;
+    if (command == L"--unload-for-setup") return UnloadForSetup(argc > 2 ? _wtoi(argv[2]) : 2);
+    if (command == L"--reload") return Unload() == 0 ? Load(false) : 1;
     if (command == L"--status") return Status();
     if (command == L"--close" && argc > 2) return Close(argv[2]);
     if (command == L"--repair") {
         tbf::state::Create(data);
         tbf::state::SetFailedLoads(data, 0);
-        return Load();
+        Unload();  // asked for because it does not work, whatever it says of itself
+        return Load(false);
     }
     if (command == L"--refresh-offsets") {  // asked for outright, so it may download
         tbf::state::Create(data);
@@ -277,7 +315,7 @@ int wmain(int argc, wchar_t** argv) {
         const bool jump = MakeJump(tbf::jumplist::DllPath(), data, true, worthRetrying);
         return offsets && jump ? 0 : 1;
     }
-    if (command == L"--refresh-jump") {  // what RefreshJumpLater starts
+    if (command == L"--refresh-jump") {  // what Load leaves for later
         RefreshJump(data);
         return 0;
     }

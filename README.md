@@ -4,14 +4,25 @@ Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel above 
 a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
 scrollbar or pages when there is too much to fit.
 
+![A folder opens from the taskbar, a folder inside it opens in the same panel, pages turn, and the
+panel follows Windows between dark and light and its accent colour](docs/taskbar-folders.webp)
+
+**[Download](https://github.com/BraveH/TaskbarFolders/releases/latest)** ·
+[Watch the trailer](https://amrothabet.com/products/taskbar-folders/#film) ·
+[Try it in your browser](https://amrothabet.com/products/taskbar-folders/)
+
+(The taskbar and the apps in these pictures are drawn for them; the panel and the settings window are
+the program's own.)
+
 It runs inside File Explorer itself. There is no background program: a small loader puts one DLL
 into explorer and exits. When you choose something in a panel, explorer hands it to `TbfOpen.exe`,
 which starts it and ends at once, so that nothing from starting programs stays behind in explorer.
 
 ## Requirements
 
-- Windows 11, x64. Built and run on 23H2 (build 22631). The DLLs of 24H2 and 25H2 have been checked
-  for what the program needs, but it has not been run on them.
+- Windows 11 on an Intel or AMD (x64) processor. Built and run on 23H2 (build 22631). The DLLs of 24H2
+  and 25H2 have been checked for what the program needs, but it has not been run on them. It cannot
+  work on Windows on Arm, and the installer says so.
 - The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64), for the
   settings window. The setup program installs it if it is missing.
 
@@ -23,7 +34,7 @@ alone, in `%LOCALAPPDATA%\Programs\TaskbarFolders`, without administrator rights
 has no .NET 10 Desktop Runtime, it first downloads Microsoft's installer for it (about 57 MB) and
 runs that, for which Windows asks an administrator. The setup program is not code-signed, so Windows
 SmartScreen may stop it the first time (**More info**, **Run anyway**); the release lists its
-SHA-256.
+SHA-256. Where Windows' **Smart App Control** is on, it blocks unsigned programs with no way round.
 
 The release also carries the plain installer, `TaskbarFolders-<version>-x64.msi`, which updates use.
 It is the same program without the .NET step, and says so if .NET is missing.
@@ -113,6 +124,9 @@ says so when it happens.
 
 ## Using it
 
+![The settings window: the folders on the left, what is in one of them in the middle, and how it looks
+and behaves on the right](docs/settings.png)
+
 | To | Do |
 |---|---|
 | Make and edit folders | open **Taskbar Folders Settings** from the Start menu |
@@ -135,7 +149,8 @@ Backspace) to go back, Esc or a click anywhere else to close. Arrows move, Enter
 jumps to a name, Ctrl+Shift+Enter opens as administrator.
 
 The panel counts as part of the taskbar: while it is open an auto-hiding taskbar stays up. It is
-light or dark as Windows' taskbar is, and takes Windows' accent colour. With *Animation effects*
+light or dark as Windows' taskbar is, and takes Windows' accent colour; with one of Windows' contrast
+themes it takes the theme's colours. With *Animation effects*
 switched off (Settings, *Accessibility*, *Visual effects*) nothing in it moves or fades: it opens,
 closes, steps into folders and turns pages at once.
 
@@ -170,7 +185,8 @@ A folder never pins anything:
 - Right-click opens the taskbar's own list for it, right on the icon: the program's tasks and
   recent files, pin or unpin, end task, close window.
 - **Shift**+right-click opens the plain menu: open, run as administrator, open the file's location,
-  edit folders. A right-click on a folder or on the panel's background gives this menu too.
+  edit folder. A right-click on a folder or on the panel's background gives this menu too. **Edit
+  folder…** opens the settings window at that very folder, however deep, with the item picked.
 
 The folder asks Windows the same questions the taskbar does: what each program is filed under, and
 which open windows belong to it. So a closed program's list has its recent files, and a launcher
@@ -187,6 +203,9 @@ There is no off switch; to stop it, uninstall it. It does stop itself in one cas
 shortly after the panel loads three times in a row, so that a fault can never keep Windows from
 starting properly. A folder pin then shows an ordinary menu of the folder with **Try again**, and
 the settings window shows **Repair**; both do what `TbfLoader.exe --repair` does.
+
+The same goes for a panel that can no longer draw, or that has failed three times since explorer
+started: it steps aside, and a repair loads it afresh.
 
 `TbfLoader.exe --unload` takes it out of explorer until the next sign-in or click.
 
@@ -217,19 +236,25 @@ instead. `tests\updates.ps1` tries all of this against a stand-in for GitHub on 
 
 ## Data
 
-`%LOCALAPPDATA%\TaskbarFolders`: `config.json` (with `config.bak.json`, the one before), `icons\`,
-`pins\`, `shell.log`, `state\`, `targets.tsv` (what the taskbar files each item under), `jump\`
-(a shortcut for each program named by its path, so that the right-click list can name and pin it)
-and, after a Windows update, `offsets.txt`, `jump.txt` and the downloaded `symbols\`.
+`%LOCALAPPDATA%\TaskbarFolders`: `config.json`, `icons\`, `pins\`, `shell.log`, `state\`,
+`targets.tsv` (what the taskbar files each item under), `jump\` (a shortcut for each program named by
+its path, so that the right-click list can name and pin it) and, after a Windows update,
+`offsets.txt` and `jump.txt`.
+
+Your folders are all in `config.json`. It is written whole or not at all, and there are copies of it:
+`config.bak.json`, the one before, and in `backups\` the first of each day and any that another
+program had changed, the last twenty. If the file is damaged or gone, the settings window reads the
+newest copy that it can, says so, and keeps the damaged one. Only one settings window opens at a time.
 
 ## Windows updates
 
 The DLL changes one entry in one table inside Windows' `Taskbar.dll`, so it has to know where that
 is. It knows for the `Taskbar.dll` it was built on. For any other, and when a Windows update changes
 that file, `TbfLoader` fetches the DLL's public symbols from Microsoft (the installer allows this,
-and says so before installing), works the places out (`offsets.txt` in the data folder) and loads;
-it does this at sign-in or on the next click on a folder. The DLL still checks that the table holds
-what it expects, and otherwise leaves the taskbar alone.
+and says so before installing), works the places out (`offsets.txt` in the data folder), deletes the
+symbols and loads; it does this at sign-in or on the next click on a folder. The DLL still checks that
+the table holds what it expects, and otherwise leaves the taskbar alone. If Microsoft has not
+published the symbols of an update yet, folders wait for them, and the settings window says that.
 
 The right-click list is drawn by another DLL, `windows.internal.shell.broker.dll`, which updates
 replace on their own. Its places are built in for build 22631.6199; for any other copy `TbfLoader`
@@ -250,7 +275,8 @@ you choose to install, nothing here goes on the network.
 | `build\unit.exe` | configuration reading and grid layout |
 | `build\listcheck.exe` | the right-click list's places on this computer: sets each value and reads it back, showing nothing |
 | `build\render.exe <data> <appId> out.png` | draws a folder to a picture, at any scale and screen size |
-| `build\pictures.exe <dll> <data>` | what the panel shows once animations are over; also the last step of the leak matrix |
+| `build\pictures.exe <dll> <data>` | what the panel shows once animations are over, and with `--recover` what it does when its graphics are lost; also the last steps of the leak matrix |
+| `dotnet run --project tests\editor` | the settings window's code: that folders survive a crash, a damaged file and another program |
 | `tests\run-leaktests.ps1` | the leak matrix, canaries included; rows run side by side, so it wants an otherwise idle computer |
 | `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
 | `tests\live-check.ps1 -Step list -Into name -Items a,b` | the right-click list on those items |
@@ -272,6 +298,9 @@ build, run the leak matrix, then `tools\New-Release.ps1`. It makes the setup pro
 and their checksums from `build\` and prints the commands that publish them. Do not rebuild between the matrix and the
 release: a rebuild makes different binaries. To build again and still release the ones tested, keep
 `TbfShell.dll`, `TbfLoader.exe` and `TbfOpen.exe` somewhere and pass that folder as `-From`.
+
+GitHub builds every push from a clean checkout and runs the checks that need no taskbar
+(`.github\workflows\build.yml`), among them following the `Taskbar.dll` of the Windows it runs on.
 
 Installed copies update themselves from what the release carries, so keep its shape: the tag
 `v<version>`, and the files named as `New-Release.ps1` names them, of which updates need

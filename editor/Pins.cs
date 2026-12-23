@@ -141,11 +141,7 @@ public static class Pins
         var bytes = IconFile(store, folder);
         var icon = Path.Combine(store.Directory, "pins",
             folder.Id + "-" + Convert.ToHexString(SHA256.HashData(bytes))[..12] + ".ico");
-        if (!File.Exists(icon))
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(icon)!);
-            File.WriteAllBytes(icon, bytes);
-        }
+        if (!File.Exists(icon)) Files.Write(icon, bytes);
         var identity = Identity(folder, icon);
         var shortcut = ShortcutPath(store, folder);
         ShellInterop.WriteShortcut(shortcut, StubPath, "--appid " + identity, icon, identity, folder.Name);

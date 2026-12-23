@@ -20,6 +20,10 @@
          file of the same version. -->
     <SetProperty Id="REINSTALLMODE" Value="amus" Before="CostInitialize" Sequence="execute" Condition="NOT Installed" />
 
+    <!-- Left to itself, Windows Installer looks through every drive for the one with the most room, and
+         waits for each that is asleep or away: once it took 85 of 90 seconds. Nothing here goes there. -->
+    <SetProperty Id="ROOTDRIVE" Value="[WindowsVolume]" Before="CostInitialize" Sequence="both" />
+
     <Icon Id="app.ico" SourceFile="$(var.Root)\editor\app.ico" />
     <Property Id="ARPPRODUCTICON" Value="app.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/BraveH/TaskbarFolders" />
@@ -36,6 +40,15 @@
                       Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" />
     </Property>
     <Launch Condition="Installed OR REALBUILD &gt;= 22000" Message="Taskbar Folders needs Windows 11." />
+
+    <!-- An ARM computer would run this package, being able to run x64 programs, but its Explorer cannot
+         take the DLL. (Windows Installer says x64 there too, hence the registry.) -->
+    <Property Id="PROCESSOR" Secure="yes">
+      <RegistrySearch Id="ProcessorArchitecture" Root="HKLM" Type="raw" Name="PROCESSOR_ARCHITECTURE"
+                      Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment" />
+    </Property>
+    <Launch Condition="Installed OR NOT (PROCESSOR ~= &quot;ARM64&quot;)"
+            Message="Taskbar Folders needs a PC with an x64 (Intel or AMD) processor. It cannot work on Windows on Arm." />
 
     <!-- The editor is a .NET 10 program. The setup program (Bundle.wxs) installs the runtime first;
          this package by itself only checks, and nothing is downloaded here. -->
@@ -112,7 +125,7 @@
                   Execute="immediate" Return="check" />
     <CustomAction Id="UnpinFolders" Directory="INSTALLFOLDER"
                   ExeCommand="&quot;[INSTALLFOLDER]TbfSettings.exe&quot; --unpin-all" Execute="immediate" Return="ignore" />
-    <CustomAction Id="UnloadPanel" BinaryRef="Loader" ExeCommand="--unload" Execute="immediate" Return="check" />
+    <CustomAction Id="UnloadPanel" BinaryRef="Loader" ExeCommand="--unload-for-setup [UILevel]" Execute="immediate" Return="check" />
     <!-- If the change is undone, back into the taskbar. -->
     <CustomAction Id="ReloadAfterRollback" Directory="INSTALLFOLDER"
                   ExeCommand="&quot;[INSTALLFOLDER]TbfLoader.exe&quot;" Execute="rollback" Return="ignore" />

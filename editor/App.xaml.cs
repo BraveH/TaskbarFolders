@@ -10,6 +10,8 @@
 //   --screenshot <png> [--select <folder>] [--item <name>] [--settings] [--menu <title>] [--fault]
 //                                                draws the window into a picture and leaves
 //   --theme light|dark                           instead of what Windows is set to
+//   --at-folder <identity> [--at-step <n|name> ...] [--at-item <n|name>]
+//                                                opens at that folder, or subfolder, or item (Place.cs)
 //   --drop <path or shell:AppsFolder\id> [--drop ...] [--into <folder>] [--report <file>]
 //                                                takes these as if dragged in, and leaves
 //   --check-updates [--report <file>]            asks whether there is a newer release, and leaves
@@ -82,12 +84,26 @@ public partial class App : Application
         {
             MessageBox.Show(error.Exception.Message, "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Error);
             error.Handled = true;
+            if (MainWindow is not { IsLoaded: true }) Shutdown(1);  // no window will come: not left running without
         };
+        if (Value("--screenshot") == null && !arguments.Contains("--drop"))
+        {
+            var turn = OnlyOne.Take(store.Directory, e.Args,
+                handed => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.ComeForward(Place.From(handed))));
+            if (turn == OnlyOne.Turn.NoAnswer)
+                MessageBox.Show("The settings window is open already, but does not answer. Close it, and try again.",
+                    "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (turn != OnlyOne.Turn.First)
+            {
+                Shutdown(0);  // the window that is open already has come forward
+                return;
+            }
+        }
         Config config;
         try { config = store.Load(); }
         catch (Exception error)
         {
-            MessageBox.Show($"{store.ConfigPath} could not be read, and will not be overwritten.\n\n{error.Message}",
+            MessageBox.Show($"{store.ConfigPath} could not be read, nor could a copy of it, and it will not be overwritten.\n\n{error.Message}",
                 "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;
@@ -95,6 +111,7 @@ public partial class App : Application
         var window = new MainWindow(store, config)
         {
             Unattended = Value("--screenshot") != null, AfterUpdate = arguments.Contains("--after-update"),
+            StartAt = Place.From(arguments),
         };
         MainWindow = window;
         var dropped = arguments.Zip(arguments.Skip(1)).Where(pair => pair.First == "--drop").Select(pair => pair.Second).ToList();

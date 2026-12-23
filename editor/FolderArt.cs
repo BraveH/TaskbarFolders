@@ -14,7 +14,7 @@ public static class FolderArt
     public const string FromApps = "contents", Plain = "folder", Own = "image", Initials = "initials";
 
     const int PanelSize = 128;  // enough for the panel's icons at any scaling
-    const int PictureSize = 256;  // what is kept of a chosen picture: the largest a pin shows
+    public const int PictureSize = 256;  // what is kept of a chosen picture: the largest a pin shows
 
     // The colours of the panel's lettered tiles (src\shell\draw.cpp), picked from the name the same way.
     static readonly uint[] Colors = { 0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0x8B5CF6, 0x14B8A6, 0xEC4899 };
@@ -45,10 +45,7 @@ public static class FolderArt
     // Takes the user's picture in. False if the file holds nothing that can be shown.
     public static bool Choose(Store store, Node folder, string file)
     {
-        var extension = Path.GetExtension(file).ToLowerInvariant();
-        var picture = extension is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".tif" or ".tiff"
-            ? Library.LoadPicture(file)
-            : ShellInterop.Picture(file, PictureSize);
+        var picture = Library.IsPicture(file) ? Library.LoadPicture(file) : ShellInterop.Picture(file, PictureSize);
         if (picture == null) return false;
         folder.Picture = Save(store, Fitted(picture, PictureSize), "picture-");
         return true;
@@ -63,11 +60,7 @@ public static class FolderArt
         var bytes = memory.ToArray();
         var name = prefix + Convert.ToHexString(SHA256.HashData(bytes))[..16] + ".png";
         var path = Path.Combine(store.IconDirectory, name);
-        if (!File.Exists(path))
-        {
-            Directory.CreateDirectory(store.IconDirectory);
-            File.WriteAllBytes(path, bytes);
-        }
+        if (!File.Exists(path)) Files.Write(path, bytes);
         return name;
     }
 
@@ -83,7 +76,7 @@ public static class FolderArt
     }
 
     // The whole picture, as large as a square allows, in its middle.
-    static BitmapSource Fitted(BitmapSource picture, int size) => Paint(size, drawing =>
+    public static BitmapSource Fitted(BitmapSource picture, int size) => Paint(size, drawing =>
     {
         double scale = Math.Min(size / (double)picture.PixelWidth, size / (double)picture.PixelHeight);
         double width = picture.PixelWidth * scale, height = picture.PixelHeight * scale;

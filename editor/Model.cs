@@ -1,8 +1,10 @@
 // The configuration as the panel reads it (src\shell\config.cpp): folders, what is in them, settings.
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Data;
@@ -97,7 +99,8 @@ public sealed class Config
     public IEnumerable<Node> Everything() => Folders.SelectMany(f => new[] { f }.Concat(f.Descendants()));
 }
 
-// config.json and icons\ in the data directory.
+// config.json and icons\ in the data directory, and copies of config.json: the one before
+// (config.bak.json), and in backups\ the first of each day and any that another program had changed.
 public sealed class Store
 {
     static readonly JsonSerializerOptions Options = new()
@@ -111,6 +114,15 @@ public sealed class Store
     public string ConfigPath => Path.Combine(Directory, "config.json");
     public string BackupPath => Path.Combine(Directory, "config.bak.json");
     public string IconDirectory => Path.Combine(Directory, "icons");
+    public string CopyDirectory => Path.Combine(Directory, "backups");
+    string Unfinished => ConfigPath + ".new";
+    const int MostCopies = 20;
+
+    // Of config.json as this program last read or wrote it: anything else there is someone else's.
+    byte[]? known;
+
+    // What to tell the user when the folders had to be read from a copy; null when they did not.
+    public string? Recovered { get; private set; }
 
     // Only the user's own configuration touches the Start menu; another one (--data) keeps its
     // shortcuts to itself.
@@ -125,12 +137,60 @@ public sealed class Store
         IsDefault = directory == null;
     }
 
-    // Throws if the file is there but cannot be understood: it must never be overwritten then.
+    // Reads the newest copy that can be read if the file itself cannot be, or is gone while copies of it
+    // are there. Throws if the file is there but neither it nor a copy can be understood: it must never
+    // be overwritten then.
     public Config Load()
     {
-        if (!File.Exists(ConfigPath)) return new Config();
-        var config = JsonSerializer.Deserialize<Config>(File.ReadAllText(ConfigPath), Options)
-                     ?? throw new InvalidDataException("config.json is empty");
+        Recovered = null;
+        Exception? problem = null;
+        var there = File.Exists(ConfigPath);
+        if (there)
+        {
+            var bytes = File.ReadAllBytes(ConfigPath);
+            try
+            {
+                var config = Parse(bytes);
+                known = SHA256.HashData(bytes);
+                return config;
+            }
+            catch (Exception e) when (CannotRead(e)) { problem = e; }
+        }
+        foreach (var copy in Copies())
+        {
+            try
+            {
+                var bytes = File.ReadAllBytes(copy);
+                var config = Parse(bytes);
+                var when = File.GetLastWriteTime(copy);
+                var aside = $"config.damaged-{Stamp(DateTime.Now)}.json";
+                if (there) File.Move(ConfigPath, Path.Combine(Directory, aside), overwrite: true);
+                Files.Write(ConfigPath, bytes);  // the panel reads it too
+                known = SHA256.HashData(bytes);
+                Recovered = $"Your folders were read from a copy of {when:g}, because config.json was " +
+                            (there ? $"damaged. It is kept as {aside}." : "missing.");
+                return config;
+            }
+            catch (Exception e) when (CannotRead(e) || Files.IsTrouble(e)) { problem ??= e; }
+        }
+        if (there) throw new InvalidDataException(problem!.Message, problem);
+        return new Config();
+    }
+
+    static bool CannotRead(Exception e) => e is JsonException or InvalidDataException or NotSupportedException or InvalidOperationException;
+
+    static string Stamp(DateTime when) => when.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+
+    // The newest first.
+    IEnumerable<string> Copies() => new[] { Unfinished, BackupPath }.Where(File.Exists)
+        .Concat(System.IO.Directory.Exists(CopyDirectory) ? System.IO.Directory.GetFiles(CopyDirectory, "config-*.json") : [])
+        .OrderByDescending(File.GetLastWriteTimeUtc).ToList();
+
+    static Config Parse(byte[] bytes)
+    {
+        ReadOnlySpan<byte> text = bytes;
+        if (text.StartsWith("\uFEFF"u8)) text = text[3..];
+        var config = JsonSerializer.Deserialize<Config>(text, Options) ?? throw new InvalidDataException("config.json is empty");
         foreach (var node in config.Everything())
         {
             if (node.Items != null) node.Kind = "folder";
@@ -145,13 +205,48 @@ public sealed class Store
         return config;
     }
 
-    // Written beside and swapped in, so the panel never reads half a file.
+    // Written beside, onto the disk, and swapped in: the panel never reads half a file, and a power cut
+    // leaves the one or the other.
     public void Save(Config config)
     {
         System.IO.Directory.CreateDirectory(Directory);
-        var temporary = ConfigPath + ".new";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(config, Options));
-        if (File.Exists(ConfigPath)) File.Replace(temporary, ConfigPath, BackupPath);
-        else File.Move(temporary, ConfigPath);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(config, Options);
+        var there = File.Exists(ConfigPath) ? File.ReadAllBytes(ConfigPath) : null;
+        if (there != null) KeepCopy(there);
+        Files.WriteThrough(Unfinished, bytes);
+        if (there == null) File.Move(Unfinished, ConfigPath, overwrite: true);
+        else
+        {
+            try { File.Replace(Unfinished, ConfigPath, BackupPath, ignoreMetadataErrors: true); }
+            // It can stop halfway (an antivirus holding the new file), with the old one already moved away.
+            catch (IOException) when (!File.Exists(ConfigPath) && File.Exists(Unfinished)) { File.Move(Unfinished, ConfigPath); }
+        }
+        known = SHA256.HashData(bytes);
     }
+
+    // The first save of a day keeps what was there before it, and so does one over a file that something
+    // else has changed since. A copy that cannot be made does not stop the saving.
+    void KeepCopy(byte[] there)
+    {
+        try
+        {
+            var others = known == null || !SHA256.HashData(there).AsSpan().SequenceEqual(known);
+            var now = DateTime.Now;
+            var copy = Path.Combine(CopyDirectory, $"config-{(others ? Stamp(now) : Stamp(now)[..8])}.json");
+            for (var again = 2; others && File.Exists(copy); again++)
+                copy = Path.Combine(CopyDirectory, $"config-{Stamp(now)}-{again}.json");
+            if (File.Exists(copy)) return;
+            Files.Write(copy, there);
+            foreach (var old in System.IO.Directory.GetFiles(CopyDirectory, "config-*.json").OrderByDescending(File.GetLastWriteTimeUtc).Skip(MostCopies))
+                File.Delete(old);
+        }
+        catch (Exception e) when (Files.IsTrouble(e)) { }
+    }
+
+    // The names of the pictures that copies of the configuration still use.
+    public string InCopies() => string.Join('\n', Copies().Select(copy =>
+    {
+        try { return File.ReadAllText(copy); }
+        catch (Exception e) when (Files.IsTrouble(e)) { return ""; }
+    }));
 }

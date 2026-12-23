@@ -58,6 +58,10 @@ void Colours() {
     Check(tbf::MakeTheme(true, true, palette) == light, "but the taskbar takes it in dark mode only");
     std::memset(palette, 0xF0, sizeof(palette));
     Check(tbf::MakeTheme(false, false, palette).onAccent == 0x000000, "dark text on a pale accent");
+    const tbf::Theme contrast = tbf::ContrastTheme(0x00332211, 0x0000FFFF, 0x00FF8000, 0x00010203);
+    Check(contrast.body == 0x112233 && contrast.ink == 0xFFFF00 && contrast.accent == 0x0080FF &&
+              contrast.onAccent == 0x030201 && contrast.edge == contrast.ink && contrast.line == 1.0f,
+          "a contrast theme's own colours, the right way round");
 }
 
 void Offsets() {
@@ -177,6 +181,22 @@ void Configuration() {
               !config->Find(L"TaskbarFolders.Folder..c") && !config->Find(L"Other.Folder.c"),
           "but no other identity does");
     Check(!tbf::ParseConfig("[]", 2, &error), "a list is not a configuration");
+}
+
+// Where the panel goes for what the taskbar says of a click.
+void Anchors() {
+    const RECT screen = {0, 0, 1920, 1080}, bar = {0, 1032, 1920, 1080}, tucked = {0, 1078, 1920, 1126};
+    const auto is = [](POINT at, LONG x, LONG y) { return at.x == x && at.y == y; };
+    Check(is(tbf::OnBar({800, 1032}, bar, screen, 44), 800, 1032), "a button on the bar is taken as it is");
+    Check(is(tbf::OnBar({0, 0}, bar, screen, 44), 0, 1032), "a point off the bar is brought to its top");
+    Check(is(tbf::OnBar({-5000, 0}, bar, screen, 44), 938, 1032), "and to its middle if it is not along it either");
+    Check(is(tbf::OnBar({800, 1078}, tucked, screen, 44), 800, 1078), "a tucked-away bar's button is taken as it is");
+    Check(is(tbf::OnBar({800, 0}, tucked, screen, 44), 800, 1032), "one opened from the keyboard goes where it comes up");
+    const RECT left = {0, 0, 48, 1080}, top = {0, 0, 1920, 48};
+    Check(is(tbf::OnBar({0, 300}, left, screen, 44), 0, 300), "a bar at the side is left alone");
+    Check(is(tbf::OnBar({800, 0}, top, screen, 44), 800, 0), "and one along the top");
+    const RECT second = {1920, 200, 3200, 920}, its = {1920, 872, 3200, 920};
+    Check(is(tbf::OnBar({2500, 872}, its, second, 44), 2500, 872), "on a second screen too");
 }
 
 void Layouts() {
@@ -358,15 +378,17 @@ void BusyPoolThread() {
     CoUninitialize();
 }
 
-int main() {
+int main(int argc, char** argv) {
     Matching();
-    BusyPoolThread();
+    // Wants windows of other programs to look at, which a build server has none of.
+    if (argc < 2 || std::strcmp(argv[1], "--no-desktop") != 0) BusyPoolThread();
     CommandLines();
     Json();
     Configuration();
     Colours();
     Offsets();
     JumpPlaces();
+    Anchors();
     Layouts();
     std::printf(g_failed ? "%d check(s) failed\n" : "all checks passed\n", g_failed);
     return g_failed != 0;

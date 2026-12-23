@@ -186,7 +186,12 @@ void Start() {
     tbf::panel::Options options;
     options.dataDirectory = data;
     options.moduleDirectory = tbf::ModuleDirectory(g_self);
-    if (!tbf::panel::Start(g_self, options)) return refuse(L"could not start the panel thread");
+    if (!tbf::panel::Start(g_self, options)) {
+        tbf::state::SetFailedLoads(data, failed);
+        CloseHandle(g_unload);  // else every later load would find its name taken
+        g_unload = nullptr;
+        return refuse(L"could not start the panel thread");
+    }
     const auto back = [&](const wchar_t* why) {
         tbf::panel::Stop();
         tbf::state::SetFailedLoads(data, failed);

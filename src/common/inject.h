@@ -16,7 +16,7 @@ struct Taskbar {
     DWORD thread = 0;
 };
 
-enum class Result { Loaded, AlreadyLoaded, NoTaskbar, Busy, Refused };
+enum class Result { Loaded, AlreadyLoaded, NoTaskbar, Busy, Refused, WrongProcessor };
 
 inline const wchar_t* Describe(Result result) {
     switch (result) {
@@ -24,6 +24,7 @@ inline const wchar_t* Describe(Result result) {
         case Result::AlreadyLoaded: return L"already loaded";
         case Result::NoTaskbar: return L"the taskbar was not found";
         case Result::Busy: return L"a file copy or move is in progress; try again when it has finished";
+        case Result::WrongProcessor: return L"this needs a computer with an x64 processor";
         default: return L"explorer did not load it (see shell.log in %LOCALAPPDATA%\\TaskbarFolders)";
     }
 }
@@ -58,13 +59,32 @@ inline bool IsLoaded(DWORD process) {
 }
 
 // The panel's window in that process. Others can have one too (the tests load the DLL themselves).
-inline HWND PanelOf(DWORD process) {
-    for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, kPanelClass, kPanelTitle)) != nullptr;) {
+// One that has stood down has no title left.
+inline HWND PanelOf(DWORD process, const wchar_t* title = kPanelTitle) {
+    for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, kPanelClass, title)) != nullptr;) {
         DWORD owner = 0;
         GetWindowThreadProcessId(window, &owner);
         if (owner == process) return window;
     }
     return nullptr;
+}
+
+// Whether it is in and answering. One that is only just loading, which at a busy sign-in takes a
+// while, is waited for; one that has stood down is not.
+inline bool Works(DWORD process) {
+    for (int i = 0; i < 50 && IsLoaded(process); ++i) {
+        if (PanelOf(process)) return true;
+        if (PanelOf(process, L"")) return false;
+        Sleep(100);
+    }
+    return false;
+}
+
+// On an ARM computer x64 programs run, but explorer is not one of them: the DLL can never go in, and
+// a message hook set on its thread would keep the taskbar waiting for ours to answer.
+inline bool RightProcessor() {
+    USHORT process = 0, computer = 0;
+    return !IsWow64Process2(GetCurrentProcess(), &process, &computer) || computer == IMAGE_FILE_MACHINE_AMD64;
 }
 
 // Loads the DLL through a message hook on the taskbar's thread, then removes the hook; the DLL
@@ -73,6 +93,7 @@ inline Result Load(const std::wstring& dll) {
     // A full path or nothing: "\TbfShell.dll", which a caller's failure to find its own folder would
     // give, names whatever is at the root of the current drive.
     if (dll.size() < 3 || (dll[1] != L':' && dll.compare(0, 2, L"\\\\") != 0)) return Result::Refused;
+    if (!RightProcessor()) return Result::WrongProcessor;
     Taskbar taskbar;
     if (!FindTaskbar(taskbar)) return Result::NoTaskbar;
     if (IsLoaded(taskbar.process)) return Result::AlreadyLoaded;

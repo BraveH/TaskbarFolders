@@ -33,6 +33,12 @@ public static class Theme
 
     static void Apply()
     {
+        Contrast_ = Forced == null && SystemParameters.HighContrast;
+        if (Contrast_)
+        {
+            ApplyContrast();
+            return;
+        }
         Light = Forced ?? SystemLight();
         var window = Rgb(Light ? 0xF7F7F9u : 0x1B1B1Eu);
         var card = Rgb(Light ? 0xFFFFFFu : 0x242428u);
@@ -60,10 +66,32 @@ public static class Theme
         Set("GoodBrush", Rgb(Light ? 0x1F8A4Cu : 0x4ADE80u));
     }
 
+    static bool Contrast_;
+
+    // One of Windows' contrast themes: the user's own colours and no others, at full strength.
+    static void ApplyContrast()
+    {
+        Color window = SystemColors.WindowColor, text = SystemColors.WindowTextColor, chosen = SystemColors.HighlightColor;
+        Light = Contrast(window, Colors.Black) > Contrast(window, Colors.White);
+        foreach (var fill in new[] { "WindowBrush", "SidebarBrush", "CardBrush", "InputBrush", "ControlBrush", "MenuBrush" }) Set(fill, window);
+        foreach (var ink in new[] { "TextBrush", "MutedBrush", "StrokeBrush", "StrongStrokeBrush", "DangerBrush", "WarningBrush", "GoodBrush" }) Set(ink, text);
+        Set("AccentBrush", chosen);
+        Set("OnAccentBrush", SystemColors.HighlightTextColor);
+        Set("AccentSoftBrush", With(chosen, 0.35));
+        Set("HoverBrush", With(chosen, 0.25));
+        Set("PressedBrush", With(chosen, 0.40));
+    }
+
     public static void TitleBar(Window window)
     {
         var handle = new WindowInteropHelper(window).Handle;
         if (handle == IntPtr.Zero) return;
+        if (Contrast_)
+        {
+            var own = -1;  // DWMWA_COLOR_DEFAULT: Windows' own for the contrast theme
+            DwmSetWindowAttribute(handle, 35, ref own, sizeof(int));
+            return;
+        }
         int dark = Light ? 0 : 1, color = caption.R | caption.G << 8 | caption.B << 16;
         DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));   // DWMWA_USE_IMMERSIVE_DARK_MODE
         DwmSetWindowAttribute(handle, 35, ref color, sizeof(int));  // DWMWA_CAPTION_COLOR, Windows 11

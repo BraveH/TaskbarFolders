@@ -66,10 +66,19 @@ public sealed class Notice : Dialog
 public sealed class Prompt : Dialog
 {
     readonly TextBox box = new();
+    readonly TextBlock said = Words("", null, new Thickness(0, 8, 0, 0));
+    readonly Func<string, string?> problem;
     public string Value => box.Text;
 
-    public Prompt(string title, string label, string initial) : base(title, 440, 0, "Add")
+    // `problem` says what is wrong with what was typed, or null: until it is right the dialog stays.
+    public Prompt(string title, string label, string initial, Func<string, string?> problem) : base(title, 440, 0, "Add")
     {
+        this.problem = problem;
+        said.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
+        said.Visibility = Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(said, System.Windows.Automation.AutomationLiveSetting.Assertive);
+        DockPanel.SetDock(said, Dock.Bottom);
+        Body.Children.Add(said);
         box.Text = initial;
         System.Windows.Automation.AutomationProperties.SetName(box, label);
         var words = Words(label, "Muted", new Thickness(0, 0, 0, 6));
@@ -83,7 +92,21 @@ public sealed class Prompt : Dialog
         };
     }
 
-    protected override bool Accept() => Value.Trim().Length > 0;
+    protected override bool Accept()
+    {
+        var wrong = problem(Value);
+        said.Text = wrong ?? "";
+        said.Visibility = wrong == null ? Visibility.Collapsed : Visibility.Visible;
+        if (wrong == null) return true;
+        Announce(said);
+        Keyboard.Focus(box);
+        return false;
+    }
+
+    // Has a screen reader say a text that has just changed.
+    public static void Announce(UIElement text) =>
+        System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(text)?
+            .RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
 }
 
 public sealed class AppPicker : Dialog

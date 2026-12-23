@@ -83,6 +83,7 @@ Options g_options;
 ULONG g_deviceReferences;
 long g_recolours;  // times the graphics were recoloured, or for TBF_TEST_REMAKE made again
 bool g_remakeEveryTime;
+std::atomic<long> g_lose{0}, g_unable{0};  // openings to lose the device in; times it cannot be made
 // TBF_TEST_LEAK: 1 surface, 2 bytes, 3 icon bitmap, 4 handle, 5 pages (each per open), 8 animation (per step),
 // 9 a window picture never given back, 11 a block for every pin asked for
 int g_leakOnPurpose;
@@ -161,9 +162,15 @@ public:
     void Fault(DWORD code, UINT message);
 
 private:
+    static bool IsFile(const Item& item);
+    bool CanRunAsAdmin(int index);
+    std::wstring WhereAt(int index);
     Page& Current() { return pages_.back(); }
     void OnToggle();
     void Open(const OpenRequest& request);
+    void Abandon();
+    void StandDown(const wchar_t* why);
+    bool Remake();
     bool Show(const OpenRequest& request);
     void Place(Page& page);
     bool Paint(Slot& slot, Page& page);
@@ -258,6 +265,7 @@ private:
     std::wstring appId_;
     bool open_ = false;
     bool deviceLost_ = false;
+    int unmade_ = 0;  // how many times in a row the graphics could not be set up
     bool menuOpen_ = false;
     bool listOpen_ = false;  // the taskbar's right-click list is up, or asked for
     unsigned listToken_ = 0;
@@ -293,6 +301,7 @@ private:
     Limits limits_ = {};
     RECT monitor_ = {};
     RECT anchor_ = {};  // the pin's button
+    RECT pin_ = {};  // the button itself; the anchor is elsewhere when there is no room over it
     RECT bounds_ = {};  // the window, screen pixels
     ULONGLONG openedAt_ = 0;
     ULONGLONG closedAt_ = 0;
@@ -321,6 +330,9 @@ private:
 
 bool Panel::CreateDevices(HWND window) {
     window_ = window;
+#ifdef TBF_TEST
+    if (g_unable > 0) return --g_unable, false;
+#endif
     ComPtr<IDXGIDevice> dxgi;
     // Windows' software rasterizer: the panel redraws only when something changes, and the
     // compositor does the animating, so the graphics card adds little. It also keeps its driver,
@@ -592,25 +604,59 @@ void Panel::Open(const OpenRequest& request) {
 #ifdef TBF_TEST
             ++g_recolours;
 #endif
-            if (FAILED(chrome_.Recolour())) {  // the device went: everything, then
-                ReleaseDevices();
-                if (!CreateDevices(window_)) return;
-            }
+            // The device went: everything, then.
+            if (composition_ && FAILED(chrome_.Recolour()) && !Remake()) return Abandon();
         }
     }
 #ifdef TBF_TEST
     // For the leak test: everything made again at every opening, as after a lost device.
     if (!open_ && g_remakeEveryTime) {
-        ReleaseDevices();
         ++g_recolours;
-        if (!CreateDevices(window_)) return;
+        if (!Remake()) return Abandon();
     }
 #endif
-    if (Show(request) || !deviceLost_) return;
-    // The only reason to make a second graphics device: the first was lost (a driver reset).
-    Log(L"panel: graphics device lost, making a new one");
+    if (!composition_ && !Remake()) return Abandon();  // an earlier try did not work out: once more
+    if (Show(request)) return;
+    if (deviceLost_) {
+        // The only reason to make a second graphics device: the first was lost (a driver reset).
+        Log(L"panel: graphics device lost, making a new one");
+        if (Remake() && Show(request)) return;
+    }
+    Abandon();
+}
+
+// Everything drawn with, made again. After a failure nothing half-made is left, so that the next
+// opening starts from the beginning; after three in a row the panel stands down.
+bool Panel::Remake() {
     ReleaseDevices();
-    if (CreateDevices(window_)) Show(request);
+    if (CreateDevices(window_)) {
+        unmade_ = 0;
+        return true;
+    }
+    ReleaseDevices();
+    if (++unmade_ >= 3) StandDown(L"the graphics cannot be set up");
+    return false;
+}
+
+// An opening that came to nothing: the taskbar is not held up for it, and no unseen window is left
+// on top to swallow clicks.
+void Panel::Abandon() {
+    open_ = false;
+    KillTimer(window_, kFollowTimer);
+    KillTimer(window_, kWatchTimer);
+    KillTimer(window_, kProbeTimer);
+    HoldTaskbar(nullptr);
+    SetOwner(nullptr);
+    ShowWindow(window_, SW_HIDE);
+}
+
+// No more openings. Clicks go to the stub, which offers "Try again"; without its title nothing outside
+// takes this window for a working panel, so that --status and Settings say so too, and a repair loads
+// the DLL afresh.
+void Panel::StandDown(const wchar_t* why) {
+    g_faults = kMostFaults;
+    SetWindowTextW(window_, L"");
+    Log(L"panel: stopped, %s", why);
 }
 
 bool Panel::Show(const OpenRequest& request) {
@@ -638,10 +684,15 @@ bool Panel::Show(const OpenRequest& request) {
     MONITORINFO info = {sizeof(info)};
     GetMonitorInfoW(monitor, &info);
     monitor_ = info.rcMonitor;
+    POINT button = {request.anchorX, request.anchorY};
+    RECT bar = {};
+    if (const HWND tray = options_.takeFocus ? TaskbarOn(monitor) : nullptr; tray && GetWindowRect(tray, &bar))
+        button = OnBar(button, bar, monitor_, std::lround(kButtonWidth * scale_));
     followedBy_ = 0;  // before anything is placed by it
     following_ = false;
-    anchor_ = {request.anchorX, request.anchorY, request.anchorX + std::lround(kButtonWidth * scale_),
-               request.anchorY + std::lround(kButtonHeight * scale_)};
+    anchor_ = {button.x, button.y, button.x + std::lround(kButtonWidth * scale_),
+               button.y + std::lround(kButtonHeight * scale_)};
+    pin_ = anchor_;
 
     const Settings settings = config_ ? config_->settings : Settings();
     limits_.monitorWidth = (monitor_.right - monitor_.left) / scale_;
@@ -652,6 +703,16 @@ bool Panel::Show(const OpenRequest& request) {
     limits_.paged = folder && folder->paged;
     limits_.maxColumns = folder ? folder->maxColumns : 0;
     limits_.maxRows = folder ? folder->maxRows : 0;
+    // A taskbar along the top, or a button near the top of one at the side, has no room over it: the
+    // panel then hangs below, at the height it may have, rather than off the screen.
+    if (const float least = HeightLimit({limits_.monitorWidth, limits_.monitorHeight, 0, limits_.widthShare, 0});
+        limits_.roomAbove < least) {
+        limits_.roomAbove = limits_.monitorHeight;
+        const float tall = HeightLimit(limits_) + kGap + kScreenMargin;
+        anchor_.top = (std::min)(anchor_.bottom + std::lround(tall * scale_), monitor_.bottom);
+        anchor_.bottom = anchor_.top + std::lround(kButtonHeight * scale_);
+        limits_.roomAbove = (anchor_.top - monitor_.top) / scale_ - kGap - kScreenMargin;
+    }
 
     // The window is as large as the largest page may be, so that stepping between folders never
     // has to move or resize it; its region keeps it to the page on screen.
@@ -683,6 +744,9 @@ bool Panel::Show(const OpenRequest& request) {
     HoldTaskbar(settings.keepTaskbarShown ? TaskbarOn(monitor) : nullptr);
     SetWindowPos(window_, HWND_TOPMOST, bounds_.left, bounds_.top, width, height, SWP_NOACTIVATE);
     SetRegion(Current().place);
+#ifdef TBF_TEST
+    if (g_lose > 0) return --g_lose, deviceLost_ = true, false;
+#endif
 
     Slot& slot = slots_[active_];
     EndTransition();  // of a step the last close cut short
@@ -724,6 +788,7 @@ bool Panel::Show(const OpenRequest& request) {
     const POINT tip = {std::lround(anchorX) - bounds_.left,
                        std::lround(anchor_.top - kGap * scale_) - bounds_.top};
     if (!Animate(root_.Get(), 0.6f, 1.0f, 0.0f, 1.0f, tip, 0.18) || FAILED(composition_->Commit())) {
+        deviceLost_ = true;  // as far as can be told: a new one is tried once
         Log(L"panel: animation failed");
         return false;
     }
@@ -1104,7 +1169,7 @@ LRESULT Panel::List(WPARAM token, run::Jump what) {
         case run::Jump::Failed: PostMessageW(window_, kMenuMessage, generation_, 0); return 1;
         case run::Jump::Chosen: Close(L"chosen from the list"); return 1;
         case run::Jump::Away:  // a press on the pin closes the panel by itself
-            if (!PtInRect(&page, cursor) && !PtInRect(&anchor_, cursor)) {
+            if (!PtInRect(&page, cursor) && !PtInRect(&pin_, cursor)) {
                 Close(L"clicked elsewhere");
                 return 1;
             }
@@ -1130,6 +1195,34 @@ void Panel::DropList() {
     ++listToken_;
 }
 
+// Something with a place on disk: what can be run as administrator, and shown in its folder.
+bool Panel::IsFile(const Item& item) {
+    return !item.isFolder && !item.target.empty() && item.target.find(L"shell:") != 0 &&
+           item.target.find(L"://") == std::wstring::npos;
+}
+
+bool Panel::CanRunAsAdmin(int index) {
+    return index >= 0 && index < ItemCount() && IsFile(Current().folder->items[index]);
+}
+
+// What Settings is started with to open at the folder shown, or at the one under the pointer, with the
+// item under the pointer picked.
+std::wstring Panel::WhereAt(int index) {
+    std::wstring line;
+    run::Append(line, run::kAtFolder);
+    run::Append(line, appId_);
+    const auto step = [&line](const wchar_t* what, const Item& owner, const Item& item) {
+        run::Append(line, what);
+        run::Append(line, std::to_wstring(&item - owner.items.data()) + L"|" + item.name);
+    };
+    for (size_t i = 1; i < pages_.size(); ++i) step(run::kAtStep, *pages_[i - 1].folder, *pages_[i].folder);
+    if (index >= 0 && index < ItemCount()) {
+        const Item& item = Current().folder->items[index];
+        step(item.isFolder ? run::kAtStep : run::kAtItem, *Current().folder, item);
+    }
+    return line.size() < 16000 ? line : std::wstring();  // a command line has an end
+}
+
 void Panel::Menu(int index, POINT screen) {
     if (!open_) return;
     DropList();
@@ -1151,15 +1244,15 @@ void Panel::Menu(int index, POINT screen) {
     if (!owner.menu) return;
     if (!item.name.empty()) {
         AppendMenuW(owner.menu, MF_STRING, kMenuOpen, L"Open");
-        if (!item.isFolder && !item.target.empty() && item.target.find(L"shell:") != 0 &&
-            item.target.find(L"://") == std::wstring::npos) {
+        if (IsFile(item)) {
             AppendMenuW(owner.menu, MF_STRING, kMenuRunAsAdmin, L"Run as administrator");
             AppendMenuW(owner.menu, MF_STRING, kMenuShow, L"Open file location");
         }
         AppendMenuW(owner.menu, MF_SEPARATOR, 0, nullptr);
     }
-    AppendMenuW(owner.menu, MF_STRING, kMenuEdit, L"Edit folders\x2026");
-    if (options_.dryLaunch) return;  // the tests stop short of showing it
+    AppendMenuW(owner.menu, MF_STRING, kMenuEdit, L"Edit folder\x2026");
+    launch::Request edit = {options_.moduleDirectory + L"\\TbfSettings.exe", WhereAt(index), L"", launch::Verb::Open};
+    if (options_.dryLaunch) return launch::Post(std::move(edit));  // the tests stop short of showing it, and pick the last
 
     const unsigned generation = generation_;
     menuOpen_ = true;
@@ -1177,7 +1270,7 @@ void Panel::Menu(int index, POINT screen) {
             break;
         case kMenuEdit:
             AllowSetForegroundWindow(ASFW_ANY);
-            launch::Post({options_.moduleDirectory + L"\\TbfSettings.exe", L"", L"", launch::Verb::Open});
+            launch::Post(std::move(edit));
             Close(L"editing");
             break;
     }
@@ -1317,6 +1410,9 @@ void Panel::Key(WPARAM key) {
             if (count) Select(fresh ? 0 : (from + (GetKeyState(VK_SHIFT) < 0 ? count - 1 : 1)) % count);
             return;
         case VK_RETURN:
+            if (GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0 && CanRunAsAdmin(selected))
+                return Activate(selected, true, launch::Verb::RunAsAdmin);
+            return Activate(selected, true);
         case VK_SPACE: return Activate(selected, true);
         case VK_APPS: {
             if (selected < 0) return;
@@ -1349,7 +1445,7 @@ void Panel::Deactivated() {
     // Pressing our own pin takes the focus first; its Launch must not reopen us.
     POINT cursor = {};
     GetCursorPos(&cursor);
-    if (PtInRect(&anchor_, cursor) && PrimaryButtonDown()) {
+    if (PtInRect(&pin_, cursor) && PrimaryButtonDown()) {
         ignoreUntil_ = GetTickCount64() + 5000;
         ignoreAppId_ = appId_;
         return Close(L"pin pressed");
@@ -1537,6 +1633,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_KEYDOWN: Key(wParam); return 0;
         case WM_SYSKEYDOWN:
             if (wParam == VK_LEFT) return Back(true), 0;
+            if (wParam == VK_F10 && GetKeyState(VK_SHIFT) < 0) return Key(VK_APPS), 0;  // as the menu key
             break;  // Alt+F4 and the like
         case WM_CHAR: Character(static_cast<wchar_t>(wParam)); return 0;
         case WM_MOUSEWHEEL:  // a row or a page a notch; touchpads send fractions of one
@@ -1739,7 +1836,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     GetCursorPos(&cursor);
                     RECT page = Current().place;
                     OffsetRect(&page, bounds_.left, bounds_.top);
-                    if (!PtInRect(&page, cursor) && !PtInRect(&anchor_, cursor) && !preview_.Covers(cursor))
+                    if (!PtInRect(&page, cursor) && !PtInRect(&pin_, cursor) && !preview_.Covers(cursor))
                         Close(L"clicked elsewhere");
                 }
                 return 0;
@@ -1826,10 +1923,12 @@ void Panel::Fault(DWORD code, UINT message) {
     HidePreview();
     EndDrag();
     slide_.running = sweeping_ = false;  // without touching the pages: this may be why we are here
-    KillTimer(window_, kSlideTimer);
-    KillTimer(window_, kSnapTimer);
+    for (const UINT_PTR timer : {kSlideTimer, kSnapTimer, kWatchTimer, kProbeTimer, kFollowTimer, kTypeTimer, kOpenTimer,
+                                 kHoverTimer, kLingerTimer, kJumpTimer})
+        KillTimer(window_, timer);
     SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
+    if (faults >= kMostFaults) StandDown(L"too many faults");
 }
 
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -1851,6 +1950,9 @@ void RunPanel() {
     SetColours(SystemTheme());
     const HWND window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kPanelClass,
                                         kPanelTitle, WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_instance, &panel);
+    // On a right-to-left Windows a window can start out mirrored, and so would clicks and the window's
+    // shape, but not what the compositor draws.
+    if (window) SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) & ~WS_EX_LAYOUTRTL);
     // The pin stub runs at our integrity level; nothing lower may ask for a folder.
     if (window && panel.CreateDevices(window)) {
         g_window = window;
@@ -1956,6 +2058,11 @@ unsigned long DeviceReferencesLeft() {
 
 long Recolours() {
     return g_recolours;
+}
+
+void Trouble(long lose, long unable) {
+    g_lose = lose;
+    g_unable = unable;
 }
 
 long ThumbnailsLeft() {

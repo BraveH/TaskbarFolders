@@ -1,7 +1,7 @@
 <Window x:Class="TbfSettings.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Taskbar Folders" Width="1140" Height="730" MinWidth="960" MinHeight="580"
+        Title="Taskbar Folders" Width="1140" Height="730" MinWidth="960" MinHeight="480"
         Background="{DynamicResource WindowBrush}" Foreground="{DynamicResource TextBrush}"
         FontFamily="{StaticResource UiFont}" FontSize="13" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display" WindowStartupLocation="CenterScreen">
@@ -186,14 +186,14 @@
 
     <!-- the folder shown -->
     <DockPanel x:Name="FolderPage" Grid.Column="1">
-      <DockPanel x:Name="Header" DockPanel.Dock="Top" Margin="28,20,20,14">
+      <DockPanel x:Name="Header" DockPanel.Dock="Top" Margin="28,20,20,14" SizeChanged="Header_SizeChanged">
         <Image x:Name="FolderPicture" DockPanel.Dock="Left" Width="52" Height="52" Margin="0,0,16,0"
                RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="PinButton" Click="Pin_Click" Margin="0,0,8,0">
             <StackPanel Orientation="Horizontal">
-              <TextBlock x:Name="PinGlyph" Text="&#xE718;" Style="{StaticResource Glyph}" Margin="0,0,8,0" />
-              <TextBlock x:Name="PinLabel" Text="Pin to taskbar" />
+              <TextBlock x:Name="PinGlyph" Text="&#xE718;" Style="{StaticResource Glyph}" />
+              <TextBlock x:Name="PinLabel" Text="Pin to taskbar" Margin="8,0,0,0" />
             </StackPanel>
           </Button>
           <Button x:Name="AddButton" Style="{StaticResource Primary}" Click="Add_Click" AutomationProperties.Name="Add">
@@ -205,15 +205,20 @@
         </StackPanel>
         <StackPanel VerticalAlignment="Center">
           <StackPanel x:Name="Crumbs" Orientation="Horizontal" />
-          <StackPanel Orientation="Horizontal">
+          <!-- the name gives way before the button beside it does -->
+          <Grid HorizontalAlignment="Left">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
             <TextBox x:Name="FolderName" Style="{StaticResource Title}" TextChanged="FolderName_TextChanged"
                      KeyDown="FolderName_KeyDown" LostKeyboardFocus="FolderName_LostKeyboardFocus" MinWidth="60" MaxWidth="360" AutomationProperties.Name="Folder name" />
-            <Button x:Name="RenameButton" Style="{StaticResource Quiet}" Click="Rename_Click" Margin="6,0,0,0"
+            <Button x:Name="RenameButton" Grid.Column="1" Style="{StaticResource Quiet}" Click="Rename_Click" Margin="6,0,0,0"
                     Padding="6,0" ToolTip="Rename (F2)" AutomationProperties.Name="Rename">
               <TextBlock Text="&#xE70F;" Style="{StaticResource Glyph}" Foreground="{DynamicResource MutedBrush}" />
             </Button>
-          </StackPanel>
-          <TextBlock x:Name="FolderCount" Style="{StaticResource Muted}" />
+          </Grid>
+          <TextBlock x:Name="FolderCount" Style="{StaticResource Muted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </DockPanel>
 
@@ -270,7 +275,8 @@
             Background="{DynamicResource MenuBrush}" BorderBrush="{DynamicResource StrongStrokeBrush}" BorderThickness="1"
             CornerRadius="10" Padding="16,8,8,8" Visibility="Collapsed">
       <StackPanel Orientation="Horizontal">
-        <TextBlock x:Name="ToastText" VerticalAlignment="Center" MaxWidth="420" TextWrapping="Wrap" Margin="0,0,14,0" />
+        <TextBlock x:Name="ToastText" VerticalAlignment="Center" MaxWidth="420" TextWrapping="Wrap" Margin="0,0,14,0"
+                   AutomationProperties.LiveSetting="Polite" />
         <Button x:Name="ToastButton" Click="ToastAction_Click" />
       </StackPanel>
     </Border>

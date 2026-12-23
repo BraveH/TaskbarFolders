@@ -184,6 +184,14 @@ if ($all -and -not $NoPictures -and (Test-Path $pictures)) {
     $summary
     Add-Content (Join-Path $logs 'summary.txt') $summary
 
+    # Its graphics lost, once and for good: it recovers, or steps aside without a trace.
+    $log = Join-Path $logs 'pictures-recover.log'
+    & (Join-Path $work 'pictures.exe') (Join-Path $work 'TbfShellTest_d.dll') $data --recover *> $log
+    $verdict = if ($LASTEXITCODE -eq 0) { 'pass' } else { $wrong++; 'NOT AS IT SHOULD BE' }
+    $summary = "{0,-20} {1}" -f 'pictures-recover', $verdict
+    $summary
+    Add-Content (Join-Path $logs 'summary.txt') $summary
+
     # And with animation effects off: all of it there at once.
     $log = Join-Path $logs 'pictures-still.log'
     & (Join-Path $work 'pictures.exe') (Join-Path $work 'TbfShellTest_d.dll') $data --still *> $log

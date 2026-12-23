@@ -1,0 +1,37 @@
+# Builds everything from a clean checkout and runs the checks that need no taskbar. The leak matrix is
+# not among them: it wants a real desktop and half an hour, and is run by hand before a release.
+name: build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      # Actions are named by commit: a tag could be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Editor checks
+        run: dotnet run --project tests/editor -c Release
+      - name: Symbols of this Windows' Taskbar.dll
+        run: ./tools/Get-Symbols.ps1
+      - name: Build
+        run: ./build.ps1 -NoInstall
+      - name: Unit checks
+        run: ./build/unit.exe --no-desktop
+      # What a computer does after a Windows update, on whichever build this one has.
+      - name: Follow this Windows' taskbar
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'offsets'
+          New-Item -ItemType Directory $out | Out-Null
+          $loader = Start-Process ./build/TbfLoader.exe -ArgumentList '--make-offsets', "$env:SystemRoot\System32\Taskbar.dll", $out -Wait -PassThru
+          if ($loader.ExitCode) { throw "the loader could not follow this taskbar ($($loader.ExitCode))" }
+          Get-Content (Join-Path $out 'offsets.txt')
+          if (Test-Path (Join-Path $out 'symbols')) { throw 'the symbols were kept' }

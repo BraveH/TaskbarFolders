@@ -15,7 +15,7 @@
 int wmain(int argc, wchar_t** argv) {
     if (argc < 4) return wprintf(L"usage: render <data> <appId> <out.png> [options]\n"), 2;
     tbf::panel::Picture picture;
-    bool light = false, accentOnTaskbar = false, hasAccent = false;
+    bool light = false, accentOnTaskbar = false, hasAccent = false, contrast = false;
     BYTE palette[32] = {};
     for (int i = 4; i + 1 < argc; i += 2) {
         const std::wstring option = argv[i];
@@ -36,6 +36,8 @@ int wmain(int argc, wchar_t** argv) {
             picture.hover = _wtoi(value);
         } else if (option == L"--theme") {
             light = wcscmp(value, L"light") == 0;
+        } else if (option == L"--contrast") {  // as Windows' "Night sky"
+            contrast = _wtoi(value) != 0;
         } else if (option == L"--taskbar-accent") {
             accentOnTaskbar = _wtoi(value) != 0;
         } else if (option == L"--accent") {  // every shade the one colour
@@ -50,7 +52,8 @@ int wmain(int argc, wchar_t** argv) {
             return wprintf(L"unknown option %s\n", option.c_str()), 2;
         }
     }
-    picture.colours = tbf::MakeTheme(light, accentOnTaskbar, hasAccent ? palette : nullptr);
+    picture.colours = contrast ? tbf::ContrastTheme(RGB(0, 0, 0), RGB(255, 255, 255), RGB(214, 180, 253), RGB(43, 43, 43))
+                               : tbf::MakeTheme(light, accentOnTaskbar, hasAccent ? palette : nullptr);
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
     const bool drawn = tbf::panel::RenderPng(argv[3], argv[1], argv[2], picture);
     CoUninitialize();

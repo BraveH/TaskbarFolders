@@ -235,7 +235,7 @@ public static partial class Updates
                 var buffer = new byte[81920];
                 long done = 0;
                 progress?.Report(size > 0 ? 0 : null);
-                for (int read; (read = await from.ReadAsync(buffer, cancel)) > 0;)
+                for (int read; (read = await Next(from, buffer, cancel)) > 0;)
                 {
                     done += read;
                     if (done > Largest) throw new Failed("the installer is far larger than it should be");
@@ -261,6 +261,19 @@ public static partial class Updates
         finally
         {
             TryDelete(part);  // gone once moved; otherwise half a file, or one that failed its checks
+        }
+    }
+
+    // The client's own time limit ends with the headers, so each piece has one of its own: a connection that
+    // has gone quiet is given up.
+    static async Task<int> Next(Stream from, byte[] buffer, CancellationToken cancel)
+    {
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        patience.CancelAfter(TimeSpan.FromSeconds(30));
+        try { return await from.ReadAsync(buffer, patience.Token); }
+        catch (Exception e) when (e is IOException or OperationCanceledException && !cancel.IsCancellationRequested)
+        {
+            throw new Failed("the download stopped before it was complete. Check the connection and try again");
         }
     }
 

@@ -689,7 +689,7 @@ try {
                 $at = Get-ScreenPoint (Ask Cell $index)
                 $menu = @(Open-Menu $at)
                 $names = ($menu | ForEach-Object Name) -join ' | '
-                Check ($menu.Count -eq 4 -and $names -match '^Open \| Run as administrator \| Open file location \| Edit folders') "right-click shows a menu ($names)"
+                Check ($menu.Count -eq 4 -and $names -match '^Open \| Run as administrator \| Open file location \| Edit folder') "right-click shows a menu ($names)"
                 if (-not $menu.Count) { Close-WithEscape; continue }
                 Save-Shot $taskbar 'menu'
                 [void][Live.Win]::SetCursorPos([int]($menu[0].Rect.X + 20), [int]($menu[0].Rect.Y + 8)); Move-Jiggle 0
@@ -717,20 +717,20 @@ try {
                 foreach ($name in ($Into -split '/' | Where-Object { $_ })) { $folder = Enter-Folder $folder $name }
                 $config = (Get-FileHash (Join-Path $Data 'config.json')).Hash
                 $running = @(Get-Process TbfSettings -ErrorAction SilentlyContinue).Id
-                $entry = @(Open-Menu (Get-ScreenPoint (Ask Cell $index))) | Where-Object Name -like 'Edit folders*'
+                $entry = @(Open-Menu (Get-ScreenPoint (Ask Cell $index))) | Where-Object Name -like 'Edit folder*'
                 if ($entry -and (Click-Entry $entry)) {
                     $started = @()
                     for ($i = 0; $i -lt 50 -and -not $started; $i++) {
                         Start-Sleep -Milliseconds 200
                         $started = @(Get-Process TbfSettings -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $running })
                     }
-                    Check ($started.Count -eq 1) "'Edit folders' starts the editor ($($started.Path))"
+                    Check ($started.Count -eq 1) "'Edit folder' starts the editor ($($started.Path))"
                     Check ((Ask Open) -eq 0) 'and closes the panel'
                     Test-Front '\(TbfSettings\)' 'the editor'
                     Start-Sleep -Seconds 1
                     $started | Stop-Process  # ended, not closed: closing it would save the configuration
                     Check ((Get-FileHash (Join-Path $Data 'config.json')).Hash -eq $config) 'and the configuration is as it was'
-                } else { Fail "could not choose 'Edit folders'"; Close-WithEscape }
+                } else { Fail "could not choose 'Edit folder'"; Close-WithEscape }
             }
             'measure' {
                 $pin = Get-Pin $taskbar

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The settings window's own code without its windows: saving, recovering, addresses, drops.
+         "dotnet run" in this folder runs them. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TbfSettings.Tests</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\editor\Model.cs;..\..\editor\Files.cs;..\..\editor\Library.cs;..\..\editor\FolderArt.cs;..\..\editor\ShellInterop.cs;..\..\editor\Incoming.cs;..\..\editor\OnlyOne.cs;..\..\editor\Place.cs;..\..\editor\Pins.cs"
+             Link="editor\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

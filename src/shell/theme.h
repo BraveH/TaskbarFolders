@@ -22,6 +22,10 @@ bool operator==(const Theme& a, const Theme& b);
 // (red, green, blue, unused), or null. The accent is on the taskbar itself only in dark mode.
 Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette);
 
+// One of Windows' contrast themes, whose four colours are the user's own choice (0x00BBGGRR, as
+// GetSysColor gives them): a plain fill, a full-strength line round it, and nothing in between.
+Theme ContrastTheme(DWORD window, DWORD text, DWORD highlight, DWORD onHighlight);
+
 // As Windows is set now.
 Theme SystemTheme();
 

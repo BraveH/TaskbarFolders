@@ -3,6 +3,8 @@
 /dist/
 /editor/bin/
 /editor/obj/
+/tests/editor/bin/
+/tests/editor/obj/
 
 # Microsoft's symbol files, fetched by tools\Get-Symbols.ps1 (theirs, not to be republished)
 /symbols/

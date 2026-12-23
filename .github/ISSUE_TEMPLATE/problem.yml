@@ -1,0 +1,40 @@
+name: Something does not work
+description: A folder does not open, the panel looks wrong, an update fails
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: If you can make it happen again, say how.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Taskbar Folders
+      description: In the settings window, Help, About Taskbar Folders.
+      placeholder: 1.3.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: Press Win+R and run winver.
+      placeholder: 23H2, build 22631.6199
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: >
+        The end of shell.log (settings window, File, Open the data folder). It names your folders and the
+        programs in them: take out what you would rather not show.
+      render: text
+  - type: input
+    id: others
+    attributes:
+      label: Other programs that change the taskbar
+      placeholder: ExplorerPatcher, StartAllBack, Windhawk…

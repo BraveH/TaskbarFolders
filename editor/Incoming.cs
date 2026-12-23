@@ -70,7 +70,7 @@ public static class Incoming
             IntPtr At(uint i)
             {
                 var offset = BitConverter.ToUInt32(bytes, 4 + 4 * (int)i);
-                return offset < bytes.Length ? start + (int)offset : IntPtr.Zero;
+                return Whole(bytes, offset) ? start + (int)offset : IntPtr.Zero;
             }
             var folder = At(0);
             for (uint i = 1; i <= count && folder != IntPtr.Zero; i++)
@@ -87,6 +87,20 @@ public static class Incoming
         }
         finally { pinned.Free(); }
         return found;
+    }
+
+    // Whether the ID list at `offset` ends within what was handed over: one size after another, to a zero.
+    // The shell follows them wherever they lead.
+    public static bool Whole(byte[] bytes, uint offset)
+    {
+        for (long at = offset; at + 2 <= bytes.Length;)
+        {
+            int size = BitConverter.ToUInt16(bytes, (int)at);
+            if (size == 0) return true;
+            if (size < 2) return false;
+            at += size;
+        }
+        return false;
     }
 
     // An installed app is named by its identity alone, so whether it is one has to be asked.

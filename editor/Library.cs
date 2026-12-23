@@ -1,5 +1,6 @@
 // Building items: their names, their targets and their pictures.
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -21,8 +22,56 @@ public static class Library
         if (IsAppsFolder(node.Target) || IsAddress(node.Target)) return null;
         var path = Environment.ExpandEnvironmentVariables(node.Target);
         if (!Path.IsPathRooted(path)) return null;  // found on the search path
+        if (IsRemote(path))
+        {
+            LookLater(node, path);
+            return null;
+        }
         return File.Exists(path) || Directory.Exists(path) ? null : "not found";
     }
+
+    // On another computer, which can take a long time not to answer.
+    static bool IsRemote(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return path.Length > 2 && path[2] is not ('?' or '.');
+        try { return Path.GetPathRoot(path) is { Length: > 0 } root && new DriveInfo(root).DriveType == DriveType.Network; }
+        catch (Exception e) when (e is ArgumentException or IOException) { return false; }
+    }
+
+    static readonly SemaphoreSlim Looking = new(4);
+
+    // Asked for behind the window, a few at a time, and only once the target has stood for a moment: not
+    // at every letter of a server's name as it is typed.
+    static async void LookLater(Node node, string path)
+    {
+        var target = node.Target;
+        await Task.Delay(700);
+        if (node.Target != target) return;
+        await Looking.WaitAsync();
+        bool found;
+        try { found = await Task.Run(() => File.Exists(path) || Directory.Exists(path)); }
+        finally { Looking.Release(); }
+        if (node.Target == target) node.Problem = found ? null : "cannot be reached now";
+    }
+
+    // What was typed as a web address, made whole: "example.com" is one too. Null if it is none.
+    public static string? AddressFrom(string typed)
+    {
+        typed = typed.Trim();
+        if (typed.Length == 0 || typed.Any(char.IsWhiteSpace)) return null;
+        // A colon can be a scheme's (mailto:someone) or a port's (localhost:3000).
+        var colon = typed.IndexOf(':');
+        var scheme = colon > 1 && typed[..colon].All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.') &&
+                     char.IsAsciiLetter(typed[0]) && !(colon + 1 < typed.Length && char.IsAsciiDigit(typed[colon + 1]));
+        if (!scheme)
+            typed = (typed.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) || typed.StartsWith("127.0.0.1") ? "http://" : "https://") + typed;
+        if (!Uri.TryCreate(typed, UriKind.Absolute, out var uri)) return null;
+        return uri.Scheme is "http" or "https" && uri.Host.Length == 0 ? null : typed;
+    }
+
+    static readonly string[] PictureTypes = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" };
+    public static bool IsPicture(string file) => PictureTypes.Contains(Path.GetExtension(file).ToLowerInvariant());
 
     // An item for something dropped that says its own name: an app without a file, a web address.
     public static Node FromThing(Store store, Incoming.Thing thing)
@@ -52,8 +101,10 @@ public static class Library
         if (pictureFrom == null && IsAddress(source)) picture = ShellInterop.BrowserIcon();
         else if (source.Length > 0 && !IsAddress(source))
         {
-            if (pictureFrom != null && pictureFrom.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && File.Exists(pictureFrom))
-                picture = LoadPicture(pictureFrom);
+            // A picture of one's own is shown itself (the shell would give its file type's icon), whole and
+            // no larger than the panel takes.
+            if (pictureFrom != null && IsPicture(pictureFrom))
+                picture = LoadPicture(pictureFrom) is { } own ? FolderArt.Fitted(own, FolderArt.PictureSize) : null;
             else
                 picture = ShellInterop.Picture(source);
         }
@@ -76,7 +127,8 @@ public static class Library
             picture.Freeze();
             return picture;
         }
-        catch (Exception e) when (e is IOException or NotSupportedException or UriFormatException or ArgumentException)
+        catch (Exception e) when (e is IOException or NotSupportedException or FormatException or ArgumentException
+                                      or UnauthorizedAccessException or OverflowException or COMException)
         {
             return null;
         }
@@ -104,13 +156,13 @@ public static class Library
         if (!Directory.Exists(store.IconDirectory)) return;
         var used = new HashSet<string>(config.Everything().SelectMany(n => new[] { n.Icon, n.Picture ?? "" }),
             StringComparer.OrdinalIgnoreCase);
-        if (File.Exists(store.BackupPath))
-        {
-            var backup = File.ReadAllText(store.BackupPath);
-            foreach (var file in Directory.GetFiles(store.IconDirectory, "*.png"))
-                if (backup.Contains(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase)) used.Add(Path.GetFileName(file));
-        }
+        var copies = store.InCopies();
         foreach (var file in Directory.GetFiles(store.IconDirectory, "*.png"))
-            if (!used.Contains(Path.GetFileName(file))) File.Delete(file);
+        {
+            var name = Path.GetFileName(file);
+            if (used.Contains(name) || copies.Contains(name, StringComparison.OrdinalIgnoreCase)) continue;
+            try { File.Delete(file); }
+            catch (Exception e) when (Files.IsTrouble(e)) { }  // another time
+        }
     }
 }

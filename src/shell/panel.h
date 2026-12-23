@@ -27,6 +27,7 @@ void Stop();     // returns once the panel has released everything
 unsigned long DeviceReferencesLeft();  // on the graphics device, after Stop: 0
 long ThumbnailsLeft();                 // window pictures not given back: 0 after Stop
 long Recolours();                      // times the graphics were made again for Windows' colours
+void Trouble(long lose, long unable);  // the next so many openings lose the device; it then cannot be made so many times
 
 struct Picture {
     float scale = 1;
