@@ -7,6 +7,7 @@
 #include <shlobj.h>
 
 #include <atomic>
+#include <memory>
 #include <string_view>
 
 #include "../common/run.h"
@@ -75,28 +76,27 @@ bool HasButton(HWND window) {
 constexpr DWORD kPoolMs = 100;  // a pass takes a few
 constexpr DWORD kSlowMs = 400;  // the first ever has the resolver to load
 
-// Held by whoever asks and whoever answers, and gone with the last of them: a slow answer is left to
-// finish by itself, with nothing of the asker's in its hands.
+// The asker's, who waits until the pool's thread has let go of it: so nothing of ours is running there
+// when the DLL leaves. Only an answer that takes far too long is left behind, to the thread that is on
+// it (Abandoned), with a hold on the DLL that ends when it does.
 struct Question {
-    std::vector<HWND> windows;
-    std::vector<std::wstring> appIds;  // one each, in the same order
-    const HANDLE answered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    enum State { Asked, Taken, Withdrawn };
-    std::atomic<int> state{Asked};
-    std::atomic<int> holders{2};
-    std::atomic<bool> good{false};
-    HMODULE self = nullptr;  // keeps this code in place until the answer is through
-
+    enum State { Asked, Taken, Done, Withdrawn, Abandoned };
+    explicit Question(const std::vector<HWND>& about) : windows(about), appIds(about.size()) {}
     ~Question() {
         if (answered) CloseHandle(answered);
     }
-    void Release() {
-        if (--holders == 0) delete this;
-    }
+    const std::vector<HWND> windows;
+    std::vector<std::wstring> appIds;  // one each, in the same order
+    const HANDLE answered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::atomic<int> state{Asked};
+    bool good = false;
+    HMODULE self = nullptr;
+
+    bool Turn(int from, int to) { return state.compare_exchange_strong(from, to); }
 };
 
-std::atomic<bool> g_answering{false};  // one that was not waited for is still at it
-std::atomic<bool> g_unusable{false};   // it faulted once: Windows' code is not what was expected
+std::atomic<bool> g_leftBehind{false};  // there is one: no other is asked meanwhile
+std::atomic<bool> g_unusable{false};    // it faulted once: Windows' code is not what was expected
 
 void Answer(Question& question) {
     Resolver resolver;
@@ -116,52 +116,62 @@ bool AnswerSafely(Question& question) {
     }
 }
 
-void CALLBACK AskResolver(PTP_CALLBACK_INSTANCE instance, void* context) {
+void CALLBACK AskResolver(PTP_CALLBACK_INSTANCE instance, void* context, PTP_WORK) {
     Question* const question = static_cast<Question*>(context);
-    FreeLibraryWhenCallbackReturns(instance, question->self);
-    int state = Question::Asked;
-    if (question->state.compare_exchange_strong(state, Question::Taken)) {
-        g_answering = true;
-        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (SUCCEEDED(com) || com == RPC_E_CHANGED_MODE) question->good = AnswerSafely(*question);
-        if (SUCCEEDED(com)) CoUninitialize();
-        g_answering = false;
+    if (!question->Turn(Question::Asked, Question::Taken)) return;  // withdrawn
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (SUCCEEDED(com) || com == RPC_E_CHANGED_MODE) question->good = AnswerSafely(*question);
+    if (SUCCEEDED(com)) CoUninitialize();
+    if (question->Turn(Question::Taken, Question::Done)) {
         SetEvent(question->answered);
+        return;
     }
-    question->Release();
+    FreeLibraryWhenCallbackReturns(instance, question->self);
+    delete question;
+    g_leftBehind = false;
+}
+
+// Leaves the question to the thread that is on it. False if that has just answered after all.
+bool Abandon(Question& question) {
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&g_leftBehind),
+                            &question.self))
+        return false;
+    g_leftBehind = true;
+    if (question.Turn(Question::Taken, Question::Abandoned)) return true;
+    g_leftBehind = false;
+    FreeLibrary(question.self);
+    return false;
 }
 
 std::vector<std::wstring> AppIds(const std::vector<HWND>& windows) {
-    std::vector<std::wstring> none(windows.size());  // then a window goes by what it says of itself
-    if (windows.empty() || g_unusable || g_answering) return none;
-    Question* const question = new Question;
-    question->windows = windows;
-    question->appIds.resize(windows.size());
-    bool asked = false;
-    if (question->answered && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                                                 reinterpret_cast<LPCWSTR>(&g_answering), &question->self)) {
-        TP_CALLBACK_ENVIRON environment;
-        InitializeThreadpoolEnvironment(&environment);
-        SetThreadpoolCallbackPersistent(&environment);
-        asked = TrySubmitThreadpoolCallback(AskResolver, question, &environment) != FALSE;
-        DestroyThreadpoolEnvironment(&environment);
-        if (!asked) FreeLibrary(question->self);
-    }
-    if (!asked) question->Release();  // nobody else has it
+    if (windows.empty() || g_unusable || g_leftBehind) return std::vector<std::wstring>(windows.size());
+    auto question = std::make_unique<Question>(windows);
+    TP_CALLBACK_ENVIRON environment;
+    InitializeThreadpoolEnvironment(&environment);
+    SetThreadpoolCallbackPersistent(&environment);
+    const PTP_WORK work =
+        question->answered ? CreateThreadpoolWork(AskResolver, question.get(), &environment) : nullptr;
+    DestroyThreadpoolEnvironment(&environment);
+    if (work) SubmitThreadpoolWork(work);
     bool good = false;
-    if (asked && WaitForSingleObject(question->answered, kPoolMs) == WAIT_OBJECT_0) {
-        good = question->good;
-    } else if (int state = Question::Asked;
-               !asked || question->state.compare_exchange_strong(state, Question::Withdrawn)) {
-        // The pool's thread never got to it: from here, which costs the two blocks, once for this thread.
+    if (!work) {
         good = AnswerSafely(*question);
+    } else if (WaitForSingleObject(question->answered, kPoolMs) != WAIT_OBJECT_0 &&
+               question->Turn(Question::Asked, Question::Withdrawn)) {
+        // The pool's thread never got to it: off the queue, and answered from here, which costs the two
+        // blocks, once for this thread.
+        WaitForThreadpoolWorkCallbacks(work, TRUE);
+        good = AnswerSafely(*question);
+    } else if (WaitForSingleObject(question->answered, kSlowMs) != WAIT_OBJECT_0 && Abandon(*question)) {
+        question.release();
+        CloseThreadpoolWork(work);  // gone once the callback is
+        return std::vector<std::wstring>(windows.size());  // a window then goes by what it says of itself
     } else {
-        // It is on it, but slow. A little longer, and then without.
-        good = WaitForSingleObject(question->answered, kSlowMs) == WAIT_OBJECT_0 && question->good;
+        WaitForThreadpoolWorkCallbacks(work, FALSE);  // for the last few steps after it said so
+        good = question->good;
     }
-    if (good) none.swap(question->appIds);
-    question->Release();
-    return none;
+    if (work) CloseThreadpoolWork(work);
+    return good ? std::move(question->appIds) : std::vector<std::wstring>(windows.size());
 }
 
 Window Describe(HWND window, const std::wstring& appId) {
@@ -263,6 +273,10 @@ std::wstring Resolver::ForProgram(const std::wstring& exe, const std::wstring& a
     link->SetArguments(args.c_str());
     link->SetWorkingDirectory((workingDir.empty() ? exe.substr(0, exe.find_last_of(L'\\')) : workingDir).c_str());
     return ForLink(link.Get(), exe);
+}
+
+void Settle() {
+    for (int i = 0; i < 500 && g_leftBehind; ++i) Sleep(20);
 }
 
 std::vector<Window> OpenWindows() {

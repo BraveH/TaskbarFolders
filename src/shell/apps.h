@@ -79,6 +79,8 @@ struct Window {
 // files it under. Asks nothing of the windows themselves, so a hung program cannot stall the caller.
 // The shell is asked on a thread that lasts as long as the process (see apps.cpp).
 std::vector<Window> OpenWindows();
+// Before the DLL leaves: waits, though not for ever, for an answer that was left behind.
+void Settle();
 std::vector<HWND> WindowsOf(const Identity& identity, const std::vector<Window>& windows);
 
 }  // namespace tbf::apps

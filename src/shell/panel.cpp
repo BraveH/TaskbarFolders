@@ -596,8 +596,8 @@ void Panel::OnToggle() {
     }
     if (open_ && same) return Close(L"pin activated again");
     if (GetTickCount64() < ignoreUntil_ && ignoreAppId_ == request.appId) {
-        ignoreUntil_ = 0;  // this click is the one that just closed the panel
-        return;
+        ignoreUntil_ = 0;
+        if (!Presses()) return;  // this click is the one that just closed the panel, not a new one
     }
     if (!options_.takeFocus) return Open(request);  // no taskbar click to wait for
     waiting_ = request;
@@ -818,6 +818,9 @@ bool Panel::Show(const OpenRequest& request) {
         if (open_ && presses_) Deactivated();
         if (!open_) return true;
         foreground = SetForegroundWindow(window_);
+        // And once more: a press in the very moment the focus changed hands reaches neither of us.
+        presses_ |= Presses();
+        if (open_ && presses_) Deactivated();
         if (!open_) return true;
     }
     SetTimer(window_, kProbeTimer, 1200, nullptr);
@@ -2086,6 +2089,7 @@ void Stop() {
     CloseHandle(g_thread);
     g_thread = nullptr;
     launch::Stop();
+    apps::Settle();
     g_options = Options();
 }
 

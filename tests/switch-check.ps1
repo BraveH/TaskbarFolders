@@ -93,7 +93,7 @@ try {
     $pins = @($pins)
     if ($pins.Count -lt 2 -or $pins[0].Items -eq $pins[1].Items) { "two folders of different sizes are needed on the taskbar ($($pins.Count) found)"; exit 4 }
     # What must go on working: one click stays open, and the same pin again closes.
-    foreach ($gap in 0, 60, 150, 400, 900) {
+    foreach ($gap in 0, 20, 40, 60, 80, 110, 150, 400, 900) {
         $good = 0
         foreach ($n in 1..$Times) {
             $a = $pins[$n % 2]
