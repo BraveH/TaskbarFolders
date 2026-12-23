@@ -27,9 +27,11 @@ if ($assembly.Contains($latin.GetString([Text.Encoding]::Unicode.GetBytes('TBF_U
 $installer = Join-Path $root "build\setup\TaskbarFolders-$version-x64.msi"
 $setup = Join-Path $root "build\setup\TaskbarFolders-$version-x64-setup.exe"
 $sums = Join-Path $root 'build\setup\SHA256SUMS.txt'
-$setup, $installer | ForEach-Object {
+$lines = $setup, $installer | ForEach-Object {
     "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)"
-} | Set-Content $sums -Encoding ascii
+}
+# One line feed a line: with Windows' line ends, `sha256sum -c` looks for names that end in a return.
+[IO.File]::WriteAllText($sums, ($lines -join "`n") + "`n")
 Get-Content $sums
 
 ''
