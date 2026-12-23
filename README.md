@@ -279,6 +279,7 @@ you choose to install, nothing here goes on the network.
 | `dotnet run --project tests\editor` | the settings window's code: that folders survive a crash, a damaged file and another program |
 | `tests\run-leaktests.ps1` | the leak matrix, canaries included; rows run side by side, so it wants an otherwise idle computer |
 | `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
+| `tests\switch-check.ps1` | real clicks on two folders' pins, one ever sooner after the other: the second is the one that has to be open in the end |
 | `tests\live-check.ps1 -Step list -Into name -Items a,b` | the right-click list on those items |
 | `tests\updates.ps1 -Installer <new msi> -Older <other msi>` | updating, against `tests\fake-github.py` on this computer: what is downloaded, what is refused and what the window says after; installs nothing. It builds its own test copy of the settings window |
 

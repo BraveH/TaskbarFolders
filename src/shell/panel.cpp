@@ -49,6 +49,8 @@ constexpr UINT_PTR kJumpTimer = 9;    // the right-click list was asked for: did
 constexpr UINT kJumpWaitMs = 2500;    // then the plain menu is shown instead
 constexpr ULONGLONG kListGoneMs = 1000;  // a list that was up, and has not been in front for this long
 constexpr UINT kPinMessage = WM_APP + 11;  // wParam 0: the pins asked for are waiting
+constexpr float kOpenFrom = 0.6f;        // a folder opens from this much of its size
+constexpr double kUnfoldSeconds = 0.18;
 constexpr UINT kFollowAfterMs = 400;     // after the opening animation, and not for a passing look
 constexpr double kFollowSeconds = 0.22;  // the callout's slide after the button
 constexpr size_t kMostPinsWaiting = 64;
@@ -130,6 +132,15 @@ bool PrimaryButtonDown() {
 
 bool AnyButtonDown() {
     return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+}
+
+// Which buttons are down, or have gone down and up again since this was last asked: a tap on a touchpad
+// can be over before anyone looks.
+constexpr int kPrimaryPress = 1, kOtherPress = 2;
+int Presses() {
+    const bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+    return ((GetAsyncKeyState(swapped ? VK_RBUTTON : VK_LBUTTON) & 0x8001) ? kPrimaryPress : 0) |
+           ((GetAsyncKeyState(swapped ? VK_LBUTTON : VK_RBUTTON) & 0x8001) ? kOtherPress : 0);
 }
 
 bool IsTaskbar(HWND window) {
@@ -264,6 +275,8 @@ private:
     std::vector<Page> pages_;               // the root folder first
     std::wstring appId_;
     bool open_ = false;
+    int presses_ = 0;  // Presses() since the click that opened the folder
+    bool pressedMeanwhile_ = false;  // a button went down while an opening waited for the taskbar
     bool deviceLost_ = false;
     int unmade_ = 0;  // how many times in a row the graphics could not be set up
     bool menuOpen_ = false;
@@ -589,6 +602,7 @@ void Panel::OnToggle() {
     if (!options_.takeFocus) return Open(request);  // no taskbar click to wait for
     waiting_ = request;
     waitingToOpen_ = true;
+    pressedMeanwhile_ = false;
     waitingSince_ = GetTickCount64();
     SetTimer(window_, kOpenTimer, 40, nullptr);
 }
@@ -787,7 +801,7 @@ bool Panel::Show(const OpenRequest& request) {
     // Grow out of the point of the callout, which touches the pin.
     const POINT tip = {std::lround(anchorX) - bounds_.left,
                        std::lround(anchor_.top - kGap * scale_) - bounds_.top};
-    if (!Animate(root_.Get(), 0.6f, 1.0f, 0.0f, 1.0f, tip, 0.18) || FAILED(composition_->Commit())) {
+    if (!Animate(root_.Get(), kOpenFrom, 1.0f, 0.0f, 1.0f, tip, kUnfoldSeconds) || FAILED(composition_->Commit())) {
         deviceLost_ = true;  // as far as can be told: a new one is tried once
         Log(L"panel: animation failed");
         return false;
@@ -795,12 +809,16 @@ bool Panel::Show(const OpenRequest& request) {
     open_ = true;
     openedAt_ = GetTickCount64();
     BOOL foreground = FALSE;
+    if (options_.takeFocus) SetTimer(window_, kWatchTimer, 40, nullptr);
+    ShowWindow(window_, SW_SHOWNA);
     if (options_.takeFocus) {
-        ShowWindow(window_, SW_SHOW);
+        // Someone quick is on the next click already: the taskbar is not to lose the focus in the middle
+        // of it. Asked here and not sooner, since showing the window takes a while and lets messages in.
+        presses_ |= Presses();
+        if (open_ && presses_) Deactivated();
+        if (!open_) return true;
         foreground = SetForegroundWindow(window_);
-        SetTimer(window_, kWatchTimer, 40, nullptr);
-    } else {
-        ShowWindow(window_, SW_SHOWNA);
+        if (!open_) return true;
     }
     SetTimer(window_, kProbeTimer, 1200, nullptr);
     // After the opening has been handed to the compositor, so that it never waits for this.
@@ -840,7 +858,12 @@ void Panel::Close(const wchar_t* reason) {
                           static_cast<float>(bounds_.left + Current().place.right));
     const POINT tip = {std::lround(anchorX) - bounds_.left,
                        std::lround(anchor_.top - metrics::kGap * scale_) - bounds_.top};
-    Animate(root_.Get(), 1.0f, 0.82f, 1.0f, 0.0f, tip, 0.11);
+    // From wherever the opening has got to, not from its end: closed at once, it turns back.
+    const double opening = (GetTickCount64() - openedAt_) / 1000.0 / kUnfoldSeconds;
+    const double left = opening < 1.0 && motion::Wanted() ? 1.0 - opening : 0.0;
+    const float shown = static_cast<float>(1.0 - left * left * left);  // ease-out cubic, as Ease
+    const float size = kOpenFrom + (1.0f - kOpenFrom) * shown;
+    Animate(root_.Get(), size, size * 0.82f, shown, 0.0f, tip, 0.11);
     composition_->Commit();
     closedAt_ = GetTickCount64();
     SetTimer(window_, kHideTimer, motion::Wanted() ? 120 : USER_TIMER_MINIMUM, nullptr);
@@ -1442,16 +1465,19 @@ void Panel::Character(wchar_t character) {
 
 void Panel::Deactivated() {
     if (!open_ || menuOpen_ || listOpen_) return;
+    presses_ |= Presses();
     // Pressing our own pin takes the focus first; its Launch must not reopen us.
     POINT cursor = {};
     GetCursorPos(&cursor);
-    if (PtInRect(&pin_, cursor) && PrimaryButtonDown()) {
+    if (PtInRect(&pin_, cursor) && (presses_ & kPrimaryPress)) {
         ignoreUntil_ = GetTickCount64() + 5000;
         ignoreAppId_ = appId_;
         return Close(L"pin pressed");
     }
-    // Right after opening, the taskbar can take the focus back as it finishes the click.
-    if (options_.takeFocus && GetTickCount64() - openedAt_ < 700 && refocused_ < 3) {
+    // Right after opening, the taskbar can take the focus back as it finishes the click. Not once a
+    // button has gone down again: that is the next click, often on another folder's pin, and taking the
+    // focus from the taskbar in the middle of it would make it drop the click.
+    if (options_.takeFocus && !presses_ && GetTickCount64() - openedAt_ < 700 && refocused_ < 3) {
         PostMessageW(window_, kRefocusMessage, 0, 0);
         return;
     }
@@ -1622,7 +1648,8 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (!open_) return 0;
             const HWND front = GetForegroundWindow();
             if (front == window) return 0;
-            if (front && !IsTaskbar(front)) {
+            presses_ |= Presses();
+            if (presses_ || (front && !IsTaskbar(front))) {
                 Close(L"focus lost");
                 return 0;
             }
@@ -1831,6 +1858,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                         Close(L"Esc");
                     }
                 }
+                if (open_) presses_ |= Presses();
                 if (open_ && !menuOpen_ && !listOpen_ && GetForegroundWindow() != window && AnyButtonDown()) {
                     POINT cursor = {};
                     GetCursorPos(&cursor);
@@ -1867,9 +1895,19 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             if (wParam == kOpenTimer && waitingToOpen_) {
                 if (PrimaryButtonDown() && GetTickCount64() - waitingSince_ < 800) {
+                    pressedMeanwhile_ = true;
                     SetTimer(window, kOpenTimer, 15, nullptr);
+                } else if (pressedMeanwhile_) {
+                    // Perhaps the next click already, on another folder's pin: the taskbar says so in a
+                    // moment, and then that is the one to open.
+                    pressedMeanwhile_ = false;
+                    SetTimer(window, kOpenTimer, 40, nullptr);
                 } else {
                     waitingToOpen_ = false;
+                    // That click is over: a press from here on, even while the folder is being drawn, is
+                    // the next one.
+                    static_cast<void>(Presses());
+                    presses_ = 0;
                     Open(waiting_);
                 }
             }
