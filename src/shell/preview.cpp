@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../common/words.h"
 #include "layout.h"
 #include "log.h"
 #include "motion.h"
@@ -83,7 +84,7 @@ bool Preview::CreateWindowAndVisuals(HINSTANCE instance, HWND owner, const Tools
     if (SUCCEEDED(hr)) hr = target_->SetRoot(visual_.Get());
     if (SUCCEEDED(hr))
         hr = tools.dwrite->CreateTextFormat(L"Segoe UI Variable Text", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"en-us",
+                                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0f, words::Language(),
                                             &title_);
     ComPtr<IDWriteInlineObject> ellipsis;
     if (SUCCEEDED(hr)) hr = tools.dwrite->CreateEllipsisTrimmingSign(title_.Get(), &ellipsis);

@@ -14,6 +14,9 @@ New-Item -ItemType Directory -Force $build, (Join-Path $build 'gen') | Out-Null
 
 & (Join-Path $root 'tools\New-Offsets.ps1') -OutFile (Join-Path $build 'gen\offsets.h')
 & (Join-Path $root 'tools\New-Words.ps1') -OutFile (Join-Path $build 'gen\words.gen.h')
+# For the unit tests: Arabic, and a few made for them, each different in some way.
+& (Join-Path $root 'tools\New-Words.ps1') -OutFile (Join-Path $build 'gen\test\words.gen.h') `
+    -Files (@(Get-Item (Join-Path $root 'languages\ar.json')) + @(Get-ChildItem (Join-Path $root 'tests\languages') -Filter *.json)).FullName
 
 # The compiler's environment, imported once.
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -54,7 +57,7 @@ $targets = @(
     @{ Out = 'noop.exe';             Flags = $release; Sources = , 'tests\noop.cpp'; Link = , '/SUBSYSTEM:WINDOWS' }
     @{ Out = 'pictures.exe';         Flags = $release; Sources = , 'tests\pictures.cpp' }
     @{ Out = 'render.exe';           Flags = $release + '/DTBF_TEST'; Sources = $panel + 'tests\render.cpp' }
-    @{ Out = 'unit.exe';             Flags = $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp', 'src\shell\theme.cpp', 'src\open\change.cpp', 'tests\folders.cpp', 'tests\unit.cpp') }
+    @{ Out = 'unit.exe';             Flags = @("/I$build\gen\test") + $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp', 'src\shell\theme.cpp', 'src\open\change.cpp', 'tests\folders.cpp', 'tests\unit.cpp') }
     @{ Out = 'listcheck.exe';        Flags = $release; Sources = , 'tests\listcheck.cpp' }
 )
 

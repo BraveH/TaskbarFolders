@@ -4,7 +4,7 @@ Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel beside
 a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
 scrollbar or pages when there is too much to fit. A folder can also show what is in a directory at the
 moment, such as Downloads; typing finds anything in any folder; and Ctrl and the mouse rearrange them.
-In English and Arabic.
+In English and Arabic, and [open to other languages](languages/README.md).
 
 ![A folder opens from the taskbar, a folder inside it opens in the same panel, pages turn, and the
 panel follows Windows between dark and light and its accent colour](docs/taskbar-folders.webp)
@@ -248,8 +248,9 @@ or put back.
 English and Arabic. It speaks Windows' language if it can; **Settings › Language** chooses another. In
 Arabic the panel and the settings window run from right to left. The installer is in English.
 
-A language is one file, `languages\<code>.json`, with every text beside its English. Another can be
-added by copying `ar.json`; `tests\editor` says what is missing from one.
+Translations are welcome. A language is one file, `languages\<code>.json`, which says everything about it: its
+name, whether it is written from right to left, how it counts, and each text beside its English. Adding one
+changes no code, and [languages/README.md](languages/README.md) says how it goes.
 
 ## If it stops
 
@@ -331,6 +332,7 @@ you choose to install, nothing here goes on the network.
 | `build\render.exe <data> <appId> out.png` | draws a folder to a picture, at any scale and screen size |
 | `build\pictures.exe <dll> <data>` | what the panel shows once animations are over, and with `--recover` what it does when its graphics are lost; also the last steps of the leak matrix |
 | `dotnet run --project tests\editor` | the settings window's code: that folders survive a crash, a damaged file and another program |
+| `tools\Test-Languages.ps1` | what is wrong in a translation and what is still to do; `-Update` after the app's own texts have changed |
 | `tests\run-leaktests.ps1` | the leak matrix, canaries included; about half an hour. Rows run side by side, as many as the computer bears without its mouse and windows getting slow; `-NoPictures` leaves the pictures of the test's own panel out |
 | `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
 | `tests\switch-check.ps1` | real clicks on two folders' pins, one ever sooner after the other: the second is the one that has to be open in the end |
@@ -345,7 +347,7 @@ and their canaries (`-Only pins,canary-pins`); before a release, run them all.
 ## Layout
 
 `src\shell` the DLL (hook, panel, drawing) · `src\loader` · `src\open` what a pin points at ·
-`editor` the settings window · `installer` · `tests` · `tools` symbols, offsets and releases.
+`editor` the settings window · `languages` what they say in others · `installer` · `tests` · `tools` symbols, offsets and releases.
 
 ## Releasing
 

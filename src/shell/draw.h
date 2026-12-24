@@ -116,12 +116,19 @@ private:
     // A field with what is being typed in it, which moves along so that the caret stays in view.
     void DrawTyping(ID2D1RenderTarget* target, const Typing& typing, IDWriteTextFormat* format, const Box& box,
                     float scale, ID2D1SolidColorBrush* brush);
+    // A text as it will be drawn, or null.
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> Lay(const std::wstring& text, IDWriteTextFormat* format, float width, float height);
     Microsoft::WRL::ComPtr<IDWriteTextLayout> Line(const std::wstring& text, IDWriteTextFormat* format, float width,
                                                    float height);
     std::wstring Shorten(const std::wstring& text, IDWriteTextFormat* format, float width);
     float Measure(const std::wstring& text, IDWriteTextFormat* format);
     void Text(ID2D1RenderTarget* target, const std::wstring& text, IDWriteTextFormat* format, const Box& box,
               ID2D1Brush* brush);
+    // The same for one of our own, which may be longer in another language than there is room for.
+    void Fitted(ID2D1RenderTarget* target, const std::wstring& text, IDWriteTextFormat* format, const Box& box,
+                ID2D1Brush* brush) {
+        Text(target, Shorten(text, format, box.right - box.left), format, box, brush);
+    }
     void Icon(ID2D1RenderTarget* target, const Item& item, const Box& box, float scale, IconCache& icons,
               IWICImagingFactory* wic, const std::wstring& iconDirectory, ID2D1SolidColorBrush* brush, float strength = 1.0f);
 

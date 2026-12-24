@@ -29,8 +29,9 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
-  <!-- What it says in other languages; the panel is built from the same files. -->
+  <!-- What it says in other languages; the panel is built from the same files. (en.json only lists what there
+       is to translate.) -->
   <ItemGroup>
-    <EmbeddedResource Include="..\languages\*.json" LogicalName="languages.%(Filename).json" />
+    <EmbeddedResource Include="..\languages\*.json" Exclude="..\languages\en.json" LogicalName="languages.%(Filename).json" />
   </ItemGroup>
 </Project>

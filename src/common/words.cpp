@@ -11,11 +11,27 @@ namespace {
 
 const Language_* g_used = nullptr;  // null: English
 
+// The one for a language as Windows names it: its own, or that of what it is a kind of. "ar-SA" is "ar",
+// and "zh-TW" is "zh-Hant".
 const Language_* Find(const wchar_t* code) {
-    const size_t length = wcscspn(code, L"-_");  // "ar-SA" is "ar"
-    for (const Language_& language : kLanguages)
-        if (wcslen(language.code) == length && _wcsnicmp(language.code, code, length) == 0) return &language;
+    wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
+    wcsncpy_s(name, code, _TRUNCATE);
+    for (int wider = 0; wider < 5 && name[0]; ++wider) {
+        for (const Language_& language : kLanguages)
+            if (_wcsicmp(language.code, name) == 0) return &language;
+        wchar_t parent[LOCALE_NAME_MAX_LENGTH] = {};
+        if (GetLocaleInfoEx(name, LOCALE_SPARENT, parent, ARRAYSIZE(parent))) {
+            wcscpy_s(name, parent);
+        } else {  // not one Windows knows
+            wchar_t* const part = wcsrchr(name, L'-');
+            *(part ? part : name) = 0;
+        }
+    }
     return nullptr;
+}
+
+int English(int number) {
+    return number != 1;
 }
 
 }  // namespace
@@ -39,6 +55,19 @@ bool RightToLeft() {
     return g_used && g_used->rightToLeft;
 }
 
+bool Translated() {
+    return g_used != nullptr;
+}
+
+bool IsOf(const wchar_t* locale) {
+    if (g_used) return Find(locale) == g_used;
+    return _wcsnicmp(locale, L"en", 2) == 0 && (!locale[2] || locale[2] == L'-');
+}
+
+const wchar_t* Dates() {
+    return g_used ? g_used->dates : L"en-US";
+}
+
 const wchar_t* Say(const wchar_t* english) {
     if (g_used)
         for (size_t i = 0; i < g_used->count; ++i)
@@ -59,16 +88,13 @@ std::wstring Say(const wchar_t* english, const std::vector<std::wstring>& parts)
     return said;
 }
 
-int FormOf(const wchar_t* language, int number) {
-    if (wcscmp(language, L"ar") != 0) return number == 1 ? 0 : 1;
-    if (number <= 2) return number < 0 ? 5 : number;
-    const int rest = number % 100;
-    return rest >= 3 && rest <= 10 ? 3 : rest >= 11 ? 4 : 5;
+int FormOf(int number) {
+    return g_used ? g_used->form(number) : English(number);
 }
 
 std::wstring Count(const wchar_t* english, int number) {
     const wchar_t* text = Say(english);
-    for (int form = FormOf(text == english ? L"en" : Language(), number); form > 0; --form)
+    for (int form = text == english ? English(number) : FormOf(number); form > 0; --form)
         if (const wchar_t* bar = wcschr(text, L'|')) text = bar + 1;
     std::wstring said(text, wcscspn(text, L"|"));
     if (const size_t at = said.find(L"{0}"); at != std::wstring::npos) said.replace(at, 3, std::to_wstring(number));

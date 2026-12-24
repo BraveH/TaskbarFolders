@@ -1,7 +1,7 @@
 // What this program says, in the user's language. The English is written where it is said and is the key to
 // the others: languages\<code>.json, "settings", which are built in. The panel reads the same files
-// (src\common\words.h). What has no translation is said in English, and so is everything in the reports the
-// command line writes.
+// (src\common\words.h), and languages\README.md says what is in one. What has no translation is said in
+// English, and so is everything in the reports the command line writes.
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -16,8 +16,10 @@ public static class Words
 
     const string Prefix = "languages.";
     static Dictionary<string, string>? texts;
+    static Plurals plurals = Plurals.English;
     public static string Code { get; private set; } = "en";
     public static FlowDirection Direction { get; private set; } = FlowDirection.LeftToRight;
+    public static CultureInfo Culture { get; private set; } = CultureInfo.GetCultureInfo("en");
 
     // English and what there is besides, each by its own name for itself.
     public static IReadOnlyList<Language> All { get; } = Read();
@@ -36,19 +38,38 @@ public static class Words
         return JsonDocument.Parse(stream);
     }
 
+    // The one for a language as Windows names it: its own, or that of what it is a kind of. "ar-SA" is "ar",
+    // and "zh-TW" is "zh-Hant". As src\common\words.cpp finds it.
+    static Language? Find(string code)
+    {
+        for (; code != ""; code = Wider(code))
+            if (All.FirstOrDefault(known => known.Code.Equals(code, StringComparison.OrdinalIgnoreCase)) is { } found) return found;
+        return null;
+    }
+
+    static string Wider(string code)
+    {
+        try { return CultureInfo.GetCultureInfo(code).Parent.Name; }
+        catch (CultureNotFoundException) { return code.LastIndexOf('-') is > 0 and var end ? code[..end] : ""; }
+    }
+
     // A code such as "ar", or nothing for the language Windows is shown in.
     public static void Use(string? language)
     {
-        var wanted = string.IsNullOrEmpty(language) ? CultureInfo.InstalledUICulture.TwoLetterISOLanguageName : language;
-        if (string.IsNullOrEmpty(language)) wanted = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
         texts = null;
+        plurals = Plurals.English;
         Code = "en";
         Direction = FlowDirection.LeftToRight;
-        if (All.FirstOrDefault(known => known.Code == wanted) is not { } found || found.Code == "en") return;
+        Culture = CultureInfo.GetCultureInfo("en");
+        if (Find(string.IsNullOrEmpty(language) ? CultureInfo.CurrentUICulture.Name : language) is not { } found || found.Code == "en") return;
         using var json = Open(Prefix + found.Code + ".json");
-        texts = json.RootElement.GetProperty("settings").EnumerateObject().ToDictionary(text => text.Name, text => text.Value.GetString()!);
+        var said = json.RootElement;
+        texts = said.GetProperty("settings").EnumerateObject().Where(text => text.Value.GetString() != "")  // not translated yet
+            .ToDictionary(text => text.Name, text => text.Value.GetString()!);
+        plurals = new(said.GetProperty("plurals").GetString()!);
         Code = found.Code;
-        if (json.RootElement.GetProperty("rightToLeft").GetBoolean()) Direction = FlowDirection.RightToLeft;
+        if (said.GetProperty("rightToLeft").GetBoolean()) Direction = FlowDirection.RightToLeft;
+        Culture = CultureInfo.GetCultureInfo(found.Code);
     }
 
     public static string T(string english) => texts != null && texts.TryGetValue(english, out var said) ? said : english;
@@ -62,17 +83,12 @@ public static class Words
     {
         var said = T(english);
         var forms = said.Split('|');
-        var form = Math.Min(FormOf(said == english ? "en" : Code, number), forms.Length - 1);
+        var form = Math.Min((said == english ? Plurals.English : plurals).Of(number), forms.Length - 1);
         return string.Format(CultureInfo.CurrentCulture, forms[form], [number, .. more]);
     }
 
-    // As src\common\words.cpp has it.
-    public static int FormOf(string language, int number)
-    {
-        if (language != "ar") return number == 1 ? 0 : 1;
-        if (number is >= 0 and <= 2) return number;
-        return (number % 100) switch { >= 3 and <= 10 => 3, >= 11 => 4, _ => 5 };
-    }
+    // Which form a number takes in the language in use.
+    public static int FormOf(int number) => plurals.Of(number);
 }
 
 // The same in XAML: Header="{l:T 'New folder'}".

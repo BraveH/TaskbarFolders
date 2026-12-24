@@ -27,7 +27,7 @@ public partial class MainWindow
         return block;
     }
 
-    void Section(Panel into, string title) => Text(into, T(title).ToUpperInvariant(), "SectionLabel", new Thickness(0, 20, 0, 8));
+    void Section(Panel into, string title) => Text(into, T(title).ToUpper(Words.Culture), "SectionLabel", new Thickness(0, 20, 0, 8));
     void Caption(Panel into, string text) => Text(into, text, "Muted", new Thickness(0, 6, 0, 0));
 
     TextBox Field(Panel into, string label, string value, Action<string> set)
@@ -67,10 +67,13 @@ public partial class MainWindow
         for (var i = 0; i < labels.Length; i++)
         {
             var at = i;
+            var label = T(labels[i]);
             var choice = new RadioButton
             {
-                Content = T(labels[i]), IsChecked = i == taken, GroupName = name, Style = (Style)FindResource("Segment"),
+                Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
+                IsChecked = i == taken, GroupName = name, Style = (Style)FindResource("Segment"),
             };
+            System.Windows.Automation.AutomationProperties.SetName(choice, label);
             choice.Checked += (_, _) => choose(at);
             row.Children.Add(choice);
         }
@@ -78,6 +81,36 @@ public partial class MainWindow
         frame.SetResourceReference(Border.BackgroundProperty, "HoverBrush");
         frame.SetResourceReference(Border.BorderBrushProperty, "StrokeBrush");
         into.Children.Add(frame);
+    }
+
+    // One of many: a button that says which it is, with a menu of them all.
+    void Choice(Panel into, string about, string[] labels, int taken, Action<int> choose)
+    {
+        var button = new Button { HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 220, HorizontalContentAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
+        var arrow = new TextBlock { Text = "\uE70D", Style = (Style)FindResource("Glyph"), FontSize = 10, Margin = new Thickness(12, 0, 0, 0) };
+        DockPanel.SetDock(arrow, Dock.Right);
+        var face = new DockPanel();
+        face.Children.Add(arrow);
+        face.Children.Add(new TextBlock { Text = labels[taken] });
+        button.Content = face;
+        System.Windows.Automation.AutomationProperties.SetName(button, $"{T(about)}: {labels[taken]}");
+        button.Click += (_, _) =>
+        {
+            var menu = MenuUnder(button);
+            menu.MaxHeight = 420;
+            for (var i = 0; i < labels.Length; i++)
+            {
+                var at = i;
+                var item = new MenuItem { Header = labels[i], IsChecked = i == taken };
+                item.Click += (_, _) =>
+                {
+                    if (at != taken) choose(at);
+                };
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        };
+        into.Children.Add(button);
     }
 
     // A number with a button either side.
@@ -427,7 +460,7 @@ public partial class MainWindow
 
     StackPanel Card(string title)
     {
-        Text(SettingsPanel, T(title).ToUpperInvariant(), "SectionLabel", new Thickness(2, 18, 0, 8));
+        Text(SettingsPanel, T(title).ToUpper(Words.Culture), "SectionLabel", new Thickness(2, 18, 0, 8));
         var panel = new StackPanel();
         var card = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 10, 18, 16), BorderThickness = new Thickness(1), Child = panel };
         card.SetResourceReference(Border.BackgroundProperty, "CardBrush");
@@ -509,13 +542,14 @@ public partial class MainWindow
 
         var language = Card("Language");
         var codes = new string?[] { null }.Concat(Words.All.Select(known => known.Code)).ToArray();
-        Segments(language, "language", Words.All.Select(known => known.Name).Prepend(T("As Windows")).ToArray(),
+        Choice(language, "Language", Words.All.Select(known => known.Name).Prepend(T("As Windows")).ToArray(),
             Math.Max(0, Array.IndexOf(codes, string.IsNullOrEmpty(config.Settings.Language) ? null : config.Settings.Language)), chosen =>
             {
                 config.Settings.Language = codes[chosen];
                 Changed();
                 Dispatcher.BeginInvoke(SpeakAnew);
             });
+        Action(Line(language), "How to add or correct a language", () => OpenPage($"https://github.com/{Updates.Repository}/blob/main/languages/README.md"));
 
         var updates = Card("Updates");
         Switch(updates, "Check for a newer version when the editor starts", config.Settings.CheckForUpdates, value =>

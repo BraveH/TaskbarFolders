@@ -489,7 +489,9 @@
         <ControlTemplate TargetType="ContextMenu">
           <Border Background="{DynamicResource MenuBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1"
                   CornerRadius="9" Padding="4" MinWidth="220">
-            <ItemsPresenter />
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+              <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+            </ScrollViewer>
           </Border>
         </ControlTemplate>
       </Setter.Value>

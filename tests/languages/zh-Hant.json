@@ -1,0 +1,13 @@
+{
+  "name": "繁體中文",
+  "rightToLeft": false,
+  "plurals": "nplurals=1; plural=0;",
+  "panel": {
+    "Open": "開啟",
+    "{0} item|{0} items": "{0} 個項目"
+  },
+  "settings": {
+    "Undo": "復原",
+    "{0} item|{0} items": "{0} 個項目"
+  }
+}

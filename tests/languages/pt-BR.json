@@ -1,0 +1,13 @@
+{
+  "name": "Português (Brasil)",
+  "rightToLeft": false,
+  "plurals": "nplurals=2; plural=(n > 1);",
+  "panel": {
+    "Open": "Abrir",
+    "{0} item|{0} items": "{0} item|{0} itens"
+  },
+  "settings": {
+    "Undo": "Desfazer",
+    "{0} item|{0} items": "{0} item|{0} itens"
+  }
+}

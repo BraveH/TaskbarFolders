@@ -18,6 +18,7 @@ public abstract class Dialog : Window
     {
         Title = T(title);
         FlowDirection = Direction;
+        Language = System.Windows.Markup.XmlLanguage.GetLanguage(Code);
         Width = width;
         if (height > 0) Height = height;
         else SizeToContent = SizeToContent.Height;

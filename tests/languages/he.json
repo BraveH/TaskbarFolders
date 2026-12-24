@@ -1,0 +1,15 @@
+{
+  "name": "עברית",
+  "rightToLeft": true,
+  "plurals": "nplurals=2; plural=(n != 1);",
+  "panel": {
+    "Open": "פתיחה",
+    "Undo": "",
+    "{0} item|{0} items": "פריט אחד|{0} פריטים"
+  },
+  "settings": {
+    "Undo": "ביטול",
+    "Remove": "",
+    "{0} item|{0} items": "פריט אחד|{0} פריטים"
+  }
+}

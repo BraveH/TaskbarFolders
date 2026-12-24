@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         this.config = config;
         InitializeComponent();
         FlowDirection = Direction;
+        Language = System.Windows.Markup.XmlLanguage.GetLanguage(Words.Code);  // which fonts its signs come from
         // A sign is not turned round with the rest: the one for what is further in points the way that is read.
         Application.Current.Resources["Onward"] = Direction == FlowDirection.RightToLeft ? "\uE76B" : "\uE76C";
         // A laptop's screen can be smaller than the window likes to be: its title bar stays on it.
@@ -568,9 +569,15 @@ public partial class MainWindow : Window
         $"Taskbar Folders {Updates.Current}\n\n" + T("Folders on the Windows 11 taskbar open a panel of their contents, and folders can hold folders."))
         { Owner = this }.ShowDialog();
 
+    ContextMenu MenuUnder(Button button) => new()
+    {
+        PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+        FlowDirection = FlowDirection, Language = Language,
+    };
+
     void Add_Click(object sender, RoutedEventArgs e)
     {
-        var menu = new ContextMenu { PlacementTarget = AddButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var menu = MenuUnder(AddButton);
         void Entry(string id, string glyph, string label, Action chosen)
         {
             var item = new MenuItem { Header = T(label), Icon = new TextBlock { Text = glyph, Style = (Style)FindResource("Glyph") } };

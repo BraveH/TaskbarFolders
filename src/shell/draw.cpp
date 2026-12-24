@@ -168,11 +168,18 @@ void Painter::Release() {
     dwrite_ = nullptr;
 }
 
-float Painter::Measure(const std::wstring& text, IDWriteTextFormat* format) {
+ComPtr<IDWriteTextLayout> Painter::Lay(const std::wstring& text, IDWriteTextFormat* format, float width, float height) {
     ComPtr<IDWriteTextLayout> layout;
-    if (FAILED(dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, 4096.0f, 100.0f,
-                                         &layout)))
-        return 0.0f;
+    // The language decides which font a sign comes from: the Chinese and the Japanese write some in different ways.
+    if (SUCCEEDED(dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, width, height, &layout)) &&
+        words::Translated())
+        layout->SetLocaleName(words::Language(), {0, static_cast<UINT32>(text.size())});
+    return layout;
+}
+
+float Painter::Measure(const std::wstring& text, IDWriteTextFormat* format) {
+    const auto layout = Lay(text, format, 4096.0f, 100.0f);
+    if (!layout) return 0.0f;
     DWRITE_TEXT_METRICS metrics = {};
     layout->GetMetrics(&metrics);
     return metrics.widthIncludingTrailingWhitespace;
@@ -203,10 +210,8 @@ std::wstring Painter::Shorten(const std::wstring& text, IDWriteTextFormat* forma
 }
 
 ComPtr<IDWriteTextLayout> Painter::Line(const std::wstring& text, IDWriteTextFormat* format, float width, float height) {
-    ComPtr<IDWriteTextLayout> layout;
-    if (SUCCEEDED(dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, width, height, &layout)) &&
-        WrittenRightToLeft(text))
-        layout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+    const auto layout = Lay(text, format, width, height);
+    if (layout && WrittenRightToLeft(text)) layout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
     return layout;
 }
 
@@ -374,7 +379,7 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
         const Box text = flip({field.left + 28.0f, 8.0f, field.right - 28.0f, 30.0f});
         if (view.search->text.empty()) {
             brush->SetColor(D2D1::ColorF(theme.ink, 0.55f));
-            Text(target, words::Say(L"Search every folder"), label_.Get(), text, brush);
+            Fitted(target, words::Say(L"Search every folder"), label_.Get(), text, brush);
         } else {
             DrawTyping(target, *view.search, title_.Get(), text, view.scale, brush);
         }
@@ -452,15 +457,15 @@ void Painter::DrawQuestion(ID2D1RenderTarget* target, const PageView& view, Icon
 
     const float middle = view.besides ? ask.question.top + 20.0f : ask.question.bottom;
     brush->SetColor(D2D1::ColorF(theme.ink, 0.96f));
-    Text(target, view.question, title_.Get(), {ask.question.left, ask.question.top, ask.question.right, middle}, brush);
+    Fitted(target, view.question, title_.Get(), {ask.question.left, ask.question.top, ask.question.right, middle}, brush);
     if (view.besides) {
         brush->SetColor(D2D1::ColorF(theme.ink, 0.65f));
-        Text(target, view.besides, note_.Get(), {ask.question.left, middle, ask.question.right, ask.question.bottom}, brush);
+        Fitted(target, view.besides, note_.Get(), {ask.question.left, middle, ask.question.right, ask.question.bottom}, brush);
     }
 
     // The box to tick, with its words.
-    const std::wstring words = words::Say(L"Don't ask again for this folder");
-    const float text = (std::min)(Measure(words, label_.Get()), ask.check.right - ask.check.left - 26.0f);
+    const std::wstring words = Shorten(words::Say(L"Don't ask again for this folder"), label_.Get(), ask.check.right - ask.check.left - 26.0f);
+    const float text = Measure(words, label_.Get());
     const float from = (Asking::kWidth - text - 26.0f) / 2, line = (ask.check.top + ask.check.bottom) / 2;
     const Box box = {from, line - 8.0f, from + 16.0f, line + 8.0f};
     if (view.over == Part::Check) {
@@ -486,11 +491,11 @@ void Painter::DrawQuestion(ID2D1RenderTarget* target, const PageView& view, Icon
     brush->SetColor(D2D1::ColorF(theme.accent, view.over == Part::Open ? 0.88f : 1.0f));
     Fill(target, flip(ask.open), 6.0f, brush);
     brush->SetColor(D2D1::ColorF(theme.onAccent, 1.0f));
-    Text(target, words::Say(L"Open all"), title_.Get(), flip(ask.open), brush);
+    Fitted(target, words::Say(L"Open all"), title_.Get(), flip(ask.open), brush);
     brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Cancel ? 0.18f : 0.11f));
     Fill(target, flip(ask.cancel), 6.0f, brush);
     brush->SetColor(D2D1::ColorF(theme.ink, 0.95f));
-    Text(target, words::Say(L"Cancel"), title_.Get(), flip(ask.cancel), brush);
+    Fitted(target, words::Say(L"Cancel"), title_.Get(), flip(ask.cancel), brush);
     if (view.focus == Part::Open) ring(ask.open, 8.0f);
     if (view.focus == Part::Cancel) ring(ask.cancel, 8.0f);
 }
@@ -516,8 +521,8 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
     const float gridBottom = layout.gridTop + layout.GridHeight();
     if (!view.items || view.items->empty()) {
         brush->SetColor(D2D1::ColorF(theme.ink, 0.55f));
-        Text(target, view.empty ? view.empty : words::Say(L"This folder is empty"), label_.Get(),
-             {0.0f, layout.gridTop, layout.width, gridBottom}, brush.Get());
+        Fitted(target, view.empty ? view.empty : words::Say(L"This folder is empty"), label_.Get(),
+               {0.0f, layout.gridTop, layout.width, gridBottom}, brush.Get());
         return S_OK;
     }
 

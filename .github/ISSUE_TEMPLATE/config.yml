@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Another language
+    url: https://github.com/BraveH/TaskbarFolders/blob/main/languages/README.md
+    about: Adding one is one file and no programming. This says how.
   - name: A security problem
     url: https://github.com/BraveH/TaskbarFolders/security
     about: Please do not describe it in a public issue. SECURITY.md says how to report it.

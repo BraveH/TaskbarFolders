@@ -243,10 +243,33 @@ void Speaking() {
     Check(std::wstring(words::Say(L"Open")) == L"\x0641\x062A\x062D", "in Arabic");
     Check(std::wstring(words::Say(L"No such text")) == L"No such text", "what has no translation is said in English");
     const int numbers[] = {0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111}, forms[] = {0, 1, 2, 3, 3, 4, 4, 5, 5, 3, 4};
-    for (int i = 0; i < 11; ++i) Check(words::FormOf(L"ar", numbers[i]) == forms[i], "the six Arabic forms");
+    for (int i = 0; i < 11; ++i) Check(words::FormOf(numbers[i]) == forms[i], "the six Arabic forms");
+    Check(words::IsOf(L"ar-SA") && !words::IsOf(L"en-US") && std::wstring(words::Dates()) == L"ar-EG", "whose dates");
+
+    // Each file says for itself what is particular to its language (tests\languages).
+    const auto counts = [](int number) { return words::Count(L"{0} item|{0} items", number); };
+    words::Use(L"he-IL");
+    Check(words::RightToLeft() && std::wstring(words::Language()) == L"he", "another from right to left");
+    Check(std::wstring(words::Say(L"Undo")) == L"Undo", "what is not translated yet is said in English");
+    Check(counts(1) == L"\x05E4\x05E8\x05D9\x05D8 \x05D0\x05D7\x05D3" && counts(3).substr(0, 2) == L"3 ", "with its two forms");
+    words::Use(L"ru");
+    const int russian[] = {1, 2, 4, 5, 11, 12, 21, 22, 25, 111, 121}, kinds[] = {0, 1, 1, 2, 2, 2, 0, 1, 2, 2, 0};
+    for (int i = 0; i < 11; ++i) Check(words::FormOf(russian[i]) == kinds[i], "Russian has three forms, and 21 is as 1");
+    Check(!words::RightToLeft() && counts(21) == L"21 \x044D\x043B\x0435\x043C\x0435\x043D\x0442", "and from left to right");
+    for (const wchar_t* place : {L"zh-Hant", L"zh-TW", L"zh-HK", L"ZH-hant-tw"}) {
+        words::Use(place);
+        Check(std::wstring(words::Language()) == L"zh-Hant" && words::FormOf(1) == 0 && counts(1).substr(0, 2) == L"1 ", "Chinese by its way of writing");
+    }
+    for (const wchar_t* place : {L"zh-CN", L"pt-PT", L"pt", L"en-GB", L"xx-Hant"}) {
+        words::Use(place);
+        Check(std::wstring(words::Language()) == L"en" && !words::Translated(), "not the other way of writing it");
+    }
+    words::Use(L"pt-br");
+    Check(std::wstring(words::Say(L"Open")) == L"Abrir" && counts(0) == L"0 item" && words::IsOf(L"pt-BR") && !words::IsOf(L"pt-PT"), "one country's");
     words::Use(L"xx");
     Check(!words::RightToLeft() && std::wstring(words::Say(L"Open")) == L"Open", "a language there is none of is English");
     words::Use(L"en");
+    Check(words::IsOf(L"en-GB") && !words::IsOf(L"fr-FR") && !words::IsOf(L"enq"), "English dates for who reads English");
 }
 
 void Files() {

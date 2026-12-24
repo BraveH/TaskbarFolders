@@ -88,9 +88,8 @@ bool ReadDirectory(const std::wstring& path, std::vector<File>& files) {
 const wchar_t* Locale() {
     static wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
     if (!name[0]) {
-        const wchar_t* const language = words::Language();
-        if (!GetUserDefaultLocaleName(name, ARRAYSIZE(name)) || _wcsnicmp(name, language, wcslen(language)) != 0)
-            wcscpy_s(name, wcscmp(language, L"ar") == 0 ? L"ar-EG" : L"en-US");
+        if (!GetUserDefaultLocaleName(name, ARRAYSIZE(name)) || !words::IsOf(name))
+            if (!ResolveLocaleName(words::Dates(), name, ARRAYSIZE(name)) || !name[0]) wcscpy_s(name, L"en-US");
     }
     return name;
 }

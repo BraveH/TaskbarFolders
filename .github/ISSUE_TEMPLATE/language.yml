@@ -1,0 +1,22 @@
+name: A wrong or clumsy translation
+description: For those who would rather say it than change the file. A new language comes as a pull request.
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+    validations:
+      required: true
+  - type: textarea
+    id: text
+    attributes:
+      label: The text as it is, and where it is seen
+      placeholder: On the button in the question before everything in a folder is opened, …
+    validations:
+      required: true
+  - type: textarea
+    id: better
+    attributes:
+      label: What it should say
+    validations:
+      required: true

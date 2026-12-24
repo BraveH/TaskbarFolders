@@ -227,48 +227,63 @@ static class Program
         Directory.Delete(other, true);
     }
 
-    // Every text the window asks for has a translation in every language, with the same things filled in.
+    // What a language's file says of it is all there is to it. (Whether the files say everything, and rightly, is
+    // for tools\Test-Languages.ps1.)
     static void Speaking([System.Runtime.CompilerServices.CallerFilePath] string here = "")
     {
+        const string items = "{0} item|{0} items";
+        string[] Counted(params int[] numbers) => [.. numbers.Select(number => Words.Count(items, number))];
         Words.Use("en");
-        Check(Words.T("Undo") == "Undo" && Words.Count("{0} item|{0} items", 1) == "1 item" && Words.Count("{0} item|{0} items", 5) == "5 items", "English");
-        Check(Words.All.Count >= 2 && Words.All.Any(known => known.Code == "ar"), "there is Arabic besides");
+        Check(Words.T("Undo") == "Undo" && Counted(1, 5, 0).SequenceEqual(["1 item", "5 items", "0 items"]), "English");
+        Check(Words.All[0].Code == "en" && Words.All.Any(known => known is { Code: "ar", Name: "العربية" }), "there is Arabic besides");
         Words.Use("ar");
         Check(Words.T("Undo") != "Undo" && Words.Direction == System.Windows.FlowDirection.RightToLeft, "in Arabic, from right to left");
-        Check(new[] { 0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111 }.Select(n => Words.FormOf("ar", n)).SequenceEqual([0, 1, 2, 3, 3, 4, 4, 5, 5, 3, 4]), "its six forms");
-        Words.Use("xx");
-        Check(Words.T("Undo") == "Undo" && Words.Direction == System.Windows.FlowDirection.LeftToRight, "a language there is none of is English");
+        Check(new[] { 0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111 }.Select(Words.FormOf).SequenceEqual([0, 1, 2, 3, 3, 4, 4, 5, 5, 3, 4]), "its six forms");
+        Words.Use("he-IL");
+        Check(Words.Code == "he" && Words.Direction == System.Windows.FlowDirection.RightToLeft && Words.T("Undo") == "ביטול", "another from right to left");
+        Check(Words.T("Remove") == "Remove", "what is not translated yet is said in English");
+        Words.Use("ru");
+        Check(Words.Direction == System.Windows.FlowDirection.LeftToRight
+              && new[] { 1, 2, 4, 5, 11, 12, 21, 22, 25, 111, 121 }.Select(Words.FormOf).SequenceEqual([0, 1, 1, 2, 2, 2, 0, 1, 2, 2, 0]), "Russian's three");
+        foreach (var place in new[] { "zh-Hant", "zh-TW", "zh-HK", "ZH-hant-tw" })
+        {
+            Words.Use(place);
+            Check(Words.Code == "zh-Hant" && Counted(1, 2).SequenceEqual(["1 個項目", "2 個項目"]), "Chinese by its way of writing: " + place);
+        }
+        foreach (var place in new[] { "zh-CN", "pt-PT", "pt", "en-GB", "xx-Hant", "xx", "not a language" })
+        {
+            Words.Use(place);
+            Check(Words.Code == "en" && Words.T("Undo") == "Undo" && Words.Direction == System.Windows.FlowDirection.LeftToRight, "English where there is no other: " + place);
+        }
+        Words.Use("pt-br");
+        Check(Words.T("Undo") == "Desfazer" && Counted(0, 1, 2).SequenceEqual(["0 item", "1 item", "2 itens"]), "one country's");
         Words.Use("en");
 
-        var root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
-        var asked = new HashSet<string>();
-        var call = new System.Text.RegularExpressions.Regex("""(?<![\w.])(?:T|Count|Section|Caption|Card|ShowToast|Fault|Entry|Offer)\((?:[\w.]+, )?"((?:[^"\\]|\\.)+)""" + "\"");
-        foreach (var file in Directory.GetFiles(Path.Combine(root, "editor"), "*.cs"))
-            foreach (System.Text.RegularExpressions.Match found in call.Matches(File.ReadAllText(file)))
-                if (!found.Groups[1].Value.EndsWith("Button")) asked.Add(System.Text.RegularExpressions.Regex.Unescape(found.Groups[1].Value));
-        foreach (System.Text.RegularExpressions.Match found in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(root, "editor", "MainWindow.xaml")), "l:T '([^']+)'"))
-            asked.Add(found.Groups[1].Value);
-        Check(asked.Count > 150, "the window's texts were found");
-        var panel = new HashSet<string>();
-        foreach (var file in Directory.GetFiles(Path.Combine(root, "src"), "*.cpp", SearchOption.AllDirectories).Where(file => !file.Contains(@"\loader\")))
-            foreach (System.Text.RegularExpressions.Match found in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), """(?:Say|Count)\((?:[\w.!]+ \? )?L"((?:[^"\\]|\\.)+)""" + "\""))
-                panel.Add(System.Text.RegularExpressions.Regex.Unescape(System.Text.RegularExpressions.Regex.Replace(found.Groups[1].Value, @"\\x([0-9A-F]{4})", @"\u$1")));
-        Check(panel.Count > 25, "and the panel's");
-        foreach (var file in Directory.GetFiles(Path.Combine(root, "languages"), "*.json"))
+        // The rule for plurals, as other programs' translations have it.
+        static int[] Forms(string rule, params int[] numbers) => [.. numbers.Select(number => new Plurals(rule).Of(number))];
+        Check(Forms("nplurals=1; plural=0;", 0, 1, 7).SequenceEqual([0, 0, 0]), "one form for all");
+        Check(Forms("nplurals=3; plural=n==1 ? 0 : (n>=2 && n<=4) ? 1 : 2", 0, 1, 2, 4, 5).SequenceEqual([2, 0, 1, 1, 2]), "Czech");
+        Check(Forms("nplurals=4; plural=(n%100==1 ? 0 : n%100==2 ? 1 : n%100==3 || n%100==4 ? 2 : 3);", 1, 101, 102, 104, 5).SequenceEqual([0, 0, 1, 2, 3]), "Slovenian");
+        Check(new Plurals("nplurals=2; plural=(n != 1);").Rule == "( n != 1 )", "in C, for the panel");
+        // The ones the guide offers to copy.
+        var guide = File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "languages", "README.md"));
+        var offered = System.Text.RegularExpressions.Regex.Matches(guide, @"\| `(nplurals=(\d)[^`]+)` \|");
+        Check(offered.Count >= 10, "the guide's rules were found");
+        foreach (System.Text.RegularExpressions.Match rule in offered)
+            Check(Enumerable.Range(0, 200).Select(new Plurals(rule.Groups[1].Value.Replace(@"\|", "|")).Of).Distinct().Count() == int.Parse(rule.Groups[2].Value),
+                "all forms are used: " + rule.Groups[1].Value);
+        foreach (var wrong in new[]
+                 {
+                     "", "plural=0", "nplurals=0; plural=0;", "nplurals=7; plural=0;", "nplurals=2; plural=2;", "nplurals=2; plural=n;", "nplurals=2; plural=(n != 1;",
+                     "nplurals=2; plural=n != 1);", "nplurals=2; plural=n % 0;", "nplurals=2; plural=1 % n;", "nplurals=2; plural=n % (1-1);", "nplurals=2; plural=n > 010;",
+                     "nplurals=2; plural=n ? 1;", "nplurals=2; plural=n = 1;", "nplurals=2; plural=system(1);", "nplurals=2; plural=1; } int x() { return 0;",
+                     "nplurals=2; plural=n == 99999999999;", "nplurals=2; plural=n /* */ > 1;", "nplurals=1; plural=" + new string('(', 500) + "0" + new string(')', 500),
+                 })
         {
-            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
-            var code = Path.GetFileNameWithoutExtension(file);
-            foreach (var (part, wanted) in new[] { ("settings", asked), ("panel", panel) })
-            {
-                var texts = json.RootElement.GetProperty(part).EnumerateObject().ToDictionary(text => text.Name, text => text.Value.GetString()!);
-                foreach (var missing in wanted.Where(text => !texts.ContainsKey(text))) Check(false, $"{code}, {part}: no text for “{missing}”");
-                foreach (var (english, said) in texts)
-                {
-                    static string Holes(string text) => string.Join("", System.Text.RegularExpressions.Regex.Matches(text, @"\{\d\}").Select(hole => hole.Value).Distinct().Order());
-                    if (!english.Contains('|')) Check(Holes(english) == Holes(said), $"{code}: “{english}” is filled in the same way");
-                    else Check(code != "ar" || said.Split('|').Length == 6, $"{code}: “{english}” has all its forms");
-                }
-            }
+            var refused = false;
+            try { _ = new Plurals(wrong); }
+            catch (FormatException) { refused = true; }
+            Check(refused, "refused: " + wrong[..Math.Min(60, wrong.Length)]);
         }
     }
 
