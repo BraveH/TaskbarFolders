@@ -82,6 +82,10 @@ $runs = @(
     @('dock',            'TbfShell.dll',       120,  0,   @('--dock'),                     0, ''),
     @('debug-dock',      'TbfShellTest_d.dll', 60,   0,   @('--dock'),                     0, ''),
     @('canary-dock',     'TbfShellTest_d.dll', 60,   0,   @('--dock'),                     17, 'blocks of one size'),
+    # The same folder from Windows' taskbar and from the Dock by turns, with the menus and window pictures of either.
+    @('menus',           'TbfShell.dll',       80,   0,   @('--menus'),                    0, ''),
+    @('debug-menus',     'TbfShellTest_d.dll', 60,   0,   @('--menus'),                    0, ''),
+    @('canary-menus',    'TbfShellTest_d.dll', 60,   0,   @('--menus'),                    18, 'blocks of one size'),
     # Looking for things in every folder, the question before everything is opened, and changing the folders:
     # renaming, moving by hand and by keys, removing and putting back. An opening of these draws the panel some
     # sixty times and waits for the screen each time, so they are fewer; the debug DLL counts our own blocks

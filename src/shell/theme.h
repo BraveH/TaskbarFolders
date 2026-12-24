@@ -6,6 +6,7 @@ namespace tbf {
 
 // Colours are 0xRRGGBB. As it stands, before Windows has been asked: dark.
 struct Theme {
+    bool light = false;
     UINT32 body = 0x2B2B2F;      // the bubble
     UINT32 edge = 0x4F4F52;      // the line around it, as it looks over the fill
     UINT32 ink = 0xFFFFFF;       // text, and the faint washes over the bubble
@@ -15,6 +16,9 @@ struct Theme {
     UINT32 bar = 0x8BFFFFFF;     // the same on the taskbar itself, as Windows has it: 0xAARRGGBB, over what is there
     UINT32 rim = 0x8C8C96;       // the edge of the disc a folder's page comes out in
     float line = 0.17f;          // how strong the line around the bubble is
+    // And the ink: in a menu or a preview's text and in what is said beside it, in the wash under the pointer and under one
+    // that is pressed, and in the line between two parts of a menu.
+    float text = 0.94f, quiet = 0.70f, hover = 0.09f, press = 0.06f, rule = 0.12f;
 };
 
 bool operator==(const Theme& a, const Theme& b);

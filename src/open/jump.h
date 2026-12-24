@@ -14,6 +14,12 @@ struct Request {
     std::wstring name, target, args, workingDir;
 };
 
+// What the taskbar files a program under, and its file; nothing for what is not a program.
+struct Known {
+    std::wstring appId, exe;
+};
+Known Identified(const Request& request);
+
 // Returns when the list is gone, having told the panel what became of it (common\run.h). COM must be
 // initialised on this thread, single-threaded, and the process aware of per-monitor DPI.
 void Show(const Request& request);

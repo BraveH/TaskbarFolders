@@ -43,6 +43,7 @@
 #include "../shell/log.h"
 #include "change.h"
 #include "dock.h"
+#include "entries.h"
 #include "jump.h"
 #include "list.h"
 #include "patience.h"
@@ -134,10 +135,72 @@ void ShowInExplorer(const std::wstring& path) {
     if (FAILED(hr)) tbf::Log(L"launch: could not show %s (0x%08lX)", target.c_str(), hr);
 }
 
+// The window about a file is this process's own, so it stays for as long as that is there.
+void ShowProperties(const std::wstring& path) {
+    SHELLEXECUTEINFOW info = {sizeof(info)};
+    info.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = L"properties";
+    info.lpFile = path.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&info)) return tbf::Log(L"launch: no properties of %s (%lu)", path.c_str(), GetLastError());
+    const auto open = [] {
+        bool found = false;
+        EnumWindows(
+            [](HWND window, LPARAM found) -> BOOL {
+                DWORD process = 0;
+                GetWindowThreadProcessId(window, &process);
+                if (process != GetCurrentProcessId() || !IsWindowVisible(window)) return TRUE;
+                *reinterpret_cast<bool*>(found) = true;
+                return FALSE;
+            },
+            reinterpret_cast<LPARAM>(&found));
+        return found;
+    };
+    bool seen = false;
+    for (const ULONGLONG began = GetTickCount64(); seen || GetTickCount64() - began < 10000;) {
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if (open()) seen = true;
+        else if (seen) return;
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
+    }
+}
+
+// Ends the programs that have these windows, as "End task" does: without asking them. Never the shell, nor the one that has
+// the frames of all the apps from the store, but the app in the frame.
+void End(const wchar_t* const* windows, int count) {
+    DWORD shell = 0;
+    GetWindowThreadProcessId(GetShellWindow(), &shell);
+    for (int i = 0; i < count; ++i) {
+        wchar_t* rest = nullptr;
+        HWND window = reinterpret_cast<HWND>(static_cast<INT_PTR>(wcstoll(windows[i], &rest, 10)));
+        const DWORD said = *rest == L':' ? wcstoul(rest + 1, nullptr, 10) : 0;
+        DWORD process = 0;
+        wchar_t name[64] = {};
+        GetWindowThreadProcessId(window, &process);
+        if (!process || process != said) continue;  // another window by now
+        if (GetClassNameW(window, name, ARRAYSIZE(name)) && wcscmp(name, L"ApplicationFrameWindow") == 0) {
+            const DWORD frame = process;
+            window = FindWindowExW(window, nullptr, L"Windows.UI.Core.CoreWindow", nullptr);
+            process = 0;
+            if (window) GetWindowThreadProcessId(window, &process);
+            if (process == frame) continue;
+        }
+        if (process <= 4 || process == shell || process == GetCurrentProcessId()) continue;
+        const HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, process);
+        if (!handle || !TerminateProcess(handle, 1)) tbf::Log(L"launch: could not end %lu (%lu)", process, GetLastError());
+        if (handle) CloseHandle(handle);
+    }
+}
+
 void Start(const wchar_t* verb, const std::wstring& target, const std::wstring& arguments,
            const std::wstring& workingDir) {
     AllowSetForegroundWindow(ASFW_ANY);  // hand on the foreground we were given
     if (wcscmp(verb, tbf::run::kShow) == 0) return ShowInExplorer(target);
+    if (wcscmp(verb, tbf::run::kProperties) == 0) return ShowProperties(target);
     if (g_fromDock && arguments.empty())
         if (const std::wstring folder = FolderIn(target); !folder.empty() && ShowInRustyFiles(folder)) return;
     const std::wstring directory = workingDir.empty() ? DirectoryOf(target) : workingDir;
@@ -459,6 +522,30 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         tbf::LogOpen(tbf::DefaultDataDirectory());
         tbf::jump::Show(request);
         CoUninitialize();
+        LocalFree(arguments);
+        return 0;
+    }
+    if (arguments && count == tbf::run::kEntriesArguments && wcscmp(arguments[1], tbf::run::kEntries) == 0) {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+        tbf::entries::Request request;
+        request.data = arguments[2];
+        request.panel = reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3])));
+        request.token = wcstoul(arguments[4], nullptr, 10);
+        request.pixels = (std::clamp)(_wtoi(arguments[5]), 16, 256);
+        tbf::words::Use(arguments[6]);
+        request.target = arguments[7];
+        request.args = arguments[8];
+        request.workingDir = arguments[9];
+        tbf::LogOpen(request.data);
+        tbf::patience::Watch(8000);
+        tbf::entries::Tell(request);
+        CoUninitialize();
+        LocalFree(arguments);
+        return 0;
+    }
+    if (arguments && count > 2 && wcscmp(arguments[1], tbf::run::kEnd) == 0) {
+        tbf::LogOpen(tbf::DefaultDataDirectory());
+        End(arguments + 2, count - 2);
         LocalFree(arguments);
         return 0;
     }

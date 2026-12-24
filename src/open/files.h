@@ -28,6 +28,7 @@ std::wstring ShownName(const std::wstring& path, const std::wstring& name);  // 
 // One name for a picture as long as the file stays as it is.
 std::wstring PictureName(const File& file, int pixels);
 bool SavePicture(IWICImagingFactory* wic, const std::wstring& path, int pixels, bool own, const std::wstring& to);
+bool WritePicture(IWICImagingFactory* wic, IWICBitmapSource* picture, int pixels, const std::wstring& to);
 bool There(const std::wstring& path);
 // In one step, so that the panel never sees half of it. `state`: "ok", "unreadable", or "part" of what is being found.
 void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const std::wstring& about, const std::vector<File>& files);

@@ -204,6 +204,9 @@ inline void Dress(DockRequest& request, bool light, const std::wstring& settings
     };
     shades(light);
     request.accent = kNoColour;
+    const std::wstring size = Setting(settings, L"dock_preview_size");
+    request.cards = Setting(settings, L"dock_hover_previews") == L"false" ? 0 : (std::clamp)(size.empty() ? 100 : _wtoi(size.c_str()), 60, 200);
+    request.middleCloses = Setting(settings, L"dock_preview_middle_close") == L"true";
     const std::wstring bar = Setting(settings, L"dock_maximized_backdrop");
     const bool follows = Setting(settings, L"dock_bar_app_theme") == L"true" &&
                          Setting(settings, L"dock_backdrop_always") == L"true" && !bar.empty() && bar != L"off";

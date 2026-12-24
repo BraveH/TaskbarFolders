@@ -146,6 +146,7 @@ void Panel::Begin() {
 // Releases in dependency order and makes Direct3D destroy what it had only queued.
 void Panel::ReleaseDevices() {
     preview_.Release();
+    menu_.Release();
     icons_.Clear();
     held_ = nullptr;
     for (Slot& slot : slots_) slot = Slot();
@@ -597,7 +598,7 @@ bool Panel::Show(const Opening& request) {
     using namespace metrics;
     KillTimer(window_, kHideTimer);
     KillTimer(window_, kSettleTimer);
-    HidePreview();
+    HideLayers();
     DropList();
     StopSlide();
     EndDrag();
@@ -606,6 +607,8 @@ bool Panel::Show(const Opening& request) {
     LeaveStandIn();  // of the folder this one takes the place of
     docked_ = request.docked;
     dockToken_ = request.dock.token;
+    cards_ = request.dock.cards;
+    middleCloses_ = request.dock.middleCloses != 0;
 
     if (launch::EditFailed()) store_.Forget();  // what the panel made of the folders is not what the file says
     config_ = store_.Load(options_.dataDirectory);
@@ -794,9 +797,8 @@ void Panel::Close(const wchar_t* reason) {
     open_ = false;
     HoldTaskbar(nullptr);
     LeaveStandIn();
-    if (menuOpen_) EndMenu();
     DropList();
-    HidePreview();
+    HideLayers();
     StopSlide();
     EndDrag();
     KillTimer(window_, kWatchTimer);
@@ -1096,7 +1098,7 @@ void Panel::Step(int into, bool keyboard) {
     reader_.Renew();
     over_ = Part::None;
     DropList();
-    HidePreview();
+    HideLayers();
     Place(Current());
     Mark(Current());
     Log(L"panel: into \"%s\"", Current().folder->name.c_str());
@@ -1124,7 +1126,7 @@ void Panel::Back(bool keyboard) {
     over_ = Part::None;
     Page& parent = Current();
     DropList();
-    HidePreview();
+    HideLayers();
     // What it showed may have changed meanwhile: the files, or the folders by an edit further in.
     if (parent.kind == Kind::Results) {
         FillResults(parent);
@@ -1164,18 +1166,23 @@ void Panel::Activate(int index, bool keyboard, launch::Verb verb) {
     Close(L"item chosen");
 }
 
-// Shift or Ctrl with the click asks for the plain menu, which has what the list leaves out.
-bool Panel::OpenList(int index) {
-    if (index < 0 || index >= ItemCount() || GetKeyState(VK_SHIFT) < 0 || GetKeyState(VK_CONTROL) < 0) return false;
-    const Page& page = Current();
-    const Item& item = page.folder->items[index];
+// A program or a shortcut, which the taskbar has a list of its own for.
+bool Panel::HasList(const Item& item) {
     const auto ends = [&](const wchar_t* end) {
         const size_t length = wcslen(end);
         return item.target.size() > length && _wcsicmp(item.target.c_str() + item.target.size() - length, end) == 0;
     };
-    if (item.isFolder || (!ends(L".exe") && !ends(L".lnk") && _wcsnicmp(item.target.c_str(), L"shell:AppsFolder\\", 17)))
-        return false;
-    HidePreview();
+    return !item.isFolder && (ends(L".exe") || ends(L".lnk") || _wcsnicmp(item.target.c_str(), L"shell:AppsFolder\\", 17) == 0);
+}
+
+// The taskbar's own list, which is Windows'. Shift or Ctrl with the click asks for our menu, which has what the list leaves
+// out; and on the Dock of RustyFiles there is only that, with the list's entries in it.
+bool Panel::OpenList(int index, bool plain) {
+    if (docked_ || plain || index < 0 || index >= ItemCount()) return false;
+    const Page& page = Current();
+    const Item& item = page.folder->items[index];
+    if (!HasList(item)) return false;
+    HideLayers();
     const Box cell = page.layout.Cell(index, page.scroll);
     POINT at = ClientPoint(page, (cell.left + cell.right) / 2, cell.top + metrics::kIconTop - kListGap + kListMargin);
     ClientToScreen(window_, &at);
@@ -1274,92 +1281,207 @@ std::wstring Panel::WhereAt(int index) {
     return line.size() < 16000 ? line : std::wstring();  // a command line has an end
 }
 
-void Panel::Menu(int index, POINT screen) {
+// The menu of an item, or of the folder where there is none under the pointer. From the Dock it has what the Dock's menu
+// of an icon has: the item's name, which opens it, and at the end what is done to its windows.
+void Panel::OpenMenu(int index, POINT screen) {
     if (!open_) return;
     DropList();
-    HidePreview();
+    HideLayers();
     EndRename(true);
     if (!open_ || Current().kind == Kind::Question) return;
-    Item item;  // a copy: the pages can change while the menu is up
-    const Item* const source = ItemAt(Current(), index);
-    const edit::Address at = source ? AddressOf(Current(), index) : Current().at;
+    const Page& page = Current();
+    const Item* const source = ItemAt(page, index);
+    asked_ = {};
+    asked_.index = source ? index : kNothing;
+    asked_.at = source ? AddressOf(page, index) : page.at;
+    asked_.generation = generation_;
     if (source) {
-        item.isFolder = source->isFolder;
-        item.name = source->name;
-        item.target = source->target;
-        item.live = source->live;
+        asked_.target = source->target;
         Select(index);
     }
     // What is asked of the folder: the one under the pointer, or the one shown.
-    const Item* const folder = !source ? Current().folder : source->isFolder ? source : nullptr;
-    const int all = folder && at.Any() && folder->live.empty() && (source || Current().kind == Kind::Folder) ? Startable(*folder) : 0;
-    const bool unasked = folder && folder->unasked;
-    const std::wstring directory = folder ? folder->live : std::wstring();
-    const bool editable = source && Editable(Current());
-    struct MenuOwner {
-        HMENU menu = CreatePopupMenu();
-        ~MenuOwner() {
-            if (menu) DestroyMenu(menu);
-        }
-    } owner;
-    if (!owner.menu) return;
-    const auto entry = [&](MenuCommand command, const wchar_t* words) { AppendMenuW(owner.menu, MF_STRING, command, Say(words)); };
-    const auto line = [&] {
-        if (GetMenuItemCount(owner.menu) > 0) AppendMenuW(owner.menu, MF_SEPARATOR, 0, nullptr);
+    const Item* const folder = !source ? page.folder : source->isFolder ? source : nullptr;
+    const int all = folder && asked_.at.Any() && folder->live.empty() && (source || page.kind == Kind::Folder) ? Startable(*folder) : 0;
+    if (folder) asked_.directory = folder->live;
+
+    std::vector<rows::Row> all_;
+    const auto entry = [&all_](MenuCommand command, Sign sign, const wchar_t* words) {
+        all_.push_back({rows::Row::Kind::Entry, command, words, sign});
+    };
+    const auto line = [&all_] {
+        if (!all_.empty()) all_.push_back({rows::Row::Kind::Line});
     };
     if (source) {
-        entry(kMenuOpen, L"Open");
-        if (IsFile(item)) {
-            entry(kMenuRunAsAdmin, L"Run as administrator");
-            entry(kMenuShow, L"Open file location");
+        entry(kMenuOpen, source->isFolder ? Sign::Location : Sign::Open, Say(L"Open"));
+        if (docked_) {
+            all_.back().text = source->name;
+            all_.back().picture = PictureOf(*source);
+            all_.back().strong = true;
+        }
+        if (IsFile(*source)) {
+            entry(kMenuRunAsAdmin, Sign::Admin, Say(L"Run as administrator"));
+            entry(kMenuShow, Sign::Location, Say(L"Open file location"));
+            if (docked_) entry(kMenuProperties, Sign::Properties, Say(L"Properties"));
         }
     }
-    if (all) entry(kMenuOpenAll, unasked ? L"Open everything in it" : L"Open everything in it\x2026");
-    if (!directory.empty()) entry(kMenuExplore, docked_ ? L"Open in RustyFiles" : L"Open in File Explorer");
-    if (editable) {
+    if (all) entry(kMenuOpenAll, Sign::Grid, folder->unasked ? Say(L"Open everything in it") : Say(L"Open everything in it\x2026"));
+    if (!asked_.directory.empty())
+        entry(kMenuExplore, Sign::Location, docked_ ? Say(L"Open in RustyFiles") : Say(L"Open in File Explorer"));
+    if (source && Editable(page)) {
         line();
-        entry(kMenuRename, L"Rename");
-        entry(kMenuRemove, L"Remove from the folder");
+        entry(kMenuRename, Sign::Rename, Say(L"Rename"));
+        entry(kMenuRemove, Sign::Remove, Say(L"Remove from the folder"));
     }
     line();
-    entry(kMenuEdit, L"Edit folder\x2026");
-    launch::Request edit = {options_.moduleDirectory + L"\\TbfSettings.exe", WhereAt(index), L"", launch::Verb::Open};
-    if (options_.dryLaunch) return launch::Post(std::move(edit));  // the tests stop short of showing it, and pick the last
+    entry(kMenuEdit, Sign::Edit, Say(L"Edit folder\x2026"));
+    if (docked_ && source && !source->isFolder) {
+        LookForWindows();
+        const apps::Identity identity = targets_.Of(*source);
+        if (identity.Any()) asked_.windows = apps::WindowsOf(identity, windows_);
+        if (const size_t count = asked_.windows.size()) {
+            line();
+            entry(kMenuClose, Sign::Close, Say(L"Close window"));
+            if (count > 1) all_.back().text = Say(L"Close all windows ({0})", {std::to_wstring(count)});
+            entry(kMenuEnd, Sign::End, Say(L"End task"));
+        }
+    }
 
-    const unsigned generation = generation_;
-    menuOpen_ = true;
-    const UINT way = mirrored_ ? TPM_LAYOUTRTL | TPM_RIGHTALIGN : 0;
-    const int command = TrackPopupMenuEx(owner.menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | way, screen.x,
-                                         screen.y, window_, nullptr);
-    menuOpen_ = false;
+    Menu::Where where;
+    const RECT cell = source ? OnScreen(page, page.layout.Cell(index, page.scroll)) : RECT();
+    if (docked_ && source) where.cell = &cell;
+    where.at = screen;
+    where.monitor = monitor_;
+    where.scale = scale_;
+    where.mirrored = mirrored_;
+    where.dock = docked_;
+    if (options_.dryLaunch) {  // a test has the panel out of the way of whoever is at the computer, and the menu goes there too
+        RECT panel = {};
+        GetWindowRect(window_, &panel);
+        OffsetRect(&where.monitor, panel.right - where.monitor.right, panel.bottom - where.monitor.bottom);
+    }
+    if (!menu_.Show(g_instance, window_, {composition_.Get(), dwrite_.Get(), wic_.Get()}, std::move(all_), where)) return;
+#ifdef TBF_TEST
+    if (g_leakOnPurpose == 18) CoTaskMemAlloc(64);
+#endif
+    reader_.Renew();
+    reader_.Attend(reader::kWhole, true);
+    if (docked_ && source && HasList(*source)) AskForEntries(*source);
+}
+
+void Panel::DropMenu() {
+    if (!menu_.Shown()) return;
+    menu_.Hide();
+    asked_ = {};
     if (!open_) return;
-    if (holding_ && GetKeyState(VK_CONTROL) >= 0) {  // let go of while the menu had the keyboard
-        holding_ = false;
-        Repaint();
+    reader_.Renew();
+    Attend();
+}
+
+void Panel::MenuChosen(int command, unsigned token) {
+    if (!menu_.Shown() || token != menu_.Token()) return;
+    const auto asked = std::move(asked_);
+    DropMenu();
+    if (!open_ || asked.generation != generation_) return;
+    const auto start = [this](launch::Request request, const wchar_t* reason) {
+        AllowSetForegroundWindow(ASFW_ANY);  // while we still have the foreground to give
+        launch::Post(std::move(request));
+        Close(reason);
+    };
+    if (command >= kMenuEntries) {
+        const size_t which = command - kMenuEntries;
+        if (which >= asked.entries.size()) return;
+        const Item& entry = asked.entries[which];
+        return start({entry.target, entry.args, entry.workingDir, launch::Verb::Open, {}, docked_}, L"chosen from the program's list");
     }
-    if (generation != generation_) return;
     switch (command) {
-        case kMenuOpen: Activate(index, false); break;
-        case kMenuRunAsAdmin: Activate(index, false, launch::Verb::RunAsAdmin); break;
-        case kMenuShow:
-            AllowSetForegroundWindow(ASFW_ANY);
-            launch::Post({item.target, L"", L"", launch::Verb::ShowInExplorer, {}, docked_});
-            Close(L"location shown");
-            break;
+        case kMenuOpen: return Activate(asked.index, false);
+        case kMenuRunAsAdmin: return Activate(asked.index, false, launch::Verb::RunAsAdmin);
+        case kMenuShow: return start({asked.target, L"", L"", launch::Verb::ShowInExplorer, {}, docked_}, L"location shown");
+        case kMenuProperties: return start({asked.target, L"", L"", launch::Verb::Properties}, L"properties shown");
         case kMenuEdit:
-            AllowSetForegroundWindow(ASFW_ANY);
-            launch::Post(std::move(edit));
-            Close(L"editing");
-            break;
-        case kMenuOpenAll: OpenAll(at, source ? index : kNothing); break;
-        case kMenuExplore:
-            AllowSetForegroundWindow(ASFW_ANY);
-            launch::Post({directory, L"", L"", launch::Verb::Open, {}, docked_});
-            Close(L"opened in the file manager");
-            break;
-        case kMenuRename: StartRename(index); break;
-        case kMenuRemove: Remove(index); break;
+            return start({options_.moduleDirectory + L"\\TbfSettings.exe", WhereAt(asked.index), L"", launch::Verb::Open}, L"editing");
+        case kMenuOpenAll: return OpenAll(asked.at, asked.index);
+        case kMenuExplore: return start({asked.directory, L"", L"", launch::Verb::Open, {}, docked_}, L"opened in the file manager");
+        case kMenuRename: return StartRename(asked.index);
+        case kMenuRemove: return Remove(asked.index);
+        case kMenuClose:  // as their title bars' close buttons would; a program may still ask about unsaved work
+            for (const HWND each : asked.windows) PostMessageW(each, WM_SYSCOMMAND, SC_CLOSE, 0);
+            return Close(L"windows closed");
+        case kMenuEnd: {
+            launch::Request request;
+            request.verb = launch::Verb::End;
+            request.command = {run::kEnd};
+            for (const HWND each : asked.windows) {
+                DWORD process = 0;
+                GetWindowThreadProcessId(each, &process);
+                request.command.push_back(std::to_wstring(reinterpret_cast<INT_PTR>(each)) + L":" + std::to_wstring(process));
+            }
+            return start(std::move(request), L"task ended");
+        }
     }
+}
+
+// TbfOpen.exe reads the list that the program has on the taskbar: what it can do, and its latest files.
+void Panel::AskForEntries(const Item& item) {
+    launch::Request request;
+    request.verb = launch::Verb::List;
+    request.command = {run::kEntries,
+                       options_.dataDirectory,
+                       std::to_wstring(reinterpret_cast<INT_PTR>(window_)),
+                       std::to_wstring(menu_.Token()),
+                       std::to_wstring(std::lround(rows::kPicture * scale_)),
+                       words::Language(),
+                       item.target,
+                       item.args,
+                       item.workingDir};
+    launch::Post(std::move(request));
+}
+
+// Its answer: a line for each part's title and for each entry, whose words are between tabs.
+LRESULT Panel::TakeEntries(const COPYDATASTRUCT& data) {
+    if (!menu_.Shown() || !data.lpData || data.cbData < sizeof(DWORD) || data.cbData > kMostEntriesBytes) return 0;
+    DWORD token = 0;
+    memcpy(&token, data.lpData, sizeof(token));
+    if (token != menu_.Token()) return 0;
+    std::wstring said((data.cbData - sizeof(token)) / sizeof(wchar_t), L'\0');
+    memcpy(said.data(), static_cast<const char*>(data.lpData) + sizeof(token), said.size() * sizeof(wchar_t));
+    std::vector<rows::Section> sections;
+    const Item* const source = ItemAt(Current(), asked_.index);
+    const std::wstring picture = source ? PictureOf(*source) : std::wstring();  // for those without one of their own
+    asked_.entries.clear();
+    for (size_t at = 0; at < said.size();) {
+        const size_t end = (std::min)(said.find(L'\n', at), said.size());
+        std::vector<std::wstring> parts;
+        for (size_t from = at; from <= end;) {
+            const size_t to = (std::min)(said.find(L'\t', from), end);
+            parts.push_back(said.substr(from, to - from));
+            from = to + 1;
+        }
+        at = end + 1;
+        if (parts.size() == 1) {
+            sections.push_back({parts[0], {}});
+        } else if (parts.size() == 5 && !sections.empty() && !parts[0].empty() && !parts[2].empty()) {
+            rows::Row row;
+            row.command = kMenuEntries + static_cast<int>(asked_.entries.size());
+            row.text = parts[0];
+            row.picture = parts[1].empty() ? picture : parts[1];
+            Item entry;
+            entry.target = parts[2];
+            entry.args = parts[3];
+            entry.workingDir = parts[4];
+            asked_.entries.push_back(std::move(entry));
+            sections.back().entries.push_back(std::move(row));
+        }
+    }
+    menu_.Add(std::move(sections));
+    reader_.Renew();
+    return 1;
+}
+
+// The file with an item's picture, or nothing.
+std::wstring Panel::PictureOf(const Item& item) const {
+    const bool path = item.icon.find(L'\\') != std::wstring::npos;  // a file's picture, which is not among the icons
+    return item.icon.empty() || path ? item.icon : options_.dataDirectory + L"\\icons\\" + item.icon;
 }
 
 void Panel::ScrollTo(float scroll) {
@@ -1368,7 +1490,7 @@ void Panel::ScrollTo(float scroll) {
     scroll = Between(scroll, 0.0f, page.layout.MaxScroll());
     if (scroll == page.scroll) return;
     page.scroll = scroll;
-    HidePreview();
+    HideLayers();
     Repaint();
 }
 
@@ -1389,7 +1511,7 @@ void Panel::SlideTo(int wanted) {
     if (!open_) return;
     Page& page = Current();
     const float to = page.layout.ScrollOf(wanted);
-    HidePreview();
+    HideLayers();
     page.hover = kNothing;
     if (!motion::Wanted() || to == page.scroll) {
         StopSlide();
@@ -1559,14 +1681,14 @@ void Panel::Key(WPARAM key) {
             POINT at = ClientPoint(page, (cell.left + cell.right) / 2, cell.top + metrics::kIconTop);
             ClientToScreen(window_, &at);
             listClick_ = at;
-            if (!OpenList(selected)) Menu(selected, at);
+            if (!OpenList(selected, shift || control)) OpenMenu(selected, at), menu_.Key(VK_HOME, false), Attend();
             return;
         }
     }
 }
 
 void Panel::Deactivated() {
-    if (!open_ || menuOpen_ || listOpen_ || draggingOut_) return;
+    if (!open_ || listOpen_ || draggingOut_) return;
     presses_ |= Presses();
     // Pressing our own pin takes the focus first; its Launch must not reopen us.
     POINT cursor = {};
@@ -1656,11 +1778,15 @@ void Panel::Hover(int item) {
     if (item < 0 || listOpen_ || lift_.moving || renaming_ >= 0 || Current().folder->items[item].isFolder) return;
     UINT wait = 0;
     if (!SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &wait, 0) || !wait) wait = 400;
+    if (docked_) {
+        if (cards_) SetTimer(window_, kHoverTimer, preview_.Shown() ? kDockNextMs : kDockHoverMs, nullptr);
+        return;
+    }
     SetTimer(window_, kHoverTimer, preview_.Shown() ? kNextPreviewMs : wait, nullptr);
 }
 
 int Panel::ShowPreview(int index) {
-    if (!open_ || menuOpen_ || listOpen_ || dragging_ || index < 0 || index >= ItemCount()) return 0;
+    if (!open_ || menu_.Shown() || listOpen_ || dragging_ || index < 0 || index >= ItemCount()) return 0;
     Page& page = Current();
     const Item& item = page.folder->items[index];
     LookForWindows();  // what is open may have changed since the folder was
@@ -1669,12 +1795,11 @@ int Panel::ShowPreview(int index) {
     const std::vector<HWND> windows = identity.Any() ? apps::WindowsOf(identity, windows_) : std::vector<HWND>();
 
     const RECT cell = OnScreen(page, page.layout.Cell(index, page.scroll));
-    const bool path = item.icon.find(L'\\') != std::wstring::npos;  // a file's picture, which is not among the icons
-    const std::wstring icon = item.icon.empty() || path ? item.icon : options_.dataDirectory + L"\\icons\\" + item.icon;
+    const std::wstring icon = PictureOf(item);
     previewItem_ = index;
     leftAt_ = 0;
     if (!preview_.Show(g_instance, window_, {composition_.Get(), dwrite_.Get(), wic_.Get()}, windows, icon, cell,
-                       monitor_, scale_)) {
+                       monitor_, scale_, docked_ ? Preview::Manner{true, cards_ / 100.0f, middleCloses_} : Preview::Manner())) {
         KillTimer(window_, kLingerTimer);
         return 0;
     }
@@ -1685,11 +1810,12 @@ int Panel::ShowPreview(int index) {
     return static_cast<int>(windows.size());
 }
 
-void Panel::HidePreview() {
+void Panel::HideLayers() {
     KillTimer(window_, kHoverTimer);
     KillTimer(window_, kLingerTimer);
     previewItem_ = kNothing;
     preview_.Hide();
+    DropMenu();
 }
 
 // Brings a window to the front, as choosing its picture on the taskbar does. Nothing here waits
@@ -1706,6 +1832,11 @@ void Panel::Switch(HWND chosen) {
 LRESULT Panel::Answer(Query question, LPARAM extra) {
     if (question == Query::Paints) return static_cast<LRESULT>(paints_);
     if (question == Query::Open) return open_ ? 1 : 0;
+    if (question == Query::Menu) {
+        if (extra < 0) return menu_.Token();
+        const auto& rows = menu_.Rows();
+        return !extra ? static_cast<LRESULT>(rows.size()) : extra <= static_cast<LPARAM>(rows.size()) ? rows[extra - 1].command : -1;
+    }
     // Answered when closed too: a slide left running would then be a timer drawing unseen.
     if (question == Query::Sliding) return slide_.running || sweeping_ ? 1 : 0;
     if (question == Query::Pins) return MAKELONG(pinsMade_, pinsNot_);
@@ -1800,7 +1931,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case kMenuMessage:  // not for another page than the one that asked
-            if (open_ && wParam == generation_) Menu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
+            if (open_ && wParam == generation_) OpenMenu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
             return 0;
         case kPinMessage: PinWaiting(); return 0;
         case kStandInMessage: return TakeStandIn(reinterpret_cast<HWND>(wParam), static_cast<DWORD>(lParam));
@@ -1809,14 +1940,17 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (open_ && docked_ && GetForegroundWindow() != window) SetForegroundWindow(window);
             return 0;
         case reader::kAskMessage: return reader_.Told(wParam);
+        case kMenuChose: MenuChosen(static_cast<int>(wParam), static_cast<unsigned>(lParam)); return 0;
         case kUseMessage:
             if (!open_ || static_cast<unsigned>(lParam) != generation_) return 0;
+            if (menu_.Shown()) return menu_.Choose(static_cast<int>(wParam) - kRows), 0;
             if (const int id = static_cast<int>(wParam); id >= kParts) Press(static_cast<Part>(id - kParts));
             else Activate(id, true);
             return 0;
         case WM_COPYDATA: {  // another program asking us to open a folder, or to pin one
             const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
             if (data && data->dwData == kPinRequest) return TakePin(*data);
+            if (data && data->dwData == kEntriesFound) return TakeEntries(*data);
             if (data && data->dwData == kSpots) {
 #ifdef TBF_TEST
                 if (g_leakOnPurpose == 15) CoTaskMemAlloc(64);
@@ -1869,6 +2003,11 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 Repaint();
             }
             erased_ = false;
+            if (menu_.Shown()) {
+                if (wParam == VK_ESCAPE || wParam == VK_APPS) DropMenu();
+                else if (menu_.Key(wParam, GetKeyState(VK_SHIFT) < 0)) Attend();
+                return 0;
+            }
             // A key still held down from what brought the question up does not answer it.
             if (open_ && Current().kind == Kind::Question && (lParam & (1 << 30))) return 0;
             Key(wParam);
@@ -1880,10 +2019,14 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         case WM_SYSKEYDOWN:
+            if (menu_.Shown() && wParam != VK_F4) return DropMenu(), 0;
             if (wParam == static_cast<WPARAM>(mirrored_ ? VK_RIGHT : VK_LEFT)) return Back(true), 0;
             if (wParam == VK_F10 && GetKeyState(VK_SHIFT) < 0) return Key(VK_APPS), 0;  // as the menu key
             break;  // Alt+F4 and the like
-        case WM_CHAR: Character(static_cast<wchar_t>(wParam)); return 0;
+        case WM_CHAR:
+            if (!menu_.Shown()) return Character(static_cast<wchar_t>(wParam)), 0;
+            if (wParam > L' ') menu_.Letter(static_cast<wchar_t>(wParam)), Attend();
+            return 0;
         case WM_MOUSEWHEEL:  // a row or a page a notch; touchpads send fractions of one
             if (!open_) return 0;
             if (!Current().layout.paged) {
@@ -1900,14 +2043,14 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 StopSlide();
                 sweeping_ = true;
                 sweepFrom_ = Current().scroll;
-                HidePreview();
+                HideLayers();
                 Current().hover = kNothing;
             }
             Drag(sweepFrom_, Current().scroll + (mirrored_ ? -1 : 1) * GET_WHEEL_DELTA_WPARAM(wParam) * metrics::kCellWidth / WHEEL_DELTA);
             SetTimer(window, kSnapTimer, kSwipeQuietMs, nullptr);
             return 0;
         case WM_MOUSEMOVE: {
-            if (!open_) return 0;
+            if (!open_ || menu_.Shown()) return 0;
             Page& page = Current();
             if (!trackingMouse_) {
                 TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, window, 0};
@@ -1925,7 +2068,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     lift_.moving = true;
                     pressed_ = kNothing;
                     page.hover = page.selected = kNothing;
-                    HidePreview();
+                    HideLayers();
                     EndNotice();
                     SetCapture(window);
                     SetTimer(window, kLiftTimer, 40, nullptr);
@@ -1943,7 +2086,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     swiping_ = true;  // no longer a click on anything
                     pressed_ = kNothing;
                     SetCapture(window);
-                    HidePreview();
+                    HideLayers();
                     page.hover = kNothing;
                 }
                 if (swiping_) {
@@ -1975,6 +2118,11 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK: {
             if (!open_) return 0;
+            if (menu_.Shown()) {  // the press puts it away and does nothing more
+                pressed_ = kNothing;
+                pressedPart_ = Part::None;
+                return DropMenu(), 0;
+            }
             Page& page = Current();
             const POINTF point = PagePoint(lParam);
             const float out = metrics::kCalloutHeight;  // it has the callout beside it
@@ -2075,7 +2223,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             ClientToScreen(window, &screen);
             const int item = Current().layout.ItemAt(point.x, point.y, Current().scroll);
             listClick_ = screen;
-            if (!OpenList(item)) Menu(item, screen);
+            if (!OpenList(item, (wParam & (MK_SHIFT | MK_CONTROL)) != 0)) OpenMenu(item, screen);
             return 0;
         }
         case WM_MBUTTONUP: {  // as on a folder of a browser's bookmarks
@@ -2146,13 +2294,13 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 if (open_) presses_ |= Presses();
                 // The Dock takes the focus from nobody, so a press on it has to be seen here even while we have it;
                 // but not one that began in the panel.
-                if (open_ && !menuOpen_ && !listOpen_ && !draggingOut_ && AnyButtonDown() &&
+                if (open_ && !listOpen_ && !draggingOut_ && AnyButtonDown() &&
                     (GetForegroundWindow() != window || (docked_ && !GetCapture()))) {
                     POINT cursor = {};
                     GetCursorPos(&cursor);
                     RECT page = Current().place;
                     OffsetRect(&page, bounds_.left, bounds_.top);
-                    if (!PtInRect(&page, cursor) && !PtInRect(&pin_, cursor) && !preview_.Covers(cursor))
+                    if (!PtInRect(&page, cursor) && !PtInRect(&pin_, cursor) && !preview_.Covers(cursor) && !menu_.Covers(cursor))
                         Close(L"clicked elsewhere");
                 }
                 return 0;
@@ -2165,7 +2313,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     leftAt_ = 0;
                 else if (!leftAt_)
                     leftAt_ = GetTickCount64();
-                if (!preview_.Shown() || (leftAt_ && GetTickCount64() - leftAt_ >= kLingerMs)) HidePreview();
+                if (!preview_.Shown() || (leftAt_ && GetTickCount64() - leftAt_ >= kLingerMs)) HideLayers();
                 return 0;
             }
             if (wParam == kSlideTimer) {  // runs until the slide is over
@@ -2209,7 +2357,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             if (wParam == kFindTimer && open_ && Current().kind == Kind::Results) AskForFound(Current());
             if (wParam == kHoverTimer && open_) ShowPreview(previewItem_);
-            if (wParam == kJumpTimer && open_ && listOpen_) Menu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
+            if (wParam == kJumpTimer && open_ && listOpen_) OpenMenu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
             if (wParam == kHideTimer) FinishClosing();
             if (wParam == kSettleTimer) Settle();
             if (wParam == kNoticeTimer) {
@@ -2228,8 +2376,8 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         case kQuitMessage:
-            if (menuOpen_ || draggingOut_) {  // leave the menu's loop, or the drag's, first
-                menuOpen_ ? static_cast<void>(EndMenu()) : dragout::Cancel();
+            if (draggingOut_) {  // leave the drag's loop first
+                dragout::Cancel();
                 PostMessageW(window, kQuitMessage, 0, 0);
                 return 0;
             }
@@ -2238,7 +2386,8 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             LeaveStandIn();
             marks_.Stop();
             reader_.Stop();
-            preview_.Release();  // while its window, which ours owns, is still there
+            preview_.Release();  // while their windows, which ours owns, are still there
+            menu_.Release();
             StopSlide();
             EndDrag();
             SetOwner(nullptr);
@@ -2260,10 +2409,9 @@ void Panel::Fault(DWORD code, UINT message) {
     open_ = false;
     HoldTaskbar(nullptr);
     LeaveStandIn();
-    menuOpen_ = false;
     listOpen_ = false;
     waitingToOpen_ = false;
-    HidePreview();
+    HideLayers();
     EndDrag();
     slide_.running = sweeping_ = false;  // without touching the pages: this may be why we are here
     renaming_ = kNothing;
@@ -2333,9 +2481,9 @@ DWORD WINAPI ThreadMain(void*) {
     windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);  // shared, never destroyed
     windowClass.lpszClassName = kPanelClass;
     if (RegisterClassExW(&windowClass)) {
-        Preview::Register(g_instance);
+        Layer::Register(g_instance);
         RunPanel();
-        Preview::Unregister(g_instance);
+        Layer::Unregister(g_instance);
         UnregisterClassW(kPanelClass, g_instance);  // Windows does not do this on DLL unload
     } else {
         Log(L"panel: could not register its window class (%lu)", GetLastError());

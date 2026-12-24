@@ -194,7 +194,7 @@ struct Thing : RuntimeClass<RuntimeClassFlags<ClassicCom>, IRawElementProviderSi
         const Element& element = asked->element;
         const bool item = element.role == Role::Item;
         IUnknown* found = nullptr;
-        if (pattern == UIA_InvokePatternId && (item || element.role == Role::Button)) found = static_cast<IInvokeProvider*>(this);
+        if (pattern == UIA_InvokePatternId && (item || element.role == Role::Button || element.role == Role::Row)) found = static_cast<IInvokeProvider*>(this);
         if (pattern == UIA_TogglePatternId && element.role == Role::Check) found = static_cast<IToggleProvider*>(this);
         if (pattern == UIA_SelectionItemPatternId && item) found = static_cast<ISelectionItemProvider*>(this);
         if (pattern == UIA_SelectionPatternId && element.role == Role::Whole) found = static_cast<ISelectionProvider*>(this);
@@ -228,6 +228,7 @@ struct Thing : RuntimeClass<RuntimeClassFlags<ClassicCom>, IRawElementProviderSi
                 number(whole                         ? UIA_ListControlTypeId
                        : element.role == Role::Item  ? UIA_ListItemControlTypeId
                        : element.role == Role::Check ? UIA_CheckBoxControlTypeId
+                       : element.role == Role::Row   ? UIA_MenuItemControlTypeId
                        : words                       ? UIA_TextControlTypeId
                                                      : UIA_ButtonControlTypeId);
                 break;

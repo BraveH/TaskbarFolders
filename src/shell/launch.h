@@ -9,7 +9,7 @@ namespace tbf::launch {
 // Resolve: `target` is the data directory, whose shortcuts TbfOpen.exe is to read.
 // From Jump on, `command` is what TbfOpen.exe is to be given (common\run.h). An Edit is waited for before
 // anything else is started, so that one change to the folders finds what the one before it has left.
-enum class Verb { Open, RunAsAdmin, ShowInExplorer, Resolve, Jump, Follow, Edit, OpenAll, List, Spots };
+enum class Verb { Open, RunAsAdmin, ShowInExplorer, Properties, Resolve, Jump, Follow, Edit, OpenAll, List, Spots, End };
 
 struct Request {
     std::wstring target;

@@ -14,7 +14,7 @@ struct IRawElementProviderSimple;
 
 namespace tbf::reader {
 
-enum class Role { Whole, Item, Button, Check, Text };
+enum class Role { Whole, Item, Button, Check, Text, Row };  // the last: of a menu
 
 struct Element {
     Role role = Role::Item;

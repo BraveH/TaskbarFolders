@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 
+#include "../src/open/destinations.h"
 #include "../src/open/dockplace.h"
 #include "../src/open/patience.h"
 
@@ -15,9 +16,11 @@
 #include "../src/common/run.h"
 #include "../src/common/taskbar.h"
 #include "../src/shell/apps.h"
+#include "../src/shell/cards.h"
 #include "../src/shell/config.h"
 #include "../src/shell/json.h"
 #include "../src/shell/layout.h"
+#include "../src/shell/rows.h"
 #include "../src/shell/theme.h"
 
 void FolderChecks();  // folders.cpp
@@ -295,6 +298,11 @@ void OnTheDock() {
     tbf::dock::Dress(request, false, L"", &theme);
     Check(!request.light && request.body == 0x1C1C1E && request.ink == 0xFFFFFF && request.accent == tbf::kNoColour,
           "the Dock goes by Windows, whatever the program's own theme");
+    Check(request.cards == 100 && !request.middleCloses, "pictures of windows as the Dock comes");
+    tbf::dock::Dress(request, false, L"dock_preview_size = 140\ndock_preview_middle_close = true\n", nullptr);
+    Check(request.cards == 140 && request.middleCloses, "and as its user has set them");
+    tbf::dock::Dress(request, false, L"dock_hover_previews = false\n", nullptr);
+    Check(request.cards == 0, "or none");
     tbf::dock::Dress(request, true, L"", nullptr);
     Check(request.light && request.body == 0xF5F5F7 && request.ink == 0x1A1A1A, "light too");
     tbf::dock::Dress(request, false, settings, &theme);
@@ -309,6 +317,134 @@ void OnTheDock() {
     Check(docked.body == 0x1C1C1E && docked.accent == system.accent && docked.bar == system.bar && docked.edge != system.edge, "the Dock's shade, Windows' accent");
     const tbf::Theme contrast = tbf::ContrastTheme(0, 0xFFFFFF, 0xFF, 0);
     Check(tbf::DockTheme(contrast, true, 1, 2, 3) == contrast, "a contrast theme is the user's own");
+}
+
+// The Dock's own numbers (rf-win/src/dock/preview.rs in RustyFiles), and what its arithmetic makes of them.
+void MenuRows() {
+    using namespace tbf::rows;
+    using Kind = Row::Kind;
+    const std::vector<Row> always = {{Kind::Entry, 1, L"Notepad"}, {Kind::Entry, 2, L"Run"}, {Kind::Line}, {Kind::Entry, 3, L"End"}};
+    Check(Height(always, kDocks) == 12 + 3 * 32 + 9 && Height(always, kPanels) == 10 + 3 * 30 + 9, "how tall a menu is");
+    Section tasks = {L"Tasks", {{Kind::Entry, 100, L"New window"}, {Kind::Entry, 101, L"New tab"}}}, recent = {L"Recent", {{Kind::Entry, 102, L"a.txt"}}};
+    const std::vector<Row> all = Compose({tasks, {L"Empty", {}}, recent}, always, kDocks, 5000);
+    Check(all.size() == 3 + 1 + 2 + 1 + 4 && all[0].kind == Kind::Title && all[3].kind == Kind::Line && all[6].kind == Kind::Line && all[7].command == 1,
+          "a program's list above what is always there");
+    const std::vector<Row> less = Compose({tasks, recent}, always, kDocks, Height(all, kDocks) - 1);
+    Check(less.size() == 3 + 1 + 4 && less[2].command == 101, "without room, its end goes first");
+    const std::vector<Row> none = Compose({tasks, recent}, always, kDocks, 0);
+    Check(none.size() == always.size(), "and what is always there stays");
+    Check(At(all, kDocks, 5) == -1 && At(all, kDocks, 7) == -1 && At(all, kDocks, 6 + 26) == 1 && At(all, kDocks, 6 + 26 + 64) == -1 &&
+              At(all, kDocks, Height(all, kDocks) - 7) == 10 && At(all, kDocks, 9000) == -1,
+          "the entry under the pointer");
+    Check(TopOf(all, kDocks, 1) == 32 && TopOf(all, kDocks, 0) == 6, "where a row begins");
+    Check(Next(always, -1, true) == 0 && Next(always, -1, false) == 3 && Next(always, 1, true) == 3 && Next(always, 3, true) == 0 &&
+              Next(always, 0, false) == 3 && Next({{Kind::Line}}, -1, true) == -1 && Next({}, -1, true) == -1,
+          "the arrows step over lines, and round");
+    const auto only = Beginning(all, -1, L'e'), two = Beginning(all, 1, L'n');
+    Check(only.first == 10 && only.second && two.first == 2 && !two.second && Beginning(all, -1, L'z').first == -1, "a letter finds its entry");
+}
+
+// The files in which Windows keeps what a program's list has. These are made here, by the same layout.
+void ProgramLists() {
+    using namespace tbf::destinations;
+    Check(FileName(L"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe") == L"9b9cdc69c1c24e2b" &&
+              FileName(L"Microsoft.Windows.Explorer") == L"f01b4d95cf55d32a" && FileName(L"microsoft.windows.EXPLORER") == L"f01b4d95cf55d32a",
+          "the name of a program's files");
+    const auto put = [](Bytes& bytes, const void* what, size_t size) {
+        bytes.insert(bytes.end(), static_cast<const unsigned char*>(what), static_cast<const unsigned char*>(what) + size);
+    };
+    const auto number = [&put](Bytes& bytes, uint32_t value) { put(bytes, &value, 4); };
+    Bytes list(32);
+    list[0] = 6;
+    list[4] = 3;
+    const auto noted = [&](int32_t pin, const std::wstring& path, uint32_t extra) {
+        const size_t at = list.size();
+        list.resize(at + 130, 7);
+        const uint16_t letters = static_cast<uint16_t>(path.size());
+        std::memcpy(&list[at + 108], &pin, 4);
+        std::memcpy(&list[at + 128], &letters, 2);
+        put(list, path.data(), path.size() * 2);
+        number(list, extra);
+        list.resize(list.size() + extra, 9);
+    };
+    noted(1, L"C:\\second.txt", 0);
+    noted(-1, L"C:\\not pinned.txt", 40);
+    noted(0, L"C:\\first.txt", 0);
+    const std::vector<std::wstring> pins = Pinned(list);
+    Check(pins.size() == 2 && pins[0] == L"C:\\first.txt" && pins[1] == L"C:\\second.txt", "pinned files, in their order");
+    for (size_t size = 0; size < list.size(); ++size) Pinned(Bytes(list.begin(), list.begin() + size));  // cut short anywhere
+
+    static constexpr unsigned char kLink[] = {1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46};
+    Bytes file;
+    const auto link = [&](unsigned char filler, size_t size) {
+        put(file, kLink, 16);
+        number(file, 0x4C);
+        put(file, kLink, 16);
+        file.resize(file.size() + size, filler);
+    };
+    number(file, 2);
+    number(file, 3);
+    number(file, 0);
+    number(file, 0);  // a part of its own
+    const uint16_t letters = 4;
+    put(file, &letters, 2);
+    put(file, L"Mine", 8);
+    number(file, 2);
+    link(0x11, 60);
+    link(0x22, 50);
+    number(file, 0xBABFFBAB);  // the same four bytes inside a link end nothing
+    file.resize(file.size() + 21, 0x22);
+    number(file, 0xBABFFBAB);
+    number(file, 1);  // Windows' own "recent"
+    number(file, 2);
+    number(file, 0xBABFFBAB);
+    number(file, 2);  // what it can do
+    number(file, 1);
+    link(0x33, 70);
+    number(file, 0xBABFFBAB);
+    const std::vector<Part> parts = Parts(file);
+    Check(parts.size() == 3 && parts[0].kind == Part::Kind::Own && parts[0].name == L"Mine" && parts[0].links.size() == 2 &&
+              parts[0].links[0].second - parts[0].links[0].first == 96 && parts[0].links[1].second - parts[0].links[1].first == 36 + 50 + 4 + 21,
+          "a program's own part, and where each of its links ends");
+    Check(parts.size() == 3 && parts[1].kind == Part::Kind::Recent && parts[2].kind == Part::Kind::Tasks && parts[2].links.size() == 1,
+          "the parts after it");
+    bool within = true;
+    const auto check = [&within](const Bytes& bytes) {
+        for (const Part& part : Parts(bytes))
+            for (const auto& [from, to] : part.links) within = within && from < to && to <= bytes.size();
+    };
+    for (size_t size = 0; size < file.size(); ++size) check(Bytes(file.begin(), file.begin() + size));
+    unsigned seed = 7;
+    for (int i = 0; i < 20000; ++i) {
+        Bytes wrong = i & 1 ? file : list;
+        for (int k = 0; k < 3; ++k) {
+            seed = seed * 1103515245 + 12345;
+            wrong[(seed >> 8) % wrong.size()] = static_cast<unsigned char>(seed >> 24);
+        }
+        check(wrong);
+        Pinned(wrong);
+    }
+    Check(within, "damaged files are read no further than they go");
+}
+
+void Cards() {
+    using tbf::cards::Shape;
+    const Shape wide = {1920, 1080}, tall = {500, 2000};
+    const auto one = tbf::cards::AsOnTheDock({wide}, 1000, 900, 1);
+    Check(one.cards.size() == 1 && one.width == 204 && one.height == 2 * 4 + 3 + 28 + 107 + 3, "one window's card on the Dock");
+    Check(one.cards[0].picture.left == 7 && one.cards[0].picture.top == 35 && one.cards[0].picture.right == 197, "its picture under its title");
+    const auto seven = tbf::cards::AsOnTheDock(std::vector<Shape>(7, wide), 5000, 5000, 1);
+    Check(seven.cards.size() == 7 && seven.width == 8 + 4 * 196 + 3 * 4 && seven.cards[4].all.left == 4 + 100 && seven.cards[4].all.top == 4 + 141 + 4,
+          "seven are four and three, the three in the middle");
+    Check(tbf::cards::AsOnTheDock(std::vector<Shape>(40, wide), 5000, 5000, 1).cards.size() == 18, "eighteen at most");
+    Check(tbf::cards::AsOnTheDock({wide, tall}, 5000, 5000, 1).height == 8 + 34 + 209, "a row is as tall as its tallest picture");
+    const auto low = tbf::cards::AsOnTheDock({tall}, 5000, 180, 1);
+    Check(low.height == 180 && tbf::cards::AsOnTheDock({tall}, 5000, 20, 1).height == 8 + 34 + 63, "less so where there is less room, down to a third");
+    Check(tbf::cards::AsOnTheDock({wide}, 5000, 5000, 1.5f).cards[0].all.right == 4 + 294, "larger if its user likes");
+    Check(tbf::cards::AsOnTheDock({}, 500, 500, 1).cards.empty() && tbf::cards::InARow(0, 500).cards.empty(), "none for none");
+    const auto ours = tbf::cards::InARow(2, 1900);
+    Check(ours.width == 420 && ours.height == 166 && ours.cards[1].all.left == 212, "ours in a row, as the taskbar's");
+    Check(tbf::cards::InARow(50, 1900).cards.size() == 16, "narrower, and no more than fit");
 }
 
 float Tall(const tbf::Layout& layout) {  // with the callout under it
@@ -551,6 +687,9 @@ int main(int argc, char** argv) {
     JumpPlaces();
     Anchors();
     OnTheDock();
+    Cards();
+    MenuRows();
+    ProgramLists();
     Layouts();
     FolderChecks();
     std::printf(g_failed ? "%d check(s) failed\n" : "all checks passed\n", g_failed);

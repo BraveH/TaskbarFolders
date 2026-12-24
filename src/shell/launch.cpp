@@ -47,6 +47,7 @@ void Run(const Request& request) {
     }
     const wchar_t* verb = request.verb == Verb::RunAsAdmin       ? run::kRunAsAdmin
                           : request.verb == Verb::ShowInExplorer ? run::kShow
+                          : request.verb == Verb::Properties     ? run::kProperties
                                                                  : run::kOpen;
     std::wstring line = run::CommandLine(g_helper, verb, request.target, request.args, request.workingDir);
     if (request.verb == Verb::Resolve) {

@@ -56,6 +56,7 @@
 
 #include "../src/common/product.h"
 #include "../src/common/run.h"
+#include "../src/shell/rows.h"  // the menus' commands
 
 using Microsoft::WRL::ComPtr;
 
@@ -79,6 +80,7 @@ struct Options {
     bool files;    // a live folder, with other files in it every time
     bool marks;    // the bars under the folders' buttons on the taskbar
     bool dock;     // opened from the Dock of RustyFiles, with a window that stands in for the folder
+    bool menus;    // from there and from Windows' taskbar by turns, and the menus either has
     bool reader;   // another program reads the panel all the while, as Narrator does
 };
 
@@ -938,7 +940,9 @@ LRESULT Ask(HWND window, tbf::Query question, LPARAM extra = 0) {
 
 void Expect(bool ok, const wchar_t* what) {
     if (ok) return;
-    if (++g_wrong <= 10) wprintf(L"  NOT AS ASKED: %s\n", what);
+    if (++g_wrong > 10) return;
+    wprintf(L"  NOT AS ASKED: %s\n", what);
+    fflush(stdout);  // what is wrong may also make this slow, so it should be seen at once
 }
 
 // Whether nothing is to move: Windows' setting is asked each time, as the DLL does, since it may be
@@ -1002,6 +1006,12 @@ void Key(HWND window, WPARAM key) {
     SendMessageW(window, WM_KEYDOWN, key, 0);
 }
 
+// Our own menu, which Ctrl asks for where Windows' list would come.
+void OpenMenu(HWND window, LRESULT at) {
+    SendMessageW(window, WM_RBUTTONUP, MK_CONTROL, at);
+    Expect(Ask(window, tbf::Query::Menu) > 1, L"a menu");
+}
+
 // One walk through everything a person can do with the panel, checking it happened.
 // Keeps the configuration changing, as editing it does: the panel must read the new one, keep
 // the last good one when the file is broken, and give the old one back.
@@ -1051,7 +1061,8 @@ void Navigate(HWND window, int cycle) {
     Click(window, Ask(window, tbf::Query::Cell, 0));  // into "Deeper"
     Expect(Ask(window, tbf::Query::Depth) == 2, L"step into a folder inside it");
     ReleaseKeys(window);
-    SendMessageW(window, WM_RBUTTONUP, 0, Ask(window, tbf::Query::Cell, 0));  // builds the menu
+    OpenMenu(window, Ask(window, tbf::Query::Cell, 0));
+    Key(window, VK_ESCAPE);
     asked = GetTickCount64();
     Click(window, Ask(window, tbf::Query::Back));
     Expect(Ask(window, tbf::Query::Depth) == 1, L"back with the button");
@@ -1482,6 +1493,139 @@ void OpenAndDock(HWND window, int cycle) {
     if (IsWindow(second)) DestroyWindow(second);
 }
 
+// The panel's own menu or pictures of windows, while they are shown.
+HWND Shown(const wchar_t* type) {
+    for (HWND found = nullptr; (found = FindWindowExW(nullptr, found, type, nullptr)) != nullptr;) {
+        DWORD process = 0;
+        GetWindowThreadProcessId(found, &process);
+        if (process == GetCurrentProcessId() && IsWindowVisible(found)) return found;
+    }
+    return nullptr;
+}
+
+// The same folder from the Dock of RustyFiles and from Windows' taskbar by turns: each has its own look, menu and
+// pictures of windows, and nothing of one is left when it opens from the other.
+void OpenBothWays(HWND window, int cycle) {
+    using namespace tbf::panel;
+    static const wchar_t kWindows[] = L"TaskbarFolders.Folder.windows";
+    const auto has = [&](int command) {
+        for (LRESULT i = 1; i <= Ask(window, tbf::Query::Menu); ++i)
+            if (Ask(window, tbf::Query::Menu, i) == command) return true;
+        return false;
+    };
+    const auto pick = [&](int command) {  // with the arrows, from the top
+        Key(window, VK_HOME);
+        for (LRESULT i = 1; i <= Ask(window, tbf::Query::Menu); ++i) {
+            const LRESULT row = Ask(window, tbf::Query::Menu, i);
+            if (row == command) return Key(window, VK_RETURN);
+            if (row > 0) Key(window, VK_DOWN);
+        }
+        Expect(false, L"a row to pick");
+    };
+    const auto pictures = [&](int item) {
+        Expect(Ask(window, tbf::Query::Preview, item) == 3, L"the item's windows are shown");
+        RECT area = {};
+        const HWND preview = Shown(L"TaskbarFolders.Preview");
+        Expect(preview && GetWindowRect(preview, &area), L"a window for the pictures");
+        return SIZE{area.right - area.left, area.bottom - area.top};
+    };
+    const auto point = [&] {  // the pointer over its rows, which picks them
+        const HWND menu = Shown(L"TaskbarFolders.Menu");
+        Expect(menu != nullptr, L"a window for the menu");
+        RECT area = {};
+        GetClientRect(menu, &area);
+        for (int y = area.bottom / 6; y < area.bottom; y += area.bottom / 6) SendMessageW(menu, WM_MOUSEMOVE, 0, MAKELPARAM(area.right / 2, y));
+        SendMessageW(menu, WM_MOUSELEAVE, 0, 0);
+    };
+    const int item = cycle & 1;
+    static SIZE ours, theirs;
+    static LRESULT rows[2];  // the second item is a file, which has more to it
+
+    const auto fromTaskbar = [&] {
+        Toggle(window, true, kWindows);
+        const SIZE size = pictures(item);
+        if (!ours.cx) ours = size;
+        Expect(size.cx == ours.cx && size.cy == ours.cy, L"from the taskbar: our pictures of windows");
+        OpenMenu(window, Ask(window, tbf::Query::Cell, item));
+        Expect(!Shown(L"TaskbarFolders.Preview"), L"the menu comes in place of the pictures");
+        if (!rows[item]) rows[item] = Ask(window, tbf::Query::Menu);
+        Expect(Ask(window, tbf::Query::Menu) == rows[item] && has(kMenuShow) == (item == 1) && has(kMenuOpen) && has(kMenuRename) && has(kMenuEdit), L"our menu");
+        Expect(!has(kMenuProperties) && !has(kMenuClose) && !has(kMenuEnd), L"with nothing of the Dock's in it");
+    };
+    fromTaskbar();
+    switch (cycle % 4) {
+        case 0:
+            point();
+            pick(kMenuEdit);
+            AwaitOpen(window, false, L"editing closes the panel");
+            break;
+        case 1:
+            pick(kMenuRename);
+            for (int i = 0; i < 2000 && Ask(window, tbf::Query::Renaming) != item; ++i) Sleep(i < 1000 ? 0 : 1);
+            Expect(Ask(window, tbf::Query::Renaming) == item, L"renaming from the menu");
+            Key(window, VK_ESCAPE);
+            Toggle(window, false, kWindows);
+            break;
+        case 2:
+            OpenMenu(window, Ask(window, tbf::Query::Cell, 2));  // another in its place
+            Toggle(window, false, kWindows);                     // and the panel closes with the menu up
+            break;
+        default:
+            Key(window, VK_ESCAPE);
+            Expect(SendMessageW(window, WM_RBUTTONUP, 0, Ask(window, tbf::Query::Cell, item)) == 0 && Ask(window, tbf::Query::List) > 0 &&
+                       !Ask(window, tbf::Query::Menu),
+                   L"without Ctrl, Windows' own list is asked for");
+            Toggle(window, false, kWindows);
+    }
+    Expect(!Shown(L"TaskbarFolders.Menu") && !Ask(window, tbf::Query::Menu), L"no menu is left");
+
+    tbf::DockRequest request = {};
+    const LONG bottom = GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN), middle = GetSystemMetrics(SM_CXSCREEN) / 2;
+    request.icon = {middle, bottom + 4000, middle + 44, bottom + 4048};
+    request.token = cycle + 100000;
+    request.body = 0x1C1C1E;
+    request.ink = 0xFFFFFF;
+    request.accent = tbf::kNoColour;
+    request.cards = 100;
+    wcscpy_s(request.appId, kWindows);
+    Expect(AskFromDock(window, request), L"a request from the Dock is taken");
+    AwaitOpen(window, true, L"open from the Dock");
+    const SIZE size = pictures(item);
+    if (!theirs.cx) theirs = size;
+    Expect(size.cx == theirs.cx && size.cy == theirs.cy && (size.cx != ours.cx || size.cy != ours.cy), L"from the Dock: its cards");
+    SendMessageW(window, WM_RBUTTONUP, 0, Ask(window, tbf::Query::Cell, item));
+    Expect(!Ask(window, tbf::Query::List) && has(kMenuOpen) && has(kMenuClose) && has(kMenuEnd) && has(kMenuRename), L"the menu of the Dock, not Windows' list");
+
+    const auto tell = [&](DWORD token, const std::wstring& text) {
+        std::string bytes(reinterpret_cast<const char*>(&token), sizeof(token));
+        bytes.append(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
+        COPYDATASTRUCT data = {tbf::kEntriesFound, static_cast<DWORD>(bytes.size()), bytes.data()};
+        return SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
+    };
+    const DWORD token = static_cast<DWORD>(Ask(window, tbf::Query::Menu, -1));
+    const LRESULT before = Ask(window, tbf::Query::Menu);
+    std::wstring text = L"Tasks\nNew window\t\tC:\\a program.exe\t--new\t\nNo target\t\t\t\t\nRecent";
+    for (int i = 0; i < 3 + cycle % 5; ++i) text += L"\nFile " + std::to_wstring(i) + L"\t" + g_data + L"\\icons\\test3.png\tC:\\a program.exe\t\"C:\\a.txt\"\t";
+    Expect(tell(token + 1, text) == 0 && Ask(window, tbf::Query::Menu) == before, L"entries for another menu are turned away");
+    Expect(tell(token, text) == 1 && Ask(window, tbf::Query::Menu) == before + 2 + 1 + 1 + 3 + cycle % 5 + 1, L"a program's own list is shown above");
+    Expect(tell(token, L"") == 1 && Ask(window, tbf::Query::Menu) == before && tell(token, text) == 1, L"and can be told anew");
+    point();
+    switch (cycle % 5) {
+        case 0: pick(kMenuEntries + 1); break;
+        case 1: pick(kMenuEnd); break;  // a dry run: nothing is ended
+        case 2: Key(window, VK_END), Key(window, VK_UP), Key(window, VK_ESCAPE), SendMessageW(window, WM_CLOSE, 0, 0); break;
+        case 3: pick(kMenuEntries); break;
+        default: SendMessageW(window, WM_CLOSE, 0, 0);  // with the menu up
+    }
+    AwaitOpen(window, false, L"closed");
+    Expect(tell(token, text) == 0, L"entries that come too late are turned away");
+
+    if (cycle % 3 == 0) {
+        fromTaskbar();
+        Toggle(window, false, kWindows);
+    }
+}
+
 // With the Ctrl key held, and no other.
 void WithControl(HWND window, WPARAM key) {
     const DWORD thread = GetWindowThreadProcessId(window, nullptr);
@@ -1585,7 +1729,11 @@ void OpenAndWork(HWND window, int cycle) {
     if (cycle % 3) Click(window, part(kAction));
     else WithControl(window, 'Z');
     Expect(Ask(window, tbf::Query::Items) == 8 && part(kAction) == -1, L"put back");
-    SendMessageW(window, WM_RBUTTONUP, MK_CONTROL, Ask(window, tbf::Query::Cell, 0));  // builds the menu
+    OpenMenu(window, Ask(window, tbf::Query::Cell, 0));
+    Key(window, VK_DOWN);
+    Key(window, VK_UP);
+    Key(window, VK_ESCAPE);
+    Expect(!Ask(window, tbf::Query::Menu) && Ask(window, tbf::Query::Open) == 1, L"Esc puts away the menu and nothing else");
 
     if (cycle % 2) {
         SendMessageW(window, WM_MBUTTONUP, 0, Ask(window, tbf::Query::Cell, kInner));
@@ -1670,7 +1818,9 @@ void OpenAndList(HWND window, int cycle) {
     SendMessageW(window, tbf::run::kListMessage, token, 0);
     Key(window, VK_BACK);
     Expect(Ask(window, tbf::Query::Depth) == 0 && Ask(window, tbf::Query::Selected) == 1, L"back to it, though the files are others");
-    SendMessageW(window, WM_RBUTTONUP, MK_CONTROL, Ask(window, tbf::Query::Cell, 0));
+    OpenMenu(window, Ask(window, tbf::Query::Cell, 0));
+    Click(window, Ask(window, tbf::Query::Cell, 1));
+    Expect(!Ask(window, tbf::Query::Menu) && Ask(window, tbf::Query::Open) == 1, L"a click elsewhere puts away the menu and does nothing else");
     WithControl(window, VK_DELETE);
     Expect(Ask(window, tbf::Query::Items) == 15, L"files are not removed from here");
 
@@ -1883,6 +2033,7 @@ void OpenAndClose(HWND window, const Options& options, int cycle) {
         if (options.paced) HideNow(window);
         return;
     }
+    if (options.menus) return OpenBothWays(window, cycle);
     if (options.follow) {
         OpenAndFollow(window, cycle);
         if (options.paced) HideNow(window);
@@ -1928,6 +2079,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
             options.pages    ? L", turning pages"
             : options.follow ? L", following the button"
             : options.dock   ? L", from the Dock of RustyFiles"
+            : options.menus  ? L", with menus, from the Dock and from the taskbar"
             : options.reader ? L", changing things while a screen reader reads"
             : options.work   ? L", searching and changing things"
             : options.files  ? L", with files"
@@ -1959,7 +2111,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     // Heap size was measured to level off at about 2000 fast opens; anything less counts
     // the filling of caches as growth.
     const int warmUp = options.paced ? std::min(200, cycles)
-                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.work || options.files || options.marks
+                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.marks
                            ? std::min(600, cycles)
                                                       : std::min(2000, cycles);
     const int step = cycles >= 24 ? cycles / 24 : 1;
@@ -2154,6 +2306,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--pins") == 0) options.pins = true;
         else if (wcscmp(argv[i], L"--follow") == 0) options.follow = true;
         else if (wcscmp(argv[i], L"--dock") == 0) options.dock = true;
+        else if (wcscmp(argv[i], L"--menus") == 0) options.menus = options.preview = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--work") == 0) options.work = true;
         else if (wcscmp(argv[i], L"--files") == 0) options.files = true;
         else if (wcscmp(argv[i], L"--marks") == 0) options.marks = options.preview = true;  // with the same windows about

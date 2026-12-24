@@ -240,7 +240,7 @@ void Panel::AskForFound(Page& page) {
 
 void Panel::Look() {
     const Bubble before = Shape();
-    HidePreview();
+    HideLayers();
     DropList();
     FillResults(Current());
     Lay(Current());
@@ -273,7 +273,7 @@ void Panel::OpenAll(const edit::Address& at, int index) {
     EndDrag();
     EndNotice();
     DropList();
-    HidePreview();
+    HideLayers();
     const Bubble before = Shape();
     const POINT centre = index >= 0 ? MiddleOf(Current(), index)
                                     : ClientPoint(Current(), Current().layout.width / 2, metrics::kHeader / 2);
@@ -378,7 +378,7 @@ bool Panel::Commit(edit::Change change, edit::Address& landed) {
 void Panel::Changed(const Bubble& before) {
     ++generation_;
     reader_.Renew();
-    HidePreview();
+    HideLayers();
     Lay(Current());
     Mark(Current());
     Reshape(before);
@@ -419,7 +419,7 @@ void Panel::MoveBy(int by) {
 void Panel::StartRename(int item) {
     if (!open_ || !Editable(Current()) || item < 0 || item >= ItemCount()) return;
     EndNotice();
-    HidePreview();
+    HideLayers();
     DropList();
     Select(item);
     name_.text = Current().folder->items[item].name;
@@ -592,7 +592,7 @@ void Panel::DragOut() {
     const std::wstring path = std::move(carried_);
     carried_.clear();
     pressed_ = kNothing;
-    HidePreview();
+    HideLayers();
     draggingOut_ = true;
     const bool taken = dragout::Drag(path, options_.dryLaunch);
     draggingOut_ = false;

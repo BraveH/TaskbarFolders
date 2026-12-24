@@ -24,6 +24,7 @@
 #include "layout.h"
 #include "live.h"
 #include "marks.h"
+#include "menu.h"
 #include "motion.h"
 #include "preview.h"
 #include "reader.h"
@@ -62,6 +63,7 @@ constexpr float kListMargin = 13.0f;
 constexpr float kListGap = 4.0f;  // between the list and the icon's top
 constexpr UINT kNextPreviewMs = 90;   // moving on to another program while some are shown
 constexpr ULONGLONG kLingerMs = 300;
+constexpr UINT kDockHoverMs = 80, kDockNextMs = 200;  // the same two as the Dock of RustyFiles has them
 constexpr int kNothing = -1;
 constexpr int kMostFaults = 3;
 constexpr double kOpenSeconds = 0.60;   // a folder's page growing out of its icon, the bubble with it
@@ -83,8 +85,6 @@ constexpr size_t kMostFound = 60;          // of a search: more is a reason to t
 // taskbar's buttons, 16 for every time a screen reader asks, 17 for every window that stands in for a folder
 extern int g_leakOnPurpose;
 #endif
-
-enum MenuCommand { kMenuOpen = 1, kMenuRunAsAdmin, kMenuShow, kMenuEdit, kMenuOpenAll, kMenuExplore, kMenuRename, kMenuRemove };
 
 enum class Kind {
     Folder,    // one from the configuration, or a directory
@@ -189,9 +189,15 @@ private:
     Bubble BubbleOf(const Page& page) const;  // the body around a page that has been placed
     Bubble Shape() const;                     // the bubble as it is right now, mid-step or not
     void Activate(int item, bool keyboard, launch::Verb verb = launch::Verb::Open);
-    void Menu(int item, POINT screen);
+    void OpenMenu(int item, POINT screen);
+    void DropMenu();
+    void MenuChosen(int command, unsigned token);
+    void AskForEntries(const Item& item);
+    LRESULT TakeEntries(const COPYDATASTRUCT& data);
+    std::wstring PictureOf(const Item& item) const;
+    static bool HasList(const Item& item);
     // The taskbar's own right-click list, for a program. TbfOpen.exe shows it, and says how it went.
-    bool OpenList(int item);
+    bool OpenList(int item, bool plain);
     LRESULT List(WPARAM token, run::Jump what);
     void DropList();
     void ScrollTo(float scroll);
@@ -266,14 +272,14 @@ private:
     bool Mark(Page& page);  // true if the marks changed
     void Hover(int item);
     int ShowPreview(int item);  // how many windows it shows
-    void HidePreview();
+    void HideLayers();  // the pictures of windows, and the menu
     void Switch(HWND chosen);
 
     bool IsOpen(const Item& item) const;  // a window of its own, or for a folder of anything in it
     void MarkPins();                      // the bars under the folders' buttons on the taskbar
 
     // For screen readers (reader.h). Items go by their place, buttons after them.
-    static constexpr int kParts = 1 << 20;
+    static constexpr int kParts = 1 << 20, kRows = 1 << 21;  // the parts of the head and the question; a menu's rows
     std::wstring Title() override;
     std::vector<int> Elements() override;
     bool Describe(int id, reader::Element& element) override;
@@ -324,7 +330,6 @@ private:
     bool pressedMeanwhile_ = false;  // a button went down while an opening waited for the taskbar
     bool deviceLost_ = false;
     int unmade_ = 0;  // how many times in a row the graphics could not be set up
-    bool menuOpen_ = false;
     bool listOpen_ = false;  // the taskbar's right-click list is up, or asked for
     unsigned listToken_ = 0;
     int listItem_ = kNothing;
@@ -403,6 +408,8 @@ private:
     std::wstring ignoreAppId_;
     Opening waiting_ = {};
     bool docked_ = false;      // opened from the Dock of RustyFiles
+    DWORD cards_ = 100;        // and what is set there for the pictures of a program's windows (DockRequest)
+    bool middleCloses_ = false;
     DWORD dockToken_ = 0;      // which opening from there
     HWND standIn_ = nullptr;   // the window that has the folder's identity meanwhile (common\product.h)
     HWND helper_ = nullptr;    // the one to tell of what is open, if the Dock is there
@@ -414,6 +421,15 @@ private:
     std::vector<apps::Window> windows_;
     apps::Running open_programs_;  // the same, to ask about many items
     Preview preview_;
+    Menu menu_;
+    struct {  // what it was opened for
+        int index = kNothing;
+        edit::Address at;
+        std::wstring target, directory;
+        std::vector<HWND> windows;
+        std::vector<Item> entries;
+        unsigned generation = 0;
+    } asked_;
     Marks marks_;
     reader::Reader reader_;
     int previewItem_ = kNothing;  // the item whose windows are wanted or shown

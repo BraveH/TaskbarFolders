@@ -1,49 +1,38 @@
 // The open windows of the program under the pointer, as small live pictures above its icon, the
-// way the taskbar shows them. A window of its own that never takes the focus, owned by the panel.
-// The pictures are DWM's thumbnails: the programs themselves are asked for nothing.
+// way the taskbar shows them. The pictures are DWM's thumbnails: the programs themselves are asked for nothing.
 #pragma once
 #include <windows.h>
 
-#include <dcomp.h>
 #include <dwmapi.h>
-#include <dwrite.h>
-#include <wincodec.h>
-#include <wrl/client.h>
 
 #include <string>
 #include <vector>
 
+#include "cards.h"
 #include "draw.h"
+#include "layer.h"
 
 namespace tbf {
 
 constexpr UINT kPreviewChose = WM_APP + 8;  // posted to the panel; wParam is the window chosen
 
-class Preview {
+class Preview : public Layer {
 public:
-    // The panel's devices, which the pictures' frame is drawn with.
-    struct Tools {
-        IDCompositionDesktopDevice* composition;
-        IDWriteFactory* dwrite;
-        IWICImagingFactory* wic;
+    // As the panel has them, or as the Dock of RustyFiles does.
+    struct Manner {
+        bool dock = false;
+        float size = 1;            // of a card, on the Dock's
+        bool middleCloses = true;  // the middle mouse button
     };
 
-    static bool Register(HINSTANCE instance);
-    static void Unregister(HINSTANCE instance);
-
+    Preview() : Layer(kPreviewClass) {}
     // `cell` is the icon's cell on screen. Returns false if there is nothing to show.
     bool Show(HINSTANCE instance, HWND owner, const Tools& tools, const std::vector<HWND>& windows,
-              const std::wstring& icon, const RECT& cell, const RECT& monitor, float scale);
-    void Hide();
-    void Release();  // everything, before the devices go
-    bool Shown() const { return shown_; }
-    bool Fading() const { return fading_; }
+              const std::wstring& icon, const RECT& cell, const RECT& monitor, float scale, const Manner& manner);
     // The pointer is on the pictures or on the icon they belong to.
     bool Keeps(POINT screen) const;
-    bool Covers(POINT screen) const;  // on the pictures themselves
 
-    LRESULT Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
-    void Fault();
+    LRESULT Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) override;
 
 #ifdef TBF_TEST
     static long Registered();  // thumbnails not yet given back
@@ -55,38 +44,30 @@ private:
         HWND window = nullptr;
         HTHUMBNAIL thumbnail = nullptr;
         std::wstring title;
-        RECT area = {};   // in the preview's window
-        RECT close = {};  // its close button
+        cards::Card at;
+        Box close = {};
+        bool live = false;  // there is a picture: on the Dock's, one that is minimised has its icon instead
     };
 
-    bool CreateWindowAndVisuals(HINSTANCE instance, HWND owner, const Tools& tools);
+    const cards::Style& Style() const { return manner_.dock ? cards::kDocks : cards::kPanels; }
     void Arrange();
-    bool Paint();
-    void Forget(Card& card);
-    void Drop();
-    void SetStrength(float strength);
-    int CardAt(POINT point) const;
-    RECT Bubble() const;  // on screen
+    HRESULT Prepare() override;
+    void Forget() override { title_.Reset(); }
+    void Drop() override;
+    void Draw(ID2D1DeviceContext* target, ID2D1SolidColorBrush* brush) override;
+    void Strengthen(float strength) override;
+    void GiveBack(Card& card);
+    int CardAt(float x, float y) const;
 
-    HWND window_ = nullptr;
-    Tools tools_ = {};
-    Microsoft::WRL::ComPtr<IDCompositionTarget> target_;
-    Microsoft::WRL::ComPtr<IDCompositionVisual2> visual_;
-    Microsoft::WRL::ComPtr<IDCompositionEffectGroup> fade_;
-    Microsoft::WRL::ComPtr<IDCompositionSurface> surface_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> title_;
     IconCache icons_;
-    SIZE surfaceSize_ = {}, size_ = {};
     std::vector<Card> cards_;
     std::wstring icon_;
     RECT cell_ = {}, monitor_ = {};
-    float scale_ = 1;
+    Manner manner_;
     int hover_ = -1;
     bool overClose_ = false;
-    bool shown_ = false;
-    bool fading_ = false;
     bool tracking_ = false;
-    ULONGLONG since_ = 0;  // when it appeared, for the fade
 #ifdef TBF_TEST
     bool loseOne_ = false;
 #endif

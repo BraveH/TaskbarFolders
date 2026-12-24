@@ -404,6 +404,14 @@ bool ShowList(const Request& request) {
 
 }  // namespace
 
+Known Identified(const Request& request) {
+    apps::Resolver resolver;
+    Program program;
+    if (!Identify(request, resolver, program)) return {};
+    WindowsOfProgram(program);  // an open one knows it better
+    return {program.appId, program.exe};
+}
+
 void Show(const Request& request) {
     bool done = false;
     __try {

@@ -41,6 +41,8 @@ struct DockRequest {
     DWORD light;   // the Dock's look; colours are 0xRRGGBB
     UINT32 body, ink;
     UINT32 accent;  // kNoColour: Windows' own
+    DWORD cards;         // how large it shows a program's windows, in percent; 0: not at all
+    DWORD middleCloses;  // the middle mouse button closes one there
     wchar_t appId[96];
 };
 constexpr UINT32 kNoColour = 0xFFFFFFFF;
@@ -105,6 +107,12 @@ struct Spots {
     Spot spots[1];
 };
 
+// What the taskbar's list of a program has in it (common\run.h, kEntries): WM_COPYDATA to the panel window with this id, the
+// menu's token as a DWORD, then text: a line with a title for each part, and under it a line for each entry with its words,
+// the file with its picture, its target, arguments and working directory, a tab between them.
+constexpr ULONG_PTR kEntriesFound = 0x54424606;
+constexpr DWORD kMostEntriesBytes = 256 * 1024;
+
 // What is typed next in a search for files: WM_COPYDATA to the window TbfOpen.exe --find has told of
 // (common\run.h), with this id and the text.
 constexpr ULONG_PTR kFindRequest = 0x54424604;
@@ -152,6 +160,7 @@ enum class Query : WPARAM {
     Lifted,     // the item being moved, or -1
     Running,    // 1 if item lParam has the bar of an open program
     Look,       // the token TbfOpen.exe answers with for a live folder
+    Menu,       // how many rows our menu has while it is up; for lParam -1 which menu it is, for others the command of that row
     Marks,      // MAKELONG(bars on the taskbar, the token TbfOpen.exe answers with for where the buttons are)
     Readers,    // objects handed to screen readers and not given back yet
 };

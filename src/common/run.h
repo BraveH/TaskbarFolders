@@ -1,7 +1,7 @@
 // How the DLL in explorer asks TbfOpen.exe to start something, or to read what the folders'
 // shortcuts stand for:
 //
-//   TbfOpen.exe --run <open|runas|show> <target> <arguments> <working directory>
+//   TbfOpen.exe --run <open|runas|show|properties> <target> <arguments> <working directory>
 //   TbfOpen.exe --resolve <data directory>
 //
 // and for the taskbar's right-click list of an item (its jump list), which TbfOpen.exe shows:
@@ -24,6 +24,7 @@ constexpr wchar_t kSwitch[] = L"--run";
 constexpr wchar_t kOpen[] = L"open";
 constexpr wchar_t kRunAsAdmin[] = L"runas";
 constexpr wchar_t kShow[] = L"show";  // show the target in File Explorer
+constexpr wchar_t kProperties[] = L"properties";  // Windows' own window about it
 // Last of all, after --run or --open-all: chosen in a folder that was opened from the Dock of RustyFiles, whose own file
 // manager is then to show what is a folder.
 constexpr wchar_t kFromDock[] = L"--from-dock";
@@ -50,6 +51,13 @@ constexpr unsigned kListMessage = 0x8000 + 13;  // WM_APP + 13
 // answers are WM_COPYDATA messages of kSpots (common\product.h).
 constexpr wchar_t kFindSpots[] = L"--spots";
 constexpr wchar_t kJump[] = L"--jump";
+// What the taskbar's list of a program has in it, for the panel's own menu (open\entries.h): --entries, the data directory,
+// the panel's window and a token, the pictures' side in pixels, the language, the item's target, arguments and working
+// directory. The answer is a WM_COPYDATA message of kEntriesFound (common\product.h).
+constexpr wchar_t kEntries[] = L"--entries";
+constexpr int kEntriesArguments = 10;
+// Ends the programs that have these windows, without asking them: --end, then <window>:<process> for each.
+constexpr wchar_t kEnd[] = L"--end";
 constexpr int kJumpArguments = 11;  // the program's name included
 constexpr unsigned kJumpMessage = 0x8000 + 9;  // WM_APP + 9
 constexpr wchar_t kListClass[] = L"Windows.UI.Core.CoreWindow";  // the class of the list's window

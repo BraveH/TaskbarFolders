@@ -44,12 +44,14 @@ DWORD Setting(const wchar_t* name, DWORD otherwise) {
 }  // namespace
 
 bool operator==(const Theme& a, const Theme& b) {
-    return a.body == b.body && a.edge == b.edge && a.ink == b.ink && a.accent == b.accent &&
-           a.onAccent == b.onAccent && a.mark == b.mark && a.bar == b.bar && a.rim == b.rim && a.line == b.line;
+    return a.light == b.light && a.body == b.body && a.edge == b.edge && a.ink == b.ink && a.accent == b.accent &&
+           a.onAccent == b.onAccent && a.mark == b.mark && a.bar == b.bar && a.rim == b.rim && a.line == b.line &&
+           a.text == b.text && a.quiet == b.quiet && a.hover == b.hover && a.press == b.press && a.rule == b.rule;
 }
 
 Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette) {
     Theme theme;
+    theme.light = light;
     if (light) {
         theme.body = 0xF3F3F5;
         theme.ink = 0x121214;
@@ -57,6 +59,9 @@ Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette) {
         theme.bar = 0x72000000;
         theme.rim = 0xB0B0B8;
         theme.line = 0.10f;
+        theme.quiet = 0.62f;
+        theme.hover = 0.07f;
+        theme.press = 0.05f;
     }
     if (palette) {
         // As Windows does: a lighter shade on dark, a darker one on light.
@@ -79,6 +84,7 @@ Theme ContrastTheme(DWORD window, DWORD text, DWORD highlight, DWORD onHighlight
     theme.accent = rgb(highlight);
     theme.onAccent = rgb(onHighlight);
     theme.line = 1.0f;
+    theme.light = Brightness(theme.body) > 127;
     return theme;
 }
 
@@ -89,6 +95,11 @@ Theme DockTheme(const Theme& system, bool light, UINT32 body, UINT32 ink, UINT32
     theme.ink = ink & 0xFFFFFF;
     theme.accent = accent == kNoColour ? system.accent : accent & 0xFFFFFF;
     theme.bar = system.bar;  // Explorer's taskbar is still Windows'
+    theme.text = light ? 0.92f : 0.94f;  // the Dock's own strengths, all five
+    theme.quiet = light ? 0.62f : 0.70f;
+    theme.hover = light ? 0.08f : 0.10f;
+    theme.press = light ? 0.13f : 0.16f;
+    theme.rule = light ? 0.20f : 0.22f;
     theme.edge = Mix(theme.body, theme.ink, theme.line);
     theme.onAccent = Brightness(theme.accent) > 150 ? 0x000000 : 0xFFFFFF;
     return theme;

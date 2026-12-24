@@ -119,7 +119,7 @@ std::wstring ShownName(const std::wstring& path, const std::wstring& name) {
     return name;
 }
 
-// The picture the shell has for a file, in the middle of a square, as a PNG.
+// The picture the shell has for a file.
 bool SavePicture(IWICImagingFactory* wic, const std::wstring& path, int pixels, bool own, const std::wstring& to) {
     ComPtr<IShellItemImageFactory> item;
     HBITMAP bitmap = nullptr;
@@ -129,6 +129,13 @@ bool SavePicture(IWICImagingFactory* wic, const std::wstring& path, int pixels, 
     ComPtr<IWICBitmap> picture;
     hr = wic->CreateBitmapFromHBITMAP(bitmap, nullptr, WICBitmapUsePremultipliedAlpha, &picture);
     DeleteObject(bitmap);
+    return SUCCEEDED(hr) && WritePicture(wic, picture.Get(), pixels, to);
+}
+
+// In the middle of a square, as a PNG.
+bool WritePicture(IWICImagingFactory* wic, IWICBitmapSource* source, int pixels, const std::wstring& to) {
+    ComPtr<IWICBitmapSource> picture;
+    HRESULT hr = WICConvertBitmapSource(GUID_WICPixelFormat32bppPBGRA, source, &picture);
     UINT width = 0, height = 0;
     if (SUCCEEDED(hr)) hr = picture->GetSize(&width, &height);
     if (FAILED(hr) || !width || !height || width > 1024 || height > 1024) return false;
