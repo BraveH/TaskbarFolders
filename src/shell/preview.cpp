@@ -127,7 +127,7 @@ void Preview::Arrange() {
     x = (std::min)(x, monitor_.right - margin - wide);
     LONG y = cell_.top - gap - tall;
     if (y < monitor_.top + margin) y = cell_.bottom + gap;
-    if (!Place(x, y, sheet.width, sheet.height, style.corner)) Hide();
+    if (!Place(x, y, sheet.width, sheet.height, Rounded(style.corner))) Hide();
 }
 
 void Preview::Draw(ID2D1DeviceContext* target, ID2D1SolidColorBrush* brush) {
@@ -145,7 +145,7 @@ void Preview::Draw(ID2D1DeviceContext* target, ID2D1SolidColorBrush* brush) {
         const float middle = all.top + style.middle;
         if (over) {
             brush->SetColor(D2D1::ColorF(theme.ink, theme.hover));
-            target->FillRoundedRectangle(D2D1::RoundedRect(Rect(all), style.cardCorner, style.cardCorner), brush);
+            target->FillRoundedRectangle(D2D1::RoundedRect(Rect(all), RoundedRow(style.cardCorner), RoundedRow(style.cardCorner)), brush);
         }
         float textLeft = all.left + style.inset;
         if (icon) {

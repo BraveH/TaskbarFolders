@@ -9,45 +9,34 @@
 #include "launch.h"
 #include "log.h"
 #include "motion.h"
+#include "onbar.h"
 
 namespace tbf {
 namespace {
 
 constexpr wchar_t kClass[] = L"TaskbarFolders.Mark";
-constexpr float kWide = 6.0f, kTall = 3.0f, kBelow = 16.0f;  // as Windows' own: from the button's middle down
 constexpr UINT kCalmMs = 400, kMoveMs = 15;
 constexpr ULONGLONG kBetweenMs = 1500, kAfterFailureMs = 60000;
 constexpr int kFrames = 11;
 
-// Making a window on the taskbar's thread: a child from another thread would tie the two threads' input
-// together. The hook is there for one message, which only it understands.
-struct Making {
-    HWND tray = nullptr, made = nullptr;
+// A window made on the taskbar's thread: a child from another thread would tie the two threads' input together.
+struct {
+    HWND made = nullptr;
     HINSTANCE instance = nullptr;
-    UINT message = 0;
     DWORD error = 0;
 } g_making;
 
-LRESULT CALLBACK MakeOnBar(int code, WPARAM wParam, LPARAM lParam) {
-    if (code == HC_ACTION) {
-        const auto* const sent = reinterpret_cast<const CWPSTRUCT*>(lParam);
-        if (sent->message == g_making.message && sent->hwnd == g_making.tray && !g_making.made) {
-            g_making.made = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, kClass, L"",
-                                            WS_CHILD, 0, 0, 1, 1, g_making.tray, nullptr, g_making.instance, nullptr);
-            g_making.error = g_making.made ? 0 : GetLastError();
-        }
-    }
-    return CallNextHookEx(nullptr, code, wParam, lParam);
-}
-
 HWND MakeWindow(HINSTANCE instance, HWND tray) {
-    const DWORD thread = GetWindowThreadProcessId(tray, nullptr);
-    g_making = {tray, nullptr, instance, RegisterWindowMessageW(L"TaskbarFolders.Make")};
-    const HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, MakeOnBar, nullptr, thread);
-    if (!hook) return nullptr;
-    DWORD_PTR ignored = 0;
-    SendMessageTimeoutW(tray, g_making.message, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &ignored);
-    UnhookWindowsHookEx(hook);
+    g_making.made = nullptr;
+    g_making.error = 0;
+    g_making.instance = instance;
+    if (!OnBar(tray, [](HWND bar) {
+            g_making.made = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, kClass, L"",
+                                            WS_CHILD, 0, 0, 1, 1, bar, nullptr, g_making.instance, nullptr);
+            g_making.error = g_making.made ? 0 : GetLastError();
+        }) &&
+        !g_making.error)
+        g_making.error = GetLastError();
     return g_making.made;
 }
 
@@ -128,10 +117,10 @@ void Marks::Stop() {
     panel_ = nullptr;
 }
 
-void Marks::Set(std::vector<std::wstring> folders, UINT32 colour) {
-    if (!panel_ || (folders == folders_ && colour == colour_)) return;
+void Marks::Set(std::vector<std::wstring> folders, const Mark& mark) {
+    if (!panel_ || (folders == folders_ && mark == mark_)) return;
     folders_ = std::move(folders);
-    colour_ = colour;
+    mark_ = mark;
     Log(L"marks: %zu folders have something open", folders_.size());
     Arrange();
 }
@@ -152,6 +141,12 @@ LRESULT Marks::Take(const COPYDATASTRUCT& data) {
     spots_ = std::move(now);
     Arrange();
     return TRUE;
+}
+
+Mark Marks::Now() const {
+    Mark mark = look::Latest().mark;
+    if (mark.colour == kNoColour) mark.colour = SystemTheme().bar;
+    return mark;
 }
 
 bool Marks::Heard(UINT message, WPARAM wParam) {
@@ -212,6 +207,8 @@ bool Marks::Tick() {
         if (ask_ && !asking && !up_.empty() && now >= askAgain_) {
             ask_ = false;
             askAgain_ = now + kBetweenMs;
+            if (look::Styled()) look::Ask();  // another theme may have been chosen since
+            if (!(Now() == mark_)) look_ = changed_ = true;
             launch::Request request;
             request.verb = launch::Verb::Spots;
             request.command = {run::kFindSpots, std::to_wstring(reinterpret_cast<INT_PTR>(panel_)), std::to_wstring(++token_)};
@@ -256,12 +253,12 @@ void Marks::Arrange() {
                 continue;
             }
         }
-        const SIZE size = {std::lround(kWide * scale), std::lround(kTall * scale)};
+        const SIZE size = {std::lround(mark_.wide * scale), std::lround(mark_.tall * scale)};
         const POINT to = {std::lround((spot.at.left + spot.at.right - size.cx) / 2.0f),
-                          (spot.at.top + spot.at.bottom) / 2 + std::lround(kBelow * scale)};
-        if (bar.size.cx != size.cx || bar.size.cy != size.cy || bar.colour != colour_) {
+                          (spot.at.top + spot.at.bottom) / 2 + std::lround((mark_.down - mark_.tall / 2) * scale)};
+        if (bar.size.cx != size.cx || bar.size.cy != size.cy || !(bar.mark == mark_)) {
             bar.size = size;
-            bar.colour = colour_;
+            bar.mark = mark_;
             if (!Paint(bar, scale)) {
                 Drop(bar);
                 continue;
@@ -311,7 +308,7 @@ bool Marks::Paint(Bar& bar, float scale) {
     const HBITMAP bitmap = memory ? CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
     bool done = false;
     if (bitmap && bits) {
-        const float radius = (std::min)(1.5f * scale, bar.size.cy / 2.0f);
+        const float radius = (std::min)({bar.mark.round * scale, bar.size.cx / 2.0f, bar.size.cy / 2.0f});
         for (LONG y = 0; y < bar.size.cy; ++y)
             for (LONG x = 0; x < bar.size.cx; ++x) {
                 int in = 0;  // of sixteen points of the pixel
@@ -321,8 +318,8 @@ bool Marks::Paint(Bar& bar, float scale) {
                     const float dy = (std::max)({radius - py, py - (bar.size.cy - radius), 0.0f});
                     in += dx * dx + dy * dy <= radius * radius;
                 }
-                const UINT32 alpha = in * (bar.colour >> 24) / 16;
-                const auto part = [&](int shift) { return ((bar.colour >> shift & 0xFF) * alpha / 255) << shift; };
+                const UINT32 alpha = in * (bar.mark.colour >> 24) / 16;
+                const auto part = [&](int shift) { return ((bar.mark.colour >> shift & 0xFF) * alpha / 255) << shift; };
                 static_cast<UINT32*>(bits)[y * bar.size.cx + x] = alpha << 24 | part(16) | part(8) | part(0);
             }
         const HGDIOBJ before = SelectObject(memory, bitmap);

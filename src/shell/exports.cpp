@@ -8,6 +8,7 @@
 
 #include "../common/util.h"
 #include "log.h"
+#include "look.h"
 #include "panel.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -44,6 +45,14 @@ extern "C" __declspec(dllexport) void TbfPanelStop() {
 #ifdef TBF_TEST
 extern "C" __declspec(dllexport) unsigned long TbfTestDeviceReferences() {
     return tbf::panel::DeviceReferencesLeft();
+}
+
+// What was read last of the taskbar's look, for the test to compare with what it is.
+extern "C" __declspec(dllexport) void TbfTestLook(unsigned long* body, unsigned long* line, unsigned long* mark, float* corner,
+                                                  float* plate, float* wide, float* tall, float* down) {
+    const tbf::Look look = tbf::look::Latest();
+    *body = look.body, *line = look.line, *mark = look.mark.colour;
+    *corner = look.corner, *plate = look.plate, *wide = look.mark.wide, *tall = look.mark.tall, *down = look.mark.down;
 }
 
 extern "C" __declspec(dllexport) long TbfTestRecolours() {

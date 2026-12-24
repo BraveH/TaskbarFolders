@@ -57,6 +57,7 @@
 #include "../src/common/product.h"
 #include "../src/common/run.h"
 #include "../src/shell/rows.h"  // the menus' commands
+#include "stylebar.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -82,6 +83,7 @@ struct Options {
     bool dock;     // opened from the Dock of RustyFiles, with a window that stands in for the folder
     bool menus;    // from there and from Windows' taskbar by turns, and the menus either has
     bool reader;   // another program reads the panel all the while, as Narrator does
+    bool styled;   // on a taskbar that another program has styled, one way and another by turns
 };
 
 struct Snapshot {
@@ -199,6 +201,9 @@ DWORD WINAPI SourceWindows(void* ready) {
 }
 
 // A stand-in for the taskbar, so that opening the panel holds it up here as it does in explorer.
+HWND g_tray;
+bool g_trayStyled;
+void* g_trayFrames[2];  // what is in it, if it is styled
 DWORD WINAPI Tray(void* ready) {
     WNDCLASSW windowClass = {};
     windowClass.lpfnWndProc = DefWindowProcW;
@@ -206,9 +211,10 @@ DWORD WINAPI Tray(void* ready) {
     windowClass.lpszClassName = L"Shell_TrayWnd";
     RegisterClassW(&windowClass);
     // Below the screens, where the tests anchor the panel; never shown.
-    CreateWindowExW(WS_EX_TOOLWINDOW, windowClass.lpszClassName, L"", WS_POPUP, GetSystemMetrics(SM_CXSCREEN) / 2,
-                    GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 4000, 100, 48,
-                    nullptr, nullptr, windowClass.hInstance, nullptr);
+    g_tray = CreateWindowExW(WS_EX_TOOLWINDOW, windowClass.lpszClassName, L"", WS_POPUP, GetSystemMetrics(SM_CXSCREEN) / 2,
+                             GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 4000, 100, 48,
+                             nullptr, nullptr, windowClass.hInstance, nullptr);
+    if (g_trayStyled && !MakeStyledBars(g_tray, g_trayFrames)) g_trayStyled = false;
     SetEvent(static_cast<HANDLE>(ready));
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) DispatchMessageW(&message);
@@ -2011,6 +2017,25 @@ int ReadPanel(HWND window) {
     return read;
 }
 
+// The two styled taskbars by turns, read at every opening; and what was read is what is there.
+void OpenOnStyled(HWND window, int cycle) {
+    const auto look = reinterpret_cast<void (*)(unsigned long*, unsigned long*, unsigned long*, float*, float*, float*, float*, float*)>(
+        GetProcAddress(reinterpret_cast<HMODULE>(GetWindowLongPtrW(window, GWLP_HINSTANCE)), "TbfTestLook"));
+    if (!look) return Expect(false, L"only the test DLL can tell what it has read");
+    SetPropW(g_tray, L"TaskbarFolders.TestFrame", g_trayFrames[cycle % 2]);
+    Toggle(window, true);
+    unsigned long body = 0, line = 0, mark = 0;
+    float corner = 0, plate = 0, wide = 0, tall = 0, down = 0;
+    look(&body, &line, &mark, &corner, &plate, &wide, &tall, &down);
+    const bool right = cycle % 2 ? body >> 24 == 0xFF && line == 0x30FFFFFF && mark == 0xFF8BE9FD && corner == 16 && plate == 0 && wide == 6 && tall == 3
+                                 : body == 0xFF302D47 && line == 0x40FF8000 && mark == 0xFFEBBCBA && corner == 7 && plate == 6 && wide == 10 && tall == 4 && down == 18;
+    if (!right)
+        wprintf(L"  %d: body %08lX line %08lX mark %08lX corner %g plate %g mark %g x %g at %g\n", cycle % 2, body, line, mark, corner, plate, wide, tall, down);
+    Expect(right, L"what was read of the taskbar's look is what it is");
+    Sleep(30);
+    Toggle(window, false);
+}
+
 void OpenAndClose(HWND window, const Options& options, int cycle) {
     if (!window) return;
     if (options.work || options.files || options.marks) {
@@ -2028,6 +2053,11 @@ void OpenAndClose(HWND window, const Options& options, int cycle) {
         return;
     }
     if (options.pins) return AskForPins(window);
+    if (options.styled) {
+        OpenOnStyled(window, cycle);
+        if (options.paced) HideNow(window);
+        return;
+    }
     if (options.dock) {
         OpenAndDock(window, cycle);
         if (options.paced) HideNow(window);
@@ -2084,6 +2114,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
             : options.work   ? L", searching and changing things"
             : options.files  ? L", with files"
             : options.marks  ? L", with bars on the taskbar"
+            : options.styled ? L", on styled taskbars"
                              : L"");
     const Snapshot unloaded = Take();
     Print(L"before loading", unloaded);
@@ -2111,7 +2142,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     // Heap size was measured to level off at about 2000 fast opens; anything less counts
     // the filling of caches as growth.
     const int warmUp = options.paced ? std::min(200, cycles)
-                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.marks
+                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.marks || options.styled
                            ? std::min(600, cycles)
                                                       : std::min(2000, cycles);
     const int step = cycles >= 24 ? cycles / 24 : 1;
@@ -2311,6 +2342,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--files") == 0) options.files = true;
         else if (wcscmp(argv[i], L"--marks") == 0) options.marks = options.preview = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--reader") == 0) options.reader = options.work = true;
+        else if (wcscmp(argv[i], L"--styled") == 0) options.styled = g_trayStyled = true;
         else if (wcscmp(argv[i], L"--launch-control") == 0 || wcscmp(argv[i], L"--launch-process") == 0) {
             g_controlBare = wcscmp(argv[i], L"--launch-process") == 0;
             options.launch = true;
@@ -2381,6 +2413,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!trayReady || !CreateThread(nullptr, 0, Tray, trayReady, 0, nullptr) ||
         WaitForSingleObject(trayReady, 20000) != WAIT_OBJECT_0)
         return wprintf(L"could not make the stand-in taskbar\n"), 4;
+    if (options.styled && !g_trayStyled) return wprintf(L"could not style the stand-in taskbar\n"), 4;
 
     WatchModules();
     HostGraphics host;

@@ -86,6 +86,10 @@ $runs = @(
     @('menus',           'TbfShell.dll',       80,   0,   @('--menus'),                    0, ''),
     @('debug-menus',     'TbfShellTest_d.dll', 60,   0,   @('--menus'),                    0, ''),
     @('canary-menus',    'TbfShellTest_d.dll', 60,   0,   @('--menus'),                    18, 'blocks of one size'),
+    # On a taskbar that another program has styled: its elements are read at every opening, and the panel takes their
+    # colours and shapes, others each time.
+    @('styled',          'TbfShellTest_d.dll', 100,  0,   @('--styled'),                   0, ''),
+    @('canary-styled',   'TbfShellTest_d.dll', 60,   0,   @('--styled'),                   19, 'blocks of one size'),
     # Looking for things in every folder, the question before everything is opened, and changing the folders:
     # renaming, moving by hand and by keys, removing and putting back. An opening of these draws the panel some
     # sixty times and waits for the screen each time, so they are fewer; the debug DLL counts our own blocks

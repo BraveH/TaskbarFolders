@@ -1,0 +1,83 @@
+// A stand-in for a taskbar that another program has styled: a window with XAML elements in it that are called what those of
+// Windows' taskbar are called, in every kind of colour there is. For the leak test, whose openings then read them as the
+// panel does in explorer (src\shell\look.h).
+#define _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS  // of C++/WinRT's in C++17; none are used here
+#include <windows.h>
+#undef GetCurrentTime
+
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Hosting.h>
+#include <winrt/Windows.UI.Xaml.Markup.h>
+#include <winrt/Windows.UI.Xaml.h>
+
+#include <windows.ui.xaml.hosting.desktopwindowxamlsource.h>
+
+#include <cstdio>
+#include <string>
+
+#include "stylebar.h"
+
+using namespace winrt::Windows::UI::Xaml;
+
+namespace {
+
+// Two taskbars. Of the first the colour is known; the other is see-through in one way after the other, and has the line
+// along its edge over all of it.
+constexpr wchar_t kStart[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="800" Height="48"><Grid x:Name="Frame">)";
+
+constexpr wchar_t kPlain[] = LR"(<Grid x:Name="RootGrid">
+  <Grid x:Name="BackgroundControl"><Grid><Rectangle x:Name="BackgroundFill" Fill="#FF302D47" RadiusX="7" RadiusY="7"/>
+    <Rectangle x:Name="BackgroundStroke" Height="1" VerticalAlignment="Top" Fill="#40FF8000"/></Grid></Grid>
+  <StackPanel x:Name="TaskbarFrameRepeater" Orientation="Horizontal"><Grid Width="44"/>
+    <Grid Width="44"><Grid x:Name="IconPanel" Width="44" Height="48"><Border x:Name="BackgroundElement" Width="40" Height="40" CornerRadius="6" Background="#11FFFFFF"/></Grid></Grid>
+    <Grid Width="44"><Grid x:Name="IconPanel" Width="44" Height="48"><Border x:Name="BackgroundElement" Width="40" Height="40" CornerRadius="6"/>
+      <Rectangle x:Name="RunningIndicator" Width="10" Height="4" RadiusX="2" RadiusY="2" Fill="#FFEBBCBA" VerticalAlignment="Bottom" Margin="0,0,0,4"/></Grid></Grid>
+  </StackPanel></Grid>)";
+
+constexpr wchar_t kMixed[] = LR"(<Grid x:Name="RootGrid" CornerRadius="16" BorderThickness="1" BorderBrush="#30FFFFFF">
+  <Grid.Background><AcrylicBrush TintColor="#202020" TintOpacity="0.5" FallbackColor="#1C1C1C"/></Grid.Background>
+  <Grid x:Name="BackgroundControl"><Grid Background="#05000000"><Rectangle x:Name="BackgroundFill" Visibility="Collapsed" Fill="Red"/>
+    <Rectangle x:Name="BackgroundStroke"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Color="#FF245EDB" Offset="0"/><GradientStop Color="#FF3F8CF3" Offset="0.1"/><GradientStop Color="#FF1941A5" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle></Grid></Grid>
+  <StackPanel x:Name="TaskbarFrameRepeater" Orientation="Horizontal">
+    <Grid Width="44"><Grid x:Name="IconPanel" Width="44" Height="48"><Border x:Name="BackgroundElement" Width="40" Height="40"><Border.Background><ImageBrush/></Border.Background></Border>
+      <Rectangle x:Name="RunningIndicator" Width="38" Height="38" Stroke="#FF8BE9FD" StrokeThickness="2" Fill="Transparent"/></Grid></Grid>
+  </StackPanel></Grid>)";
+
+constexpr wchar_t kEnd[] = LR"(</Grid><Grid x:Name="Tray"><Grid x:Name="SystemTrayFrameGrid" HorizontalAlignment="Right" Width="200" Height="40" CornerRadius="6" Background="#80302D47"/></Grid></Grid>)";
+
+struct Bars {
+    Hosting::WindowsXamlManager manager{nullptr};
+    Hosting::DesktopWindowXamlSource sources[2]{nullptr, nullptr};
+    winrt::Windows::Foundation::IInspectable frames[2]{nullptr, nullptr};
+};
+
+}  // namespace
+
+bool MakeStyledBars(HWND bar, void* (&frames)[2]) {
+    static Bars* const bars = new Bars;  // for good: XAML does not like its thread to end
+    try {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        bars->manager = Hosting::WindowsXamlManager::InitializeForCurrentThread();
+        for (int i = 0; i < 2; ++i) {
+            const std::wstring markup = std::wstring(kStart) + (i ? kMixed : kPlain) + kEnd;
+            const auto root = Markup::XamlReader::Load(markup).as<Controls::Grid>();
+            bars->sources[i] = Hosting::DesktopWindowXamlSource();
+            const auto native = bars->sources[i].as<IDesktopWindowXamlSourceNative>();
+            HWND island = nullptr;
+            winrt::check_hresult(native->AttachToWindow(bar));
+            winrt::check_hresult(native->get_WindowHandle(&island));
+            SetWindowPos(island, nullptr, 0, 0, 800, 48, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+            bars->sources[i].Content(root);
+            root.UpdateLayout();
+            bars->frames[i] = root.Children().GetAt(0);
+            frames[i] = winrt::get_abi(bars->frames[i]);
+        }
+    } catch (const winrt::hresult_error& error) {
+        wprintf(L"no XAML here: 0x%08X %s\n", static_cast<unsigned>(error.code().value), error.message().c_str());
+        return false;
+    }
+    return true;
+}

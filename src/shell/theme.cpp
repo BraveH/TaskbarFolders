@@ -1,8 +1,11 @@
 #include "theme.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 #include "../common/product.h"
+#include "look.h"
 
 #pragma comment(lib, "advapi32.lib")
 
@@ -46,7 +49,8 @@ DWORD Setting(const wchar_t* name, DWORD otherwise) {
 bool operator==(const Theme& a, const Theme& b) {
     return a.light == b.light && a.body == b.body && a.edge == b.edge && a.ink == b.ink && a.accent == b.accent &&
            a.onAccent == b.onAccent && a.mark == b.mark && a.bar == b.bar && a.rim == b.rim && a.line == b.line &&
-           a.text == b.text && a.quiet == b.quiet && a.hover == b.hover && a.press == b.press && a.rule == b.rule;
+           a.text == b.text && a.quiet == b.quiet && a.hover == b.hover && a.press == b.press && a.rule == b.rule &&
+           a.lined == b.lined && a.corner == b.corner && a.wash == b.wash;
 }
 
 Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette) {
@@ -102,6 +106,40 @@ Theme DockTheme(const Theme& system, bool light, UINT32 body, UINT32 ink, UINT32
     theme.rule = light ? 0.20f : 0.22f;
     theme.edge = Mix(theme.body, theme.ink, theme.line);
     theme.onAccent = Brightness(theme.accent) > 150 ? 0x000000 : 0xFFFFFF;
+    return theme;
+}
+
+Theme StyledTheme(const Theme& system, const Look& look, UINT32 body) {
+    if (!look.styled || system.line >= 1.0f) return system;
+    Theme theme = system;
+    if (body != kNoColour) {
+        // How bright it is to the eye, for ink that can be read on it.
+        const auto part = [body](int shift) { return std::pow((body >> shift & 0xFF) / 255.0f, 2.2f); };
+        const float bright = 0.2126f * part(16) + 0.7152f * part(8) + 0.0722f * part(0);
+        theme = MakeTheme(bright > 0.22f, false, nullptr);
+        theme.body = body & 0xFFFFFF;
+        if (bright > 0.05f && bright < 0.5f) theme.quiet = 0.88f;  // on a shade between the two faint text is lost
+        theme.accent = system.accent;
+        theme.onAccent = system.onAccent;
+        const auto apart = [&](int shift) {
+            return std::abs(static_cast<int>(theme.accent >> shift & 0xFF) - static_cast<int>(body >> shift & 0xFF));
+        };
+        if (apart(16) + apart(8) + apart(0) < 90) {  // the accent is lost on it as well
+            theme.accent = Mix(theme.body, theme.ink, 0.28f);
+            theme.onAccent = theme.ink;
+        }
+    }
+    if (look.line >> 24) {
+        theme.lined = look.line & 0xFFFFFF;
+        theme.line = (std::min)((look.line >> 24) / 255.0f, 0.9f);
+        theme.edge = Mix(theme.body, theme.lined, theme.line);
+    } else {
+        theme.edge = Mix(theme.body, theme.ink, theme.line);
+    }
+    if (look.mark.colour != kNoColour) theme.mark = Mix(theme.body, look.mark.colour, (look.mark.colour >> 24) / 255.0f);
+    if (look.corner >= 0) theme.corner = (std::max)(1.0f, (std::min)(look.corner, 20.0f));
+    // As a button's plate, on something twice its size: 4 is Windows' own there and 9 here, and a round button's is 20.
+    if (look.plate >= 0) theme.wash = (std::min)(look.plate <= 4.0f ? look.plate * 2.25f : 9.0f + (look.plate - 4.0f) * 0.69f, 20.0f);
     return theme;
 }
 

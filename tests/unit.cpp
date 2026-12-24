@@ -13,6 +13,7 @@
 #include "../src/open/patience.h"
 
 #include "../src/common/jumplayout.h"
+#include "../src/common/route.h"
 #include "../src/common/run.h"
 #include "../src/common/taskbar.h"
 #include "../src/shell/apps.h"
@@ -20,6 +21,7 @@
 #include "../src/shell/config.h"
 #include "../src/shell/json.h"
 #include "../src/shell/layout.h"
+#include "../src/shell/look.h"
 #include "../src/shell/rows.h"
 #include "../src/shell/theme.h"
 
@@ -322,6 +324,109 @@ void OnTheDock() {
     Check(docked.body == 0x1C1C1E && docked.accent == system.accent && docked.bar == system.bar && docked.edge != system.edge, "the Dock's shade, Windows' accent");
     const tbf::Theme contrast = tbf::ContrastTheme(0, 0xFFFFFF, 0xFF, 0);
     Check(tbf::DockTheme(contrast, true, 1, 2, 3) == contrast, "a contrast theme is the user's own");
+}
+
+// Taskbars as another program has styled them. The numbers are off real ones, read from their elements.
+void StyledTaskbars() {
+    using namespace tbf;
+    const auto plain = [](UINT32 colour) { return Paint{Paint::Plain, colour}; };
+    const auto mixed = [](UINT32 colour) { return Paint{Paint::Mixed, colour}; };
+    const RECT bar = {0, 1032, 1920, 1080}, clock = {1716, 1037, 1916, 1076}, button = {766, 1036, 806, 1076};
+    const auto pin = [&](Paint plate, float corner) {
+        Button made;
+        made.plate = {plate, {}, corner, button};
+        return made;
+    };
+    const auto running = [&](Paint fill, Paint frame, float wide, float tall, float down) {
+        Button made = pin({}, 4);
+        made.runs = true;
+        made.frame = frame;
+        made.mark = {fill.colour, wide, tall, 1.5f, down};
+        return made;
+    };
+
+    Reading reading;  // the whole bar in one shade, round buttons
+    reading.bar = {{plain(0xFF171717), {}, 0, bar}, {}, {}};
+    reading.buttons = {pin(plain(0x2E767676), 20), running(mixed(0x88AAAABB), {}, 38, 38, 0)};
+    Look look = LookOf(reading);
+    Check(look.styled && look.body == 0xFF171717 && IsRectEmpty(&look.bare) && EqualRect(&look.bar, &bar) && look.corner < 0 && look.plate == 20,
+          "a bar of one colour is that colour");
+    Check(look.mark.colour == 0x88AAAABB && look.mark.tall == 3 && look.mark.down == Mark().down, "a mark behind the icon is not laid over it");
+
+    reading = {};  // nothing behind the buttons: each is an island, and so is the clock
+    reading.bar = {{}, {}, {}};
+    reading.tray = {plain(0xFF302D47), {}, 6, clock};
+    reading.buttons = {pin(plain(0xFF302D47), 6), running(plain(0), plain(0xFFEBBCBA), 37, 39, 0)};
+    look = LookOf(reading);
+    Check(look.body == 0xFF302D47 && look.corner == 6 && IsRectEmpty(&look.bar) && look.mark.colour == 0xFFEBBCBA, "islands, and a frame for a mark");
+    Reading later = reading;
+    later.buttons[1].runs = false;  // it is no longer in front, and only then has it a mark
+    Check(LookOf(later).mark == Mark() && LookAfter(look, LookOf(later)).mark == look.mark, "a mark that was seen is kept");
+    later.tray.fill = plain(0xFF101010);
+    Check(LookAfter(look, LookOf(later)).mark == Mark() && LookAfter(look, Look()).mark == Mark(), "but not into another theme");
+    reading.tray = {};
+    Check(LookOf(reading).body == 0xFF302D47 && LookOf(reading).corner == 6, "or only the buttons");
+    reading.buttons.clear();
+    look = LookOf(reading);
+    Check(look.styled && !look.body && IsRectEmpty(&look.bare) && look.mark == Mark(), "nothing at all to go by");
+
+    reading = {};  // a blur whose tint nobody can tell, in a round frame around it
+    reading.bar = {{}, {mixed(0), plain(0x20FFFFFF), 15, {250, 1027, 1670, 1075}}, {}};
+    reading.buttons = {running(plain(0x8BFFFFFF), {}, 16, 3, 16), running(plain(0x8BFFFFFF), {}, 6, 3, 17.5f)};
+    look = LookOf(reading);
+    Check(!look.body && look.bare.left == 250 && look.bar.top == 1027 && look.corner == 15 && look.line == 0x20FFFFFF, "a blur has to be looked at");
+    Check(look.mark.wide == 6 && look.mark.down == 17.5f, "the mark of a program that is not in front");
+    const RECT other = {-2560, 0, 0, 72};
+    const Look there = LookOn(LookOf([&] {
+                                  Reading same = reading;
+                                  same.bar[1].at = {0, 1032, 960, 1080};
+                                  return same;
+                              }()),
+                              other);
+    Check(there.bare.left == 0, "without the window it was read from it stays where it is");
+    Look placed = there;
+    placed.tray = bar;
+    placed = LookOn(placed, other);
+    Check(placed.bare.left == -2560 && placed.bare.right == -1280 && placed.bare.top == 0 && placed.bare.bottom == 72, "on another screen's taskbar");
+
+    reading = {};  // the line along the edge, as tall as the bar, over what Windows has there
+    reading.bar = {{mixed(0xFF265FDA), {}, 0, bar}, {mixed(0xFF1C1C1C), {}, 0, bar}, {}, {}};
+    reading.buttons = {pin({}, 0)};
+    look = LookOf(reading);
+    Check(look.body == 0xFF265FDA && look.corner == 2 && look.plate == 0, "the uppermost is what is seen, and corners are corners");
+
+    reading.edge = plain(0x66757575);
+    Check(!LookOf(reading).line, "Windows' own grey line says nothing");
+    reading.edge = plain(0xFFFF0080);
+    Check(LookOf(reading).line == 0xFFFF0080, "one in a colour does");
+    reading.bar[0].line = mixed(0);
+    reading.bar[1].line = mixed(0x70404040);
+    Check(LookOf(reading).line == 0x70404040, "a frame of glass, and the one below it whose colour is known");
+
+    const Theme system = MakeTheme(false, false, nullptr);
+    Check(StyledTheme(system, Look(), 0x123456) == system, "Windows' own taskbar, Windows' own look");
+    const Theme contrast = ContrastTheme(0, 0xFFFFFF, 0xFF, 0);
+    Check(StyledTheme(contrast, look, 0x265FDA) == contrast, "a contrast theme is the user's own");
+    Theme styled = StyledTheme(system, look, 0x265FDA);
+    Check(styled.body == 0x265FDA && styled.ink == 0xFFFFFF && styled.corner == 2 && styled.wash == 0, "white on a strong blue");
+    Check(StyledTheme(system, look, 0xF3F3F3).light && StyledTheme(system, look, 0xF3F3F3).ink < 0x202020, "dark ink on a light bar");
+    Check(StyledTheme(system, look, 0xE8C060).ink < 0x202020 && StyledTheme(system, look, 0x800020).ink == 0xFFFFFF, "by how bright a shade is to the eye");
+    look.line = 0x66FF0000;
+    styled = StyledTheme(system, look, 0x000000);
+    Check(styled.lined == 0xFF0000 && styled.edge == 0x660000, "the line around it, and what that comes to");
+    look.corner = 60;
+    look.plate = 60;
+    Check(StyledTheme(system, look, 0).corner == 20 && StyledTheme(system, look, 0).wash == 20, "no rounder than the panel can be");
+    look.corner = look.plate = -1;
+    Check(StyledTheme(system, look, kNoColour).body == system.body && StyledTheme(system, look, kNoColour).corner == system.corner, "what is not known stays");
+
+    Route route;
+    const std::string good = Format(BuiltInRoute());
+    Check(Parse(good.c_str(), route) && Format(route) == good, "look.txt reads back as written");
+    for (const char* bad : {"", "TBFL1", "TBF1 1 2 3 4 5 6\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50 40",
+                            "TBFL1 CB8CDBEF 3B5000 3B4FF0 1D 12AC50 40\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50 41\r\n",
+                            "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50 4000\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 3B5000 40\r\n"})
+        Check(!Parse(bad, route), "a damaged look.txt is refused");
 }
 
 // The Dock's own numbers (rf-win/src/dock/preview.rs in RustyFiles), and what its arithmetic makes of them.
@@ -692,6 +797,7 @@ int main(int argc, char** argv) {
     JumpPlaces();
     Anchors();
     OnTheDock();
+    StyledTaskbars();
     Cards();
     MenuRows();
     ProgramLists();

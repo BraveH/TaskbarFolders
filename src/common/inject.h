@@ -119,16 +119,18 @@ inline Result Load(const std::wstring& dll) {
     return result;
 }
 
-// Whether the process still has the DLL mapped. Its file cannot be replaced until it has not, and it
-// stays mapped a moment after the DLL has said it is leaving.
-inline bool Mapped(DWORD process) {
+inline bool HasModule(DWORD process, const wchar_t* name) {
     const Handle modules(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, process));
     if (!modules) return false;
     MODULEENTRY32W module = {sizeof(module)};
     for (BOOL more = Module32FirstW(modules.Get(), &module); more; more = Module32NextW(modules.Get(), &module))
-        if (_wcsicmp(module.szModule, L"TbfShell.dll") == 0) return true;
+        if (_wcsicmp(module.szModule, name) == 0) return true;
     return false;
 }
+
+// Whether the process still has the DLL mapped. Its file cannot be replaced until it has not, and it
+// stays mapped a moment after the DLL has said it is leaving.
+inline bool Mapped(DWORD process) { return HasModule(process, L"TbfShell.dll"); }
 
 // Asks the DLL to unhook and leave, and waits until it has.
 inline bool Unload() {

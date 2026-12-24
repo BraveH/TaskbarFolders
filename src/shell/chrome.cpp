@@ -248,7 +248,7 @@ HRESULT Chrome::Prepare(float scale, SIZE window, Side side) {
             ComPtr<ID2D1SolidColorBrush> brush;
             const float inset = margin_ / scale, outer = (whole - margin_) / scale;
             HRESULT made = factory->CreateRoundedRectangleGeometry(
-                D2D1::RoundedRect(D2D1::RectF(inset, inset, outer, outer), kRadius, kRadius), &outline);
+                D2D1::RoundedRect(D2D1::RectF(inset, inset, outer, outer), Colours().corner, Colours().corner), &outline);
             if (SUCCEEDED(made)) made = target->CreateSolidColorBrush(D2D1::ColorF(0), &brush);
             if (SUCCEEDED(made)) DrawBubbleShadow(target, outline.Get(), brush.Get());
             return made;
@@ -321,13 +321,13 @@ HRESULT Chrome::Prepare(float scale, SIZE window, Side side) {
         clip->SetBottomRightRadiusX(radius);
         clip->SetBottomRightRadiusY(radius);
     };
-    round(edgeClip_.Get(), kRadius * scale);
-    round(bodyClip_.Get(), (kRadius - 1.0f) * scale);
+    round(edgeClip_.Get(), Colours().corner * scale);
+    round(bodyClip_.Get(), (Colours().corner - 1.0f) * scale);
     return hr;
 }
 
 float Chrome::TipAt(const Bubble& bubble) const {
-    const float inside = (metrics::kRadius + metrics::kCalloutHalfWidth + 2.0f) * scale_;
+    const float inside = (Colours().corner + metrics::kCalloutHalfWidth + 2.0f) * scale_;
     return Upright(side_) ? Between(bubble.tip, bubble.top + inside, bubble.bottom - inside)
                           : Between(bubble.tip, bubble.left + inside, bubble.right - inside);
 }

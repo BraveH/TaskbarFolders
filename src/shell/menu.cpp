@@ -125,7 +125,7 @@ bool Menu::Arrange() {
     }
     x = (std::max)((std::min)(x, monitor.right - margin - wide), monitor.left + margin);
     y = (std::max)((std::min)(y, monitor.bottom - margin - tall), monitor.top + margin);
-    if (Place(x, y, width_, height, style.corner)) return true;
+    if (Place(x, y, width_, height, Rounded(style.corner))) return true;
     Hide();
     return false;
 }
@@ -150,7 +150,7 @@ void Menu::Draw(ID2D1DeviceContext* target, ID2D1SolidColorBrush* brush) {
         } else {
             const bool picked = static_cast<int>(i) == picked_;
             brush->SetColor(contrast ? D2D1::ColorF(theme.accent, 1.0f) : D2D1::ColorF(theme.ink, theme.hover));
-            if (picked) target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), style.rowCorner, style.rowCorner), brush);
+            if (picked) target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), RoundedRow(style.rowCorner), RoundedRow(style.rowCorner)), brush);
             brush->SetColor(picked && contrast ? D2D1::ColorF(theme.onAccent, 1.0f) : ink);
             const float lead = where_.mirrored ? right - style.inset - rows::kPicture : left + style.inset;
             ID2D1Bitmap* const picture =

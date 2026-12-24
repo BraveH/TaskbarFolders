@@ -22,7 +22,6 @@ constexpr float kFooter = 8.0f;
 constexpr float kPager = 22.0f;      // the footer where there are dots for the pages
 constexpr float kDotStride = 14.0f;  // from one dot to the next, where they all fit
 constexpr float kMinWidth = 208.0f;
-constexpr float kRadius = 12.0f;
 constexpr float kCalloutHeight = 11.0f;
 constexpr float kCalloutHalfWidth = 13.0f;
 constexpr float kShadow = 16.0f;       // room left around the panel for its shadow

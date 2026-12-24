@@ -2,6 +2,8 @@
 #pragma once
 #include <windows.h>
 
+#include "../common/product.h"
+
 namespace tbf {
 
 // Colours are 0xRRGGBB. As it stands, before Windows has been asked: dark.
@@ -19,6 +21,9 @@ struct Theme {
     // And the ink: in a menu or a preview's text and in what is said beside it, in the wash under the pointer and under one
     // that is pressed, and in the line between two parts of a menu.
     float text = 0.94f, quiet = 0.70f, hover = 0.09f, press = 0.06f, rule = 0.12f;
+    UINT32 lined = kNoColour;    // the line's own colour, if it is not the ink
+    float corner = 12.0f;        // how round the bubble is, in units
+    float wash = 9.0f;           // and what is under the pointer in it
 };
 
 bool operator==(const Theme& a, const Theme& b);
@@ -40,5 +45,9 @@ Theme SystemTheme();
 // What is drawn with. The panel's thread does all the drawing, and is the only one to set it.
 const Theme& Colours();
 void SetColours(const Theme& theme);
+
+// How round something is that is `usual` in the panel's own style: a bubble beside it, and a row in that.
+inline float Rounded(float usual) { return usual * Colours().corner / Theme().corner; }
+inline float RoundedRow(float usual) { return usual * Colours().wash / Theme().wash; }
 
 }  // namespace tbf

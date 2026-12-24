@@ -13,6 +13,7 @@
 #include "../common/taskbar.h"
 #include "../common/util.h"
 #include "log.h"
+#include "look.h"
 #include "panel.h"
 
 namespace {
@@ -41,7 +42,8 @@ PCWSTR AppIdOf(void* group) {
     return reinterpret_cast<GetAppIdFn>(vtable[g_offsets.getAppIdSlot])(group);
 }
 
-// Runs on the taskbar thread: reads a pointer or two and posts a message.
+// Runs on the taskbar thread: reads a pointer or two and posts a message. (And on a taskbar styled by another program
+// reads how it looks.)
 HRESULT LaunchHook(void* self, void* group, const POINT* point, int options) {
     InterlockedIncrement(&g_inFlight);
     bool suppress = false;
@@ -55,6 +57,7 @@ HRESULT LaunchHook(void* self, void* group, const POINT* point, int options) {
             request.anchorX = at.x + 1;  // Launch reports the button's left edge minus one
             request.anchorY = at.y;
             StringCchCopyW(request.appId, ARRAYSIZE(request.appId), appId);
+            if (tbf::look::Styled()) tbf::look::Read();  // this is the thread to do it on
             tbf::panel::Toggle(request);
             suppress = true;
         }

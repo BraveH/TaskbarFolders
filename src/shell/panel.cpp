@@ -14,6 +14,8 @@
 #include "dragout.h"
 #include "hold.h"
 #include "log.h"
+#include "look.h"
+#include "onbar.h"
 #include "pins.h"
 #include "search.h"
 #include "theme.h"
@@ -525,6 +527,15 @@ void Panel::OnToggle() {
     SetTimer(window_, kOpenTimer, 40, nullptr);
 }
 
+// What the taskbar the button is on looks like, 0xRRGGBB, or kNoColour if that cannot be told.
+UINT32 Panel::BodyOn(const Opening& request) {
+    RECT bar = {};
+    const HWND tray = TaskbarOn(MonitorFromPoint({request.anchorX + 2, request.anchorY + 2}, MONITOR_DEFAULTTONEAREST));
+    if (tray && GetWindowRect(tray, &bar)) look_ = LookOn(look_, bar);
+    const UINT32 seen = IsRectEmpty(&look_.bare) ? kNoColour : look::Seen(look_.bare);
+    return seen != kNoColour ? seen : look_.body ? look_.body & 0xFFFFFF : kNoColour;
+}
+
 void Panel::Open(const Opening& request) {
     // Windows' colours may have changed since the last time. The few pictures the compositor keeps in
     // them are drawn again where they are, and the pages are drawn at every opening anyway. The device
@@ -532,7 +543,20 @@ void Panel::Open(const Opening& request) {
     // block for every device made (NVIDIA's does), and colours change as often as anyone likes.
     if (!open_) {
         const DockRequest& dock = request.dock;
-        const Theme now = request.docked ? DockTheme(SystemTheme(), dock.light != 0, dock.body, dock.ink, dock.accent) : SystemTheme();
+        look_ = {};
+        if (!request.docked && look::Styled()) {
+            look::Ask();
+            look_ = look::Latest();
+        }
+        Theme now = SystemTheme();
+        if (request.docked) now = DockTheme(now, dock.light != 0, dock.body, dock.ink, dock.accent);
+        else if (look_.styled) {
+            const UINT32 body = BodyOn(request);
+            now = StyledTheme(now, look_, body);
+            Log(L"panel: the taskbar is styled: %06lX (%hs), line %08lX, corners %.1f and %.1f, mark %.0f x %.0f in %08lX, read in %.2f ms", now.body,
+                IsRectEmpty(&look_.bare) ? "told" : body == kNoColour ? "not seen" : "seen", look_.line, look_.corner, look_.plate, look_.mark.wide, look_.mark.tall, look_.mark.colour,
+                look_.took);
+        }
         if (!(now == Colours())) {
             SetColours(now);
 #ifdef TBF_TEST
@@ -639,6 +663,8 @@ bool Panel::Show(const Opening& request) {
     } else if (const HWND tray = options_.takeFocus ? TaskbarOn(monitor) : nullptr; tray && GetWindowRect(tray, &bar)) {
         side_ = SideOf(bar, monitor_);
         anchor_ = ButtonOn({request.anchorX, request.anchorY}, bar, monitor_, side_, Upright(side_) ? buttonTall : buttonWide);
+        // A bar that stands free can reach higher than its buttons.
+        if (RECT both; side_ == Side::Bottom && IntersectRect(&both, &look_.bar, &anchor_)) anchor_.top = (std::min)(anchor_.top, look_.bar.top);
     }
 #ifdef TBF_TEST
     wchar_t wanted[2] = {};  // for the tests, whose windows have no taskbar beside them
@@ -1760,7 +1786,7 @@ void Panel::MarkPins() {
     std::vector<std::wstring> folders;
     for (const Folder& folder : config->folders)
         if (open(open, folder)) folders.push_back(folder.id.empty() ? folder.appId : folder.id);
-    marks_.Set(std::move(folders), SystemTheme().bar);  // the panel takes Windows' colours only as it opens
+    marks_.Set(std::move(folders), marks_.Now());
     TellHelper();
     if (open_) {
         if (Mark(Current())) Repaint();
@@ -2385,6 +2411,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             HoldTaskbar(nullptr);
             LeaveStandIn();
             marks_.Stop();
+            OnBarOver();
             reader_.Stop();
             preview_.Release();  // while their windows, which ours owns, are still there
             menu_.Release();
@@ -2509,6 +2536,7 @@ bool Start(HINSTANCE instance, const Options& options) {
     g_remakeEveryTime = GetEnvironmentVariableW(L"TBF_TEST_REMAKE", nullptr, 0) != 0;
     apps::g_keepResolverAnswers = g_leakOnPurpose == 10;
 #endif
+    look::Start(options.dataDirectory);
     launch::Start(options.dryLaunch, options.moduleDirectory);
     g_thread = CreateThread(nullptr, 0, ThreadMain, nullptr, 0, nullptr);
     if (!g_thread) launch::Stop();

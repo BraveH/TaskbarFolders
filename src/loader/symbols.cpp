@@ -181,6 +181,18 @@ BOOL CALLBACK Symbol(PSYMBOL_INFOW info, ULONG, PVOID context) {
     return TRUE;
 }
 
+// Symbol files are not kept: what is needed of one is written down, and a damaged one would be in the way of a good one
+// for ever.
+void Forget(const Image& image, const std::wstring& cache, const wchar_t* pdbName) {
+    std::wstring key;
+    if (!PdbKey(image, key)) return;
+    const std::wstring directory = cache + L"\\" + pdbName + L"\\" + key;
+    DeleteFileW((directory + L"\\" + pdbName).c_str());
+    RemoveDirectoryW(directory.c_str());
+    RemoveDirectoryW((cache + L"\\" + pdbName).c_str());
+    RemoveDirectoryW(cache.c_str());
+}
+
 // Finds `search`'s symbols for `dll`, whose symbol file is called `pdbName`. All of them, or false.
 bool Publics(const Image& image, const std::wstring& dll, const std::wstring& cache, const wchar_t* pdbName,
              bool mayDownload, Search& search, std::wstring& why, bool& worthRetrying) {
@@ -203,12 +215,6 @@ bool Publics(const Image& image, const std::wstring& dll, const std::wstring& ca
     search.base = SymLoadModuleExW(session, nullptr, dll.c_str(), nullptr, 0x180000000ull, 0, nullptr, 0);
     const bool listed = search.base && SymEnumSymbolsW(session, search.base, L"*", Symbol, &search);
     SymCleanup(session);
-    // Read once and not kept: what is needed of it is written down, and a damaged one would be in the
-    // way of a good one for ever.
-    DeleteFileW(pdb.c_str());
-    RemoveDirectoryW(directory.c_str());
-    RemoveDirectoryW((cache + L"\\" + pdbName).c_str());
-    RemoveDirectoryW(cache.c_str());
     if (!listed) return why = L"the symbol file could not be read", false;
     for (const Wanted& wanted : search.wanted)
         if (!wanted.found) return why = std::wstring(L"Windows changed too much: there is no ") + wanted.name, false;
@@ -303,7 +309,8 @@ bool Find(const std::wstring& dll, const std::wstring& cache, bool mayDownload, 
                      {L"?GetAppID@CTaskGroup@@UEAAPEBGXZ"},
                      {L"??_7CTaskBand@@6BITaskListManager@@@"},
                      {L"??_7CTaskGroup@@6BITaskGroup@@@"}};
-    if (!Publics(image, dll, cache, L"Taskbar.pdb", mayDownload, search, why, worthRetrying)) return false;
+    if (!Publics(image, dll, cache, L"Taskbar.pdb", mayDownload, search, why, worthRetrying))
+        return Forget(image, cache, L"Taskbar.pdb"), false;
 
     TaskbarOffsets found;
     found.timeDateStamp = image.headers->FileHeader.TimeDateStamp;
@@ -317,7 +324,7 @@ bool Find(const std::wstring& dll, const std::wstring& cache, bool mayDownload, 
         !Slot(image, found.taskGroupVftable, Next(search.addresses, found.taskGroupVftable), found.getAppId,
               found.getAppIdSlot) ||
         !Plausible(found))
-        return why = L"Windows changed too much: a function is not in its table", false;
+        return Forget(image, cache, L"Taskbar.pdb"), why = L"Windows changed too much: a function is not in its table", false;
     out = found;
     return true;
 }
@@ -329,8 +336,9 @@ bool FindJump(const std::wstring& dll, const std::wstring& cache, bool mayDownlo
     if (!image.Read(dll)) return why = L"the right-click list's DLL could not be read", false;
     Search search;
     for (const wchar_t* name : kJumpNames) search.wanted.push_back({name});
-    if (!Publics(image, dll, cache, L"Windows.Internal.Shell.Broker.pdb", mayDownload, search, why, worthRetrying))
-        return false;
+    const bool all = Publics(image, dll, cache, L"Windows.Internal.Shell.Broker.pdb", mayDownload, search, why, worthRetrying);
+    Forget(image, cache, L"Windows.Internal.Shell.Broker.pdb");
+    if (!all) return false;
 
     jumplist::Layout found;
     found.timeDateStamp = image.headers->FileHeader.TimeDateStamp;
@@ -349,6 +357,42 @@ bool FindJump(const std::wstring& dll, const std::wstring& cache, bool mayDownlo
         return why = L"Windows changed too much: a function is not once in its table", false;
     out = found;
     return true;
+}
+
+bool FindRoute(const std::wstring& dll, const std::wstring& cache, bool mayDownload, Route& out, std::wstring& why,
+               bool& worthRetrying) {
+    worthRetrying = false;
+    Image image;
+    if (!image.Read(dll)) return why = L"Taskbar.dll could not be read", false;
+    Search search;
+    search.wanted = {{L"??_7CTaskBand@@6BITaskListWndSite@@@"},
+                     {L"?GetTaskbarHost@CTaskBand@@UEBA?AV?$shared_ptr@VTaskbarHost@@@std@@XZ"},
+                     {L"?FrameHeight@TaskbarHost@@QEBAHXZ"}};
+    const bool all = Publics(image, dll, cache, L"Taskbar.pdb", mayDownload, search, why, worthRetrying);
+    Forget(image, cache, L"Taskbar.pdb");
+    if (!all) return false;
+
+    Route found;
+    found.timeDateStamp = image.headers->FileHeader.TimeDateStamp;
+    found.sizeOfImage = image.headers->OptionalHeader.SizeOfImage;
+    found.table = search.wanted[0].address;
+    found.host = search.wanted[1].address;
+    if (!Slot(image, found.table, Next(search.addresses, found.table), found.host, found.slot))
+        return why = L"Windows changed too much: the taskbar's host is not in its table", false;
+    // FrameHeight is this short: it asks the host's element, if there is one, how tall it is. So it says where that is.
+    //   sub rsp,28h / add rcx,<the element> / cmp qword ptr [rcx],0
+    static constexpr BYTE kStart[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x83, 0xC1}, kThen[] = {0x48, 0x83, 0x39, 0x00};
+    const BYTE* const code = image.At(search.wanted[2].address, sizeof(kStart) + 1 + sizeof(kThen));
+    if (!code || memcmp(code, kStart, sizeof(kStart)) != 0 || memcmp(code + sizeof(kStart) + 1, kThen, sizeof(kThen)) != 0)
+        return why = L"Windows changed too much: the taskbar's host is another one", false;
+    found.element = code[sizeof(kStart)];
+    if (!Plausible(found)) return why = L"Windows changed too much: the taskbar's element is not where it could be", false;
+    out = found;
+    return true;
+}
+
+bool SaveRoute(const std::wstring& dataDirectory, const Route& route) {
+    return SaveText(dataDirectory + L"\\look.txt", Format(route));
 }
 
 bool SaveJump(const std::wstring& dataDirectory, const jumplist::Layout& layout) {

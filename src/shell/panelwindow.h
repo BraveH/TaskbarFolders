@@ -393,6 +393,8 @@ private:
     Limits limits_ = {};
     RECT monitor_ = {};
     RECT anchor_ = {};  // the pin's button, where the callout points
+    tbf::Look look_;    // of a taskbar that another program has styled
+    UINT32 BodyOn(const Opening& request);
     RECT pin_ = {};     // the button where it was when the panel opened
     RECT bounds_ = {};  // the window, screen pixels
     ULONGLONG openedAt_ = 0;

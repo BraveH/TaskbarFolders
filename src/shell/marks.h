@@ -4,7 +4,8 @@
 //
 // Where the buttons are is asked by TbfOpen.exe (open\spots.h), and only when they may have moved: a window
 // came or went, the bar came up, the pointer has been on it, or the display changed. Nothing is running
-// besides, and nothing of ours runs on the taskbar's thread but the making of these windows.
+// besides, and nothing of ours runs on the taskbar's thread but the making of these windows (and, on a taskbar that
+// another program has styled, the reading of its look, for them to be as its own are: look.h).
 #pragma once
 #include <windows.h>
 
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "../common/product.h"
+#include "look.h"
 
 namespace tbf {
 
@@ -23,8 +25,9 @@ public:
     void Stop();  // returns once the taskbar has none of the windows left
 
     // The folders, by identifier, that have something open.
-    void Set(std::vector<std::wstring> folders, UINT32 colour);
-    void Clear() { Set({}, colour_); }
+    void Set(std::vector<std::wstring> folders, const Mark& mark);
+    void Clear() { Set({}, mark_); }
+    Mark Now() const;  // what they are to look like
     LRESULT Take(const COPYDATASTRUCT& data);  // where the buttons are
 
     bool Heard(UINT message, WPARAM wParam);  // the shell's notices of windows; true if it was one
@@ -43,7 +46,7 @@ private:
         POINT from = {}, to = {}, at = {};  // in the taskbar's window
         int frame = 0;                      // of its way there; 0: it is there
         SIZE size = {};
-        UINT32 colour = 0;
+        Mark mark;
     };
     void Arrange();
     void Move();
@@ -57,7 +60,7 @@ private:
     std::vector<std::wstring> folders_;
     std::vector<Spot> spots_;
     std::vector<Bar> bars_;
-    UINT32 colour_ = 0;
+    Mark mark_;
     DWORD token_ = 0;
     bool look_ = true, ask_ = true;
     ULONGLONG lookAt_ = 0, askAgain_ = 0;

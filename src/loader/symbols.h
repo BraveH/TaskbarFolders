@@ -5,6 +5,7 @@
 #include <string>
 
 #include "../common/jumplayout.h"
+#include "../common/route.h"
 #include "../common/taskbar.h"
 
 namespace tbf::symbols {
@@ -21,6 +22,14 @@ bool FindJump(const std::wstring& dll, const std::wstring& cache, bool mayDownlo
 
 // Writes jump.txt into the data directory, whole or not at all.
 bool SaveJump(const std::wstring& dataDirectory, const jumplist::Layout& layout);
+
+// The same for the way to the taskbar's elements, in the Taskbar.dll `dll`. A Find that found everything leaves the symbol
+// file for this, which leaves none.
+bool FindRoute(const std::wstring& dll, const std::wstring& cache, bool mayDownload, Route& out, std::wstring& why,
+               bool& worthRetrying);
+
+// Writes look.txt into the data directory, whole or not at all.
+bool SaveRoute(const std::wstring& dataDirectory, const Route& route);
 
 // Writes offsets.txt into the data directory, whole or not at all.
 bool Save(const std::wstring& dataDirectory, const TaskbarOffsets& offsets);

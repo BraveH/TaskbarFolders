@@ -32,7 +32,7 @@ HRESULT Outline(ID2D1RenderTarget* target, const Layout& layout, float callout, 
     if (SUCCEEDED(hr)) hr = geometry->Open(&sink);
     if (FAILED(hr)) return hr;
 
-    const float r = kRadius, half = kCalloutHalfWidth, out = kCalloutHeight, limit = r + half + 2.0f;
+    const float r = Colours().corner, half = kCalloutHalfWidth, out = kCalloutHeight, limit = r + half + 2.0f;
     const float at = Between(callout, limit, (Upright(side) ? layout.bodyHeight : layout.width) - limit);
     // Clockwise from the top left. Each side runs along `d`, with the outside to its left at `n`.
     struct Edge {
@@ -94,7 +94,7 @@ D2D1_COLOR_F BubbleEdge() {
 }
 
 D2D1_COLOR_F BubbleLine() {
-    return D2D1::ColorF(Colours().ink, Colours().line);
+    return D2D1::ColorF(Colours().lined == kNoColour ? Colours().ink : Colours().lined, Colours().line);
 }
 
 // A soft shadow, a little below the bubble: faint strokes of growing width.
@@ -541,7 +541,7 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
         const float strength = moving ? 0.3f : 1.0f;
         if ((selected || i == view.hover) && !moving) {
             brush->SetColor(D2D1::ColorF(theme.ink, selected ? 0.15f : 0.09f));
-            Fill(target, {cell.left + 3.0f, cell.top + 2.0f, cell.right - 3.0f, cell.bottom - 2.0f}, 9.0f, brush.Get());
+            Fill(target, {cell.left + 3.0f, cell.top + 2.0f, cell.right - 3.0f, cell.bottom - 2.0f}, Colours().wash, brush.Get());
         }
         const float iconLeft = cell.left + (kCellWidth - layout.icon) / 2, iconTop = cell.top + kIconTop;
         Icon(target, item, {iconLeft, iconTop, iconLeft + layout.icon, iconTop + layout.icon}, view.scale, icons, wic,
@@ -555,7 +555,7 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
         if (i == view.landing.into) {
             brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
             const D2D1_RECT_F ring = D2D1::RectF(cell.left + 4.0f, cell.top + 3.0f, cell.right - 4.0f, cell.bottom - 3.0f);
-            target->DrawRoundedRectangle(D2D1::RoundedRect(ring, 9.0f, 9.0f), brush.Get(), 2.0f);
+            target->DrawRoundedRectangle(D2D1::RoundedRect(ring, Colours().wash, Colours().wash), brush.Get(), 2.0f);
         }
         if (renamed) continue;  // on top of its neighbours, below
 

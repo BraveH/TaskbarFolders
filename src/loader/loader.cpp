@@ -47,12 +47,33 @@ void Say(const wchar_t* text) {
     WriteFile(out, utf8, bytes, &written, nullptr);
 }
 
+// The way to the taskbar's elements, for reading the look another program has given it. Without it the panel looks as
+// beside Windows' own taskbar.
+bool MakeRoute(const std::wstring& dll, const std::wstring& directory, bool mayDownload, bool& worthRetrying) {
+    tbf::Route route;
+    std::wstring why;
+    if (tbf::symbols::FindRoute(dll, directory + L"\\symbols", mayDownload, route, why, worthRetrying)) {
+        if (tbf::symbols::SaveRoute(directory, route)) {
+            tbf::Log(L"loader: worked out where the taskbar's elements are");
+            Say(L"taskbar's look: places written");
+            return true;
+        }
+        why = L"look.txt could not be written";
+    }
+    tbf::Log(L"loader: taskbar's look: %s", why.c_str());
+    Say(why.c_str());
+    return false;
+}
+
 // Works the offsets out for the Taskbar.dll now on disk, and leaves them in `directory`.
 bool MakeOffsets(const std::wstring& dll, const std::wstring& directory, bool mayDownload, bool& worthRetrying) {
     tbf::TaskbarOffsets offsets;
     std::wstring why;
     if (tbf::symbols::Find(dll, directory + L"\\symbols", mayDownload, offsets, why, worthRetrying)) {
-        if (tbf::symbols::Save(directory, offsets)) {
+        const bool saved = tbf::symbols::Save(directory, offsets);
+        bool ignored = false;
+        MakeRoute(dll, directory, false, ignored);  // from the same symbols, which are here now
+        if (saved) {
             tbf::Log(L"loader: worked out where things are in this Windows build's taskbar");
             Say(L"offsets written");
             return true;
@@ -101,20 +122,48 @@ bool MakeJump(const std::wstring& dll, const std::wstring& directory, bool mayDo
     return false;
 }
 
-// Whether TbfOpen.exe will find the places for the DLL now on disk.
-bool HaveJump(const std::wstring& data) {
-    std::vector<BYTE> start(4096);
-    const tbf::Handle file(CreateFileW(tbf::jumplist::DllPath().c_str(), GENERIC_READ,
-                                       FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+// The headers of the DLL now on disk as `path`, read into `start`, or null.
+const IMAGE_NT_HEADERS64* HeadersOf(const std::wstring& path, std::vector<BYTE>& start) {
+    const tbf::Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0,
+                                       nullptr));
     DWORD length = 0;
-    if (!file || !ReadFile(file.Get(), start.data(), static_cast<DWORD>(start.size()), &length, nullptr)) return false;
+    if (!file || !ReadFile(file.Get(), start.data(), static_cast<DWORD>(start.size()), &length, nullptr)) return nullptr;
     const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(start.data());
     if (length < sizeof(IMAGE_DOS_HEADER) || dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 ||
         dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) > length)
-        return false;
-    const auto headers = reinterpret_cast<const IMAGE_NT_HEADERS64*>(start.data() + dos->e_lfanew);
+        return nullptr;
+    return reinterpret_cast<const IMAGE_NT_HEADERS64*>(start.data() + dos->e_lfanew);
+}
+
+// Whether TbfOpen.exe will find the places for the DLL now on disk.
+bool HaveJump(const std::wstring& data) {
+    std::vector<BYTE> start(4096);
+    const IMAGE_NT_HEADERS64* const headers = HeadersOf(tbf::jumplist::DllPath(), start);
     tbf::jumplist::Layout layout;
-    return tbf::jumplist::For(data, headers->FileHeader.TimeDateStamp, headers->OptionalHeader.SizeOfImage, layout);
+    return headers && tbf::jumplist::For(data, headers->FileHeader.TimeDateStamp, headers->OptionalHeader.SizeOfImage, layout);
+}
+
+// Whether the DLL will find the way to the elements of the Taskbar.dll now on disk.
+bool HaveRoute(const std::wstring& data) {
+    std::vector<BYTE> start(4096);
+    tbf::Route route;
+    const IMAGE_NT_HEADERS64* const headers = HeadersOf(tbf::TaskbarDllPath(), start);
+    return headers && tbf::RouteFor(data, *headers, route);
+}
+
+// Whether something may style the taskbar here: Windhawk, which has a service unless it is a portable copy.
+bool StylerMayCome(DWORD explorer) {
+    return tbf::inject::HasModule(explorer, L"windhawk.dll") ||
+           RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\Windhawk", L"ImagePath",
+                        RRF_RT_ANY | RRF_NOEXPAND, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
+// Only for those who have that, and whose offsets are from before there was this.
+void RefreshLook(const std::wstring& data) {
+    if (HaveRoute(data) || !tbf::SymbolDownloadAllowed()) return;
+    tbf::state::Create(data);
+    tbf::LogOpen(data);
+    Attempt(true, [&](bool& worth) { return MakeRoute(tbf::TaskbarDllPath(), data, true, worth); });
 }
 
 void RefreshJump(const std::wstring& data) {
@@ -169,6 +218,9 @@ int Load(bool patient) {
     if (result != tbf::inject::Result::WrongProcessor && !HaveJump(data) && tbf::SymbolDownloadAllowed())
         Later(L"--refresh-jump");
     const bool loaded = result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded;
+    if (tbf::inject::Taskbar taskbar; loaded && !HaveRoute(data) && tbf::SymbolDownloadAllowed() &&
+                                      tbf::inject::FindTaskbar(taskbar) && StylerMayCome(taskbar.process))
+        Later(L"--refresh-look");
     if (loaded && tbf::helper::Wanted()) Later(tbf::run::kDock);
     return loaded ? 0 : 1;
 }
@@ -336,6 +388,10 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (command == L"--refresh-jump") {  // what Load leaves for later
         RefreshJump(data);
+        return 0;
+    }
+    if (command == L"--refresh-look") {
+        RefreshLook(data);
         return 0;
     }
     if (command == L"--make-offsets" && argc > 3) {
