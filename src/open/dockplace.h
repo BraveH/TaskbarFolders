@@ -38,19 +38,105 @@ inline RECT IconOn(const RECT& island, const std::vector<RECT>& parts, POINT at,
     return upright ? RECT{island.left, low, island.right, high} : RECT{low, island.top, high, island.bottom};
 }
 
+// The Dock's own measures, in its units: at 100 % and its full size a unit is a pixel (rf-win, dock\layout.rs).
+constexpr float kIcon = 44, kGap = 10, kPadding = 12, kGrowth = 40;
+
+// Where the folder's icon stands when nothing on the Dock is magnified, worked out as the Dock does it: pins come first
+// on the middle island, each as wide as the next. `window` is the island's whole window, which stays the same while the
+// glass in it grows: as much wider at each end as the glass may grow, and `beside`, what a side island's window has
+// around its glass. False if that cannot be so.
+inline bool PinOn(const RECT& window, const RECT& island, LONG beside, int index, float unit, Side side, RECT& icon) {
+    const bool upright = Upright(side);
+    const LONG margin = beside + std::lround(kGrowth * unit);
+    const LONG from = (upright ? window.top : window.left) + margin, to = (upright ? window.bottom : window.right) - margin;
+    const LONG begin = from + std::lround((kPadding + index * (kIcon + kGap)) * unit), end = begin + std::lround(kIcon * unit);
+    if (index < 0 || end > to) return false;
+    icon = upright ? RECT{island.left, begin, island.right, end} : RECT{begin, island.top, end, island.bottom};
+    return true;
+}
+
+struct Moment {
+    POINT at;
+    LONG when;  // in milliseconds from when this program was started; before that, less than nothing
+};
+
+// Whether the pointer could have been on that icon there: the icons beside the one under it make way, by up to half of
+// one, and it grows itself.
+inline bool Near(const RECT& icon, const RECT& window, POINT at, Side side) {
+    if (!PtInRect(&window, at)) return false;
+    const LONG where = Upright(side) ? at.y : at.x;
+    const LONG begin = Upright(side) ? icon.top : icon.left, end = Upright(side) ? icon.bottom : icon.right;
+    return where >= begin - (end - begin) / 2 && where < end + (end - begin) / 2;
+}
+
+// Where the pointer was as the icon was clicked: this program runs only a moment later, half a second the first time,
+// and by then the pointer may be anywhere. `trail` is where it has been, the latest first. False if it has moved so much
+// since that the click is forgotten: then `at` is the furthest back that is known.
+inline bool Clicked(const std::vector<Moment>& trail, POINT& at) {
+    for (const Moment& moment : trail) {
+        at = moment.at;
+        if (moment.when <= 0) return true;
+    }
+    return false;
+}
+
+// How big the Dock is made, as a share of its full size: a number or one of the names it had before.
+inline float SizeOf(const std::wstring& setting) {
+    if (setting == L"medium") return 1.0f;
+    if (setting == L"large") return 1.2f;
+    if (setting == L"xlarge") return 1.4f;
+    wchar_t* rest = nullptr;
+    const float size = std::wcstof(setting.c_str(), &rest);
+    return setting.empty() || rest == setting.c_str() || !(size == size) ? 0.85f : std::clamp(size, 0.5f, 1.5f);
+}
+
 // A line `name = value` at the top of a TOML file, without quotes. Empty if it is not there.
 inline std::wstring Setting(const std::wstring& toml, const std::wstring& name) {
     for (size_t at = 0; at < toml.size();) {
         const size_t end = (std::min)(toml.find(L'\n', at), toml.size());
         std::wstring line = toml.substr(at, end - at);
         at = end + 1;
+        if (!line.empty() && line[0] == L'[') break;  // a table: what follows is not at the top (a list's parts are indented)
         line.erase(std::remove_if(line.begin(), line.end(), [](wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L'"' || c == L'\''; }), line.end());
-        if (!line.empty() && line[0] == L'[') break;  // a table: what follows is not at the top
         if (line.compare(0, name.size() + 1, name + L"=") != 0) continue;
         const std::wstring value = line.substr(name.size() + 1);
         return value.substr(0, value.find(L'#'));
     }
     return L"";
+}
+
+// Whether the Dock is set to stand its icons in the plain row that PinOn knows.
+inline bool PlainRow(const std::wstring& settings) {
+    for (const wchar_t* name : {L"dock_window_titles", L"dock_pins_left", L"dock_compact_when_thin", L"dock_middle_low"})
+        if (Setting(settings, name) == L"true") return false;
+    return Setting(settings, L"dock_ignored_apps").empty();
+}
+
+// Whether a pin's identity is that of this folder: its own, and whatever stands for its name and picture after that.
+inline bool IsFolders(const std::wstring& identity, const std::wstring& appId) {
+    const size_t prefix = std::size(kAppIdPrefix) - 1, dot = appId.find(L'.', prefix);
+    const std::wstring own = appId.substr(0, dot);
+    return own.size() > prefix && identity.size() >= own.size() && _wcsnicmp(identity.c_str(), own.c_str(), own.size()) == 0 &&
+           (identity.size() == own.size() || identity[own.size()] == L'.');
+}
+
+// The folder's place among the pins on the Dock, by its own list (dock-pins.json); it leaves out those whose file is
+// gone, which `there` tells. -1 if the folder is not on it. `kept` is false if the Dock has no list of its own yet.
+template <typename There>
+int PlaceIn(const json::Value& list, const std::wstring& appId, There there, bool& kept) {
+    const json::Value* const seeded = list.type == json::Type::Object ? list.Get(L"seeded") : nullptr;
+    const json::Value* const pins = list.type == json::Type::Object ? list.Get(L"pins") : nullptr;
+    kept = seeded && seeded->type == json::Type::Bool && seeded->boolean && pins && pins->type == json::Type::Array;
+    if (!kept) return -1;
+    int place = 0;
+    for (const json::Value& pin : pins->items) {
+        if (pin.type != json::Type::Object || pin.Text(L"name").empty()) continue;
+        if (IsFolders(pin.Text(L"aumid"), appId)) return place;
+        const json::Value* const launch = pin.Get(L"launch");
+        const std::wstring file = launch && launch->type == json::Type::Object ? launch->Text(L"path") : L"";
+        if (file.empty() || there(file)) ++place;
+    }
+    return -1;
 }
 
 // "#RRGGBB" or "#RRGGBBAA"; one that lets something through is taken over `under`.

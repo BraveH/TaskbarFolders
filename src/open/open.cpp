@@ -193,7 +193,7 @@ void Resolve(const std::wstring& data) {
 }
 
 // `process` is Explorer's, or for the tests one that has the panel in its place.
-bool OpenInExplorer(const std::wstring& appId, const std::wstring& data, DWORD process) {
+bool OpenInExplorer(const std::wstring& appId, const std::wstring& data, DWORD process, const tbf::dock::Click& click) {
     HWND panel = nullptr;
     for (int i = 0; i < 50 && !panel; ++i) {
         panel = tbf::inject::PanelOf(process);
@@ -201,7 +201,7 @@ bool OpenInExplorer(const std::wstring& appId, const std::wstring& data, DWORD p
     }
     if (!panel) return false;
 
-    if (tbf::DockRequest dock = {}; tbf::dock::Find(dock)) {
+    if (tbf::DockRequest dock = {}; tbf::dock::Find(appId, click, dock)) {
         wcsncpy_s(dock.appId, appId.c_str(), _TRUNCATE);
         AllowSetForegroundWindow(process);
         COPYDATASTRUCT message = {tbf::kDockRequest, sizeof(dock), &dock};
@@ -461,6 +461,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Our own identity: any window of ours must never be filed under a folder's pin.
     SetCurrentProcessExplicitAppUserModelID(L"TaskbarFolders.Open");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const tbf::dock::Click click = tbf::dock::Remember();  // in pixels, for which it had to be said that we know of them
     std::wstring appId;
     if (arguments && count >= 3 && wcscmp(arguments[1], L"--open") == 0)
         appId = std::wstring(tbf::kAppIdPrefix) + arguments[2];
@@ -473,7 +474,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 #ifdef TBF_TEST
     wchar_t host[256] = {};  // "<process id> <its data directory>"
     if (GetEnvironmentVariableW(L"TBF_TEST_PANEL", host, ARRAYSIZE(host)))
-        return OpenInExplorer(appId, wcschr(host, L' ') + 1, static_cast<DWORD>(_wtoi(host))) ? 0 : 1;
+        return tbf::LogOpen(wcschr(host, L' ') + 1), OpenInExplorer(appId, wcschr(host, L' ') + 1, static_cast<DWORD>(_wtoi(host)), click) ? 0 : 1;
 #endif
     tbf::state::Create(data);
     tbf::LogOpen(data);
@@ -498,7 +499,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (result == tbf::inject::Result::WrongProcessor) why = L"Folders need a computer with an x64 processor";
         if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
             tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process))
-            opened = OpenInExplorer(appId, data, taskbar.process);
+            opened = OpenInExplorer(appId, data, taskbar.process, click);
         if (!opened) tbf::Log(L"stub: could not open in explorer (%s)", tbf::inject::Describe(result));
     }
     if (!opened) ShowMenu(appId, data, why);

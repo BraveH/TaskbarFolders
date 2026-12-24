@@ -232,6 +232,42 @@ void OnTheDock() {
     const RECT upright = {1870, 300, 1914, 900};
     Check(same(IconOn(upright, {upright}, {1890, 500}, Side::Right, 1.5f), {1870, 467, 1914, 533}), "on an upright Dock, at another scale");
 
+    // Where a pin stands, worked out as the Dock does it: against windows of the real one, version 1.3.3, on two screens.
+    using tbf::dock::PinOn;
+    RECT icon = {};
+    const RECT window = {-1811, 1460, -750, 1611}, glass = {-1745, 1532, -816, 1596};
+    Check(PinOn(window, glass, 15, 1, 1.5f * 0.85f, Side::Bottom, icon) && (icon.left + icon.right) / 2 == -1633, "the second pin, at 150 %");
+    Check(PinOn({606, 987, 1314, 1088}, {650, 1035, 1270, 1079}, 10, 0, 0.85f, Side::Bottom, icon) && same(icon, {660, 1035, 697, 1079}), "the first, at 100 %");
+    Check(PinOn({1700, 606, 1920, 1314}, {1860, 650, 1910, 1270}, 10, 0, 0.85f, Side::Right, icon) && same(icon, {1860, 660, 1910, 697}), "and on an upright Dock");
+    Check(!PinOn(window, glass, 15, 14, 1.5f * 0.85f, Side::Bottom, icon) && !PinOn(window, glass, 15, -1, 1.275f, Side::Bottom, icon), "none past its end, nor before it");
+    PinOn(window, glass, 15, 1, 1.275f, Side::Bottom, icon);
+    Check(tbf::dock::Near(icon, window, {-1633, 1569}, Side::Bottom) && tbf::dock::Near(icon, window, {-1680, 1500}, Side::Bottom) &&
+              !tbf::dock::Near(icon, window, {-1633, 1200}, Side::Bottom) && !tbf::dock::Near(icon, window, {-1500, 1569}, Side::Bottom),
+          "a click on it is told from one elsewhere");
+    POINT at = {};
+    Check(tbf::dock::Clicked({{{900, 200}, 400}, {{800, 300}, 380}, {{-1633, 1569}, -40}, {{0, 0}, -900}}, at) && at.x == -1633, "the pointer as it was at the click, not as it is");
+    Check(!tbf::dock::Clicked({{{900, 200}, 400}, {{800, 300}, 380}}, at) && at.x == 800, "or as near to it as is known");
+    Check(tbf::dock::SizeOf(L"") == 0.85f && tbf::dock::SizeOf(L"small") == 0.85f && tbf::dock::SizeOf(L"xlarge") == 1.4f && tbf::dock::SizeOf(L"1.23") == 1.23f &&
+              tbf::dock::SizeOf(L"9") == 1.5f,
+          "the Dock's size, by name or number");
+    Check(tbf::dock::PlainRow(L"dock_size = 1.2\ndock_ignored_apps = \"\"\n") && !tbf::dock::PlainRow(L"dock_pins_left = true\n") &&
+              !tbf::dock::PlainRow(L"dock_ignored_apps = \"a.exe\"\n") && tbf::dock::Setting(L"a = [\n    [\n    1,\n],\n]\ndock_size = 1.2\n", L"dock_size") == L"1.2",
+          "a layout that is not known is not guessed at; a list within a list is no table");
+    tbf::json::Value list;
+    const char* pins = "{\"version\":1,\"seeded\":true,\"pins\":[{\"name\":\"Gone\",\"launch\":{\"kind\":\"link\",\"path\":\"gone\"}},{\"name\":\"\"},"
+                       "{\"name\":\"Mail\",\"launch\":{\"kind\":\"packaged\",\"id\":\"x\"}},{\"name\":\"A\",\"aumid\":\"taskbarfolders.folder.ab12\",\"launch\":{\"kind\":\"link\",\"path\":\"a\"}},"
+                       "{\"name\":\"B\",\"aumid\":\"taskbarfolders.folder.ab1.77\",\"launch\":{\"kind\":\"link\",\"path\":\"b\"}}]}";
+    Check(tbf::json::Parse(pins, std::strlen(pins), list, nullptr), "a list to read");
+    bool kept = false;
+    const auto there = [](const std::wstring& file) { return file != L"gone"; };
+    Check(tbf::dock::PlaceIn(list, L"TaskbarFolders.Folder.ab12.0badc0de", there, kept) == 1 && kept && tbf::dock::PlaceIn(list, L"TaskbarFolders.Folder.ab1", there, kept) == 2 &&
+              tbf::dock::PlaceIn(list, L"TaskbarFolders.Folder.ab", there, kept) == -1,
+          "a folder's place, whatever name and picture it has now, without the pins that are not shown");
+    tbf::json::Value mirrored;
+    const char* fresh = "{\"version\":1,\"seeded\":false,\"pins\":[]}";
+    Check(tbf::json::Parse(fresh, std::strlen(fresh), mirrored, nullptr) && tbf::dock::PlaceIn(mirrored, L"TaskbarFolders.Folder.ab", there, kept) == -1 && !kept,
+          "a list not begun is not gone by");
+
     const std::wstring settings = L"dock_enabled = true\r\ndock_bar_app_theme=true # so\ndock_maximized_backdrop = \"blur\"\n"
                                   L"dock_backdrop_always = true\n[later]\ntheme = \"no\"\n";
     Check(tbf::dock::Setting(settings, L"dock_maximized_backdrop") == L"blur" && tbf::dock::Setting(settings, L"dock_bar_app_theme") == L"true" &&
