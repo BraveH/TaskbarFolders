@@ -2,6 +2,8 @@
 
 #include <cstdlib>
 
+#include "../common/product.h"
+
 #pragma comment(lib, "advapi32.lib")
 
 namespace tbf {
@@ -77,6 +79,18 @@ Theme ContrastTheme(DWORD window, DWORD text, DWORD highlight, DWORD onHighlight
     theme.accent = rgb(highlight);
     theme.onAccent = rgb(onHighlight);
     theme.line = 1.0f;
+    return theme;
+}
+
+Theme DockTheme(const Theme& system, bool light, UINT32 body, UINT32 ink, UINT32 accent) {
+    if (system.line >= 1.0f) return system;
+    Theme theme = MakeTheme(light, false, nullptr);
+    theme.body = body & 0xFFFFFF;
+    theme.ink = ink & 0xFFFFFF;
+    theme.accent = accent == kNoColour ? system.accent : accent & 0xFFFFFF;
+    theme.bar = system.bar;  // Explorer's taskbar is still Windows'
+    theme.edge = Mix(theme.body, theme.ink, theme.line);
+    theme.onAccent = Brightness(theme.accent) > 150 ? 0x000000 : 0xFFFFFF;
     return theme;
 }
 

@@ -1,4 +1,5 @@
-// TbfLoader.exe: puts TbfShell.dll into explorer and exits. Nothing stays running.
+// TbfLoader.exe: puts TbfShell.dll into explorer and exits. Nothing stays running, but for --stand-in,
+// while a folder is open.
 //
 //   TbfLoader.exe              load (does nothing if already loaded); at sign-in, when the network
 //                              may not be up yet, it keeps trying for a few minutes
@@ -11,6 +12,7 @@
 //   TbfLoader.exe --close <directory>  close the programs installed there (Setup and uninstall)
 //   TbfLoader.exe --refresh-offsets    work out where things are in this Windows build's taskbar,
 //                                      and in the DLL behind its right-click list
+//   TbfLoader.exe --stand-in ...       while a folder is open from the Dock of RustyFiles (standin.h)
 //   TbfLoader.exe --make-offsets <Taskbar.dll> <directory>   the first into a directory, for testing
 //   TbfLoader.exe --make-jump <broker DLL> <directory>       the second, the same way
 #include <windows.h>
@@ -22,10 +24,12 @@
 #include <vector>
 
 #include "../common/inject.h"
+#include "../common/run.h"
 #include "../common/state.h"
 #include "../common/taskbar.h"
 #include "../common/util.h"
 #include "../shell/log.h"
+#include "standin.h"
 #include "symbols.h"
 
 namespace {
@@ -291,6 +295,7 @@ int Status() {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 6 && wcscmp(argv[1], tbf::run::kStandIn) == 0) return tbf::standin::Run(argv[2], argv[3], argv[4], argv[5]);
     AttachConsole(ATTACH_PARENT_PROCESS);
     const std::wstring command = argc > 1 ? argv[1] : L"";
     const std::wstring data = tbf::DefaultDataDirectory();

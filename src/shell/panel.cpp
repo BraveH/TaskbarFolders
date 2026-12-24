@@ -29,7 +29,7 @@ int g_leakOnPurpose;
 namespace {
 
 SRWLOCK g_pendingLock = SRWLOCK_INIT;
-OpenRequest g_pending;
+Opening g_pending;
 std::atomic<HWND> g_window{nullptr};
 std::atomic<int> g_faults{0};
 HANDLE g_thread;
@@ -416,6 +416,26 @@ void Panel::SetOwner(HWND owner) {
     SetWindowLongPtrW(window_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
 }
 
+// Only the folder that is open takes one, and one of ours: the panel is then its, as it is otherwise the taskbar's.
+LRESULT Panel::TakeStandIn(HWND window, DWORD token) {
+    if (!open_ || !docked_ || token != dockToken_) return 0;
+    if (!window) return Close(L"icon pressed again"), 1;
+    wchar_t name[64] = {};
+    if (standIn_ || !GetClassNameW(window, name, ARRAYSIZE(name)) || wcscmp(name, kStandInClass) != 0) return 0;
+#ifdef TBF_TEST
+    if (g_leakOnPurpose == 17) CoTaskMemAlloc(64);
+#endif
+    standIn_ = window;
+    SetOwner(window);
+    return 1;
+}
+
+// It goes at once, and the Dock's mark with it. Its end leaves the panel without an owner, not without a window.
+void Panel::LeaveStandIn() {
+    if (standIn_) PostMessageW(standIn_, kStandInOver, 0, 0);
+    standIn_ = nullptr;
+}
+
 // The sender waits for this answer, and COM cannot call out while it does: noted now, done after.
 LRESULT Panel::TakePin(const COPYDATASTRUCT& data) {
     if (data.cbData != sizeof(PinRequest) || !data.lpData || pinsWaiting_.size() >= kMostPinsWaiting ||
@@ -446,7 +466,7 @@ void Panel::PinWaiting() {
 }
 
 void Panel::OnToggle() {
-    OpenRequest request;
+    Opening request;
     {
         Lock lock(g_pendingLock);
         request = g_pending;
@@ -472,13 +492,15 @@ void Panel::OnToggle() {
     SetTimer(window_, kOpenTimer, 40, nullptr);
 }
 
-void Panel::Open(const OpenRequest& request) {
+void Panel::Open(const Opening& request) {
     // Windows' colours may have changed since the last time. The few pictures the compositor keeps in
     // them are drawn again where they are, and the pages are drawn at every opening anyway. The device
     // is not made again for this: a graphics driver in the process, as in explorer, can keep a heap
     // block for every device made (NVIDIA's does), and colours change as often as anyone likes.
     if (!open_) {
-        if (const Theme now = SystemTheme(); !(now == Colours())) {
+        const DockRequest& dock = request.dock;
+        const Theme now = request.docked ? DockTheme(SystemTheme(), dock.light != 0, dock.body, dock.ink, dock.accent) : SystemTheme();
+        if (!(now == Colours())) {
             SetColours(now);
 #ifdef TBF_TEST
             ++g_recolours;
@@ -525,6 +547,7 @@ void Panel::Abandon() {
     KillTimer(window_, kWatchTimer);
     KillTimer(window_, kProbeTimer);
     HoldTaskbar(nullptr);
+    LeaveStandIn();
     SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
 }
@@ -538,7 +561,7 @@ void Panel::StandDown(const wchar_t* why) {
     Log(L"panel: stopped, %s", why);
 }
 
-bool Panel::Show(const OpenRequest& request) {
+bool Panel::Show(const Opening& request) {
     using namespace metrics;
     KillTimer(window_, kHideTimer);
     KillTimer(window_, kSettleTimer);
@@ -548,6 +571,9 @@ bool Panel::Show(const OpenRequest& request) {
     EndDrag();
     wheel_ = 0;
     open_ = false;
+    LeaveStandIn();  // of the folder this one takes the place of
+    docked_ = request.docked;
+    dockToken_ = request.dock.token;
 
     if (launch::EditFailed()) store_.Forget();  // what the panel made of the folders is not what the file says
     config_ = store_.Load(options_.dataDirectory);
@@ -560,7 +586,8 @@ bool Panel::Show(const OpenRequest& request) {
     missing_.name = Say(L"Folder not found");
 
     const POINT inside = {request.anchorX + 2, request.anchorY + 2};
-    const HMONITOR monitor = MonitorFromPoint(inside, MONITOR_DEFAULTTONEAREST);
+    const HMONITOR monitor = docked_ ? MonitorFromRect(&request.dock.icon, MONITOR_DEFAULTTONEAREST)
+                                     : MonitorFromPoint(inside, MONITOR_DEFAULTTONEAREST);
     UINT dpiX = 96, dpiY = 96;
     GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
     scale_ = dpiX / 96.0f;
@@ -571,7 +598,10 @@ bool Panel::Show(const OpenRequest& request) {
     side_ = Side::Bottom;
     anchor_ = {request.anchorX, request.anchorY, request.anchorX + buttonWide, request.anchorY + buttonTall};
     RECT bar = {};
-    if (const HWND tray = options_.takeFocus ? TaskbarOn(monitor) : nullptr; tray && GetWindowRect(tray, &bar)) {
+    if (docked_) {
+        side_ = static_cast<Side>(request.dock.side);
+        anchor_ = request.dock.icon;
+    } else if (const HWND tray = options_.takeFocus ? TaskbarOn(monitor) : nullptr; tray && GetWindowRect(tray, &bar)) {
         side_ = SideOf(bar, monitor_);
         anchor_ = ButtonOn({request.anchorX, request.anchorY}, bar, monitor_, side_, Upright(side_) ? buttonTall : buttonWide);
     }
@@ -637,9 +667,10 @@ bool Panel::Show(const OpenRequest& request) {
     probed_ = false;
     Place(Current());
 
-    const bool owned = options_.takeFocus && settings.keepTaskbarShown;
+    // From the Dock, Explorer's taskbar has no part in it: it is often hidden, and is not to be brought up.
+    const bool shown = settings.keepTaskbarShown && !docked_, owned = options_.takeFocus && shown;
     SetOwner(owned ? TaskbarOn(monitor) : nullptr);
-    HoldTaskbar(settings.keepTaskbarShown ? TaskbarOn(monitor) : nullptr);
+    HoldTaskbar(shown ? TaskbarOn(monitor) : nullptr);
     SetWindowPos(window_, HWND_TOPMOST, bounds_.left, bounds_.top, width, height, SWP_NOACTIVATE);
     SetRegion(Current().place);
 #ifdef TBF_TEST
@@ -680,7 +711,7 @@ bool Panel::Show(const OpenRequest& request) {
     // Whoever watched the button for an earlier opening is told to stop by the new token.
     ++followToken_;
     followWaiting_ = false;
-    SetTimer(window_, kFollowTimer, kFollowAfterMs, nullptr);
+    if (!docked_) SetTimer(window_, kFollowTimer, kFollowAfterMs, nullptr);
 
     // Grow out of the point of the callout, which touches the pin.
     const POINT tip = Tip();
@@ -729,6 +760,7 @@ void Panel::Close(const wchar_t* reason) {
     EndLift();
     open_ = false;
     HoldTaskbar(nullptr);
+    LeaveStandIn();
     if (menuOpen_) EndMenu();
     DropList();
     HidePreview();
@@ -1507,8 +1539,10 @@ void Panel::Deactivated() {
     POINT cursor = {};
     GetCursorPos(&cursor);
     if (PtInRect(&pin_, cursor) && (presses_ & kPrimaryPress)) {
-        ignoreUntil_ = GetTickCount64() + 5000;
-        ignoreAppId_ = appId_;
+        if (!docked_) {  // the Dock starts nothing for a press on what it takes for running
+            ignoreUntil_ = GetTickCount64() + 5000;
+            ignoreAppId_ = appId_;
+        }
         return Close(L"pin pressed");
     }
     // Right after opening, the taskbar can take the focus back as it finishes the click. Not once a
@@ -1732,6 +1766,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (open_ && wParam == generation_) Menu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
             return 0;
         case kPinMessage: PinWaiting(); return 0;
+        case kStandInMessage: return TakeStandIn(reinterpret_cast<HWND>(wParam), static_cast<DWORD>(lParam));
         case reader::kAskMessage: return reader_.Told(wParam);
         case kUseMessage:
             if (!open_ || static_cast<unsigned>(lParam) != generation_) return 0;
@@ -1747,12 +1782,26 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
 #endif
                 return marks_.Take(*data);
             }
-            if (!data || data->dwData != kOpenRequest || data->cbData != sizeof(OpenRequest) || !data->lpData ||
-                g_faults >= kMostFaults)  // refused: the stub then shows its menu instead
+            Opening opening;
+            if (g_faults >= kMostFaults || !data || !data->lpData) return FALSE;  // the stub then shows its menu instead
+            if (data->dwData == kOpenRequest && data->cbData == sizeof(OpenRequest)) {
+                static_cast<OpenRequest&>(opening) = *static_cast<const OpenRequest*>(data->lpData);
+            } else if (data->dwData == kDockRequest && data->cbData == sizeof(DockRequest)) {
+                opening.docked = true;
+                opening.dock = *static_cast<const DockRequest*>(data->lpData);
+                const RECT& icon = opening.dock.icon;
+                if (icon.right <= icon.left || icon.bottom <= icon.top || opening.dock.side > static_cast<DWORD>(Side::Right) ||
+                    !opening.dock.token)
+                    return FALSE;
+                opening.anchorX = icon.left;
+                opening.anchorY = icon.top;
+                memcpy(opening.appId, opening.dock.appId, sizeof(opening.appId));
+            } else {
                 return FALSE;
+            }
             {
                 Lock lock(g_pendingLock);
-                g_pending = *static_cast<const OpenRequest*>(data->lpData);
+                g_pending = opening;
             }
             PostMessageW(window, kToggleMessage, 0, 0);  // reply first: the sender may hold the focus
             return TRUE;
@@ -2054,7 +2103,10 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     }
                 }
                 if (open_) presses_ |= Presses();
-                if (open_ && !menuOpen_ && !listOpen_ && !draggingOut_ && GetForegroundWindow() != window && AnyButtonDown()) {
+                // The Dock takes the focus from nobody, so a press on it has to be seen here even while we have it;
+                // but not one that began in the panel.
+                if (open_ && !menuOpen_ && !listOpen_ && !draggingOut_ && AnyButtonDown() &&
+                    (GetForegroundWindow() != window || (docked_ && !GetCapture()))) {
                     POINT cursor = {};
                     GetCursorPos(&cursor);
                     RECT page = Current().place;
@@ -2142,6 +2194,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             open_ = false;
             HoldTaskbar(nullptr);
+            LeaveStandIn();
             marks_.Stop();
             reader_.Stop();
             preview_.Release();  // while its window, which ours owns, is still there
@@ -2165,6 +2218,7 @@ void Panel::Fault(DWORD code, UINT message) {
     Log(L"panel: contained fault 0x%08lX in message 0x%X (%d of %d)", code, message, faults, kMostFaults);
     open_ = false;
     HoldTaskbar(nullptr);
+    LeaveStandIn();
     menuOpen_ = false;
     listOpen_ = false;
     waitingToOpen_ = false;
@@ -2285,7 +2339,8 @@ void Toggle(const OpenRequest& request) {
     if (!window) return;
     {
         Lock lock(g_pendingLock);
-        g_pending = request;
+        g_pending = Opening();
+        static_cast<OpenRequest&>(g_pending) = request;
     }
     PostMessageW(window, kToggleMessage, 0, 0);
 }

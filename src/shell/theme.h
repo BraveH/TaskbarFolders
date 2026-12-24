@@ -27,6 +27,9 @@ Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette);
 // GetSysColor gives them): a plain fill, a full-strength line round it, and nothing in between.
 Theme ContrastTheme(DWORD window, DWORD text, DWORD highlight, DWORD onHighlight);
 
+// Beside a dock with colours of its own: `system` in those, unless it is a contrast theme. `accent` may be kNoColour.
+Theme DockTheme(const Theme& system, bool light, UINT32 body, UINT32 ink, UINT32 accent);
+
 // As Windows is set now.
 Theme SystemTheme();
 

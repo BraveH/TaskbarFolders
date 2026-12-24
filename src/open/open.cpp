@@ -42,6 +42,7 @@
 #include "../shell/edit.h"
 #include "../shell/log.h"
 #include "change.h"
+#include "dock.h"
 #include "jump.h"
 #include "list.h"
 #include "patience.h"
@@ -191,13 +192,28 @@ void Resolve(const std::wstring& data) {
     WriteTargets(data, Lines(targets, true));
 }
 
-bool OpenInExplorer(const std::wstring& appId, const tbf::inject::Taskbar& taskbar) {
+// `process` is Explorer's, or for the tests one that has the panel in its place.
+bool OpenInExplorer(const std::wstring& appId, const std::wstring& data, DWORD process) {
     HWND panel = nullptr;
     for (int i = 0; i < 50 && !panel; ++i) {
-        panel = tbf::inject::PanelOf(taskbar.process);
+        panel = tbf::inject::PanelOf(process);
         if (!panel) Sleep(100);
     }
     if (!panel) return false;
+
+    if (tbf::DockRequest dock = {}; tbf::dock::Find(dock)) {
+        wcsncpy_s(dock.appId, appId.c_str(), _TRUNCATE);
+        AllowSetForegroundWindow(process);
+        COPYDATASTRUCT message = {tbf::kDockRequest, sizeof(dock), &dock};
+        DWORD_PTR taken = 0;
+        if (!SendMessageTimeoutW(panel, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&message), SMTO_ABORTIFHUNG, 3000, &taken) || !taken)
+            return false;
+        tbf::ConfigStore store;
+        const std::shared_ptr<const tbf::Config> config = store.Load(data);
+        const tbf::Folder* const folder = config ? config->Find(appId.c_str()) : nullptr;
+        tbf::dock::StandIn(panel, dock, folder && !folder->name.empty() ? folder->name : L"Taskbar Folders");
+        return true;
+    }
 
     // The pointer is still on the pin that was clicked; the panel opens above its taskbar.
     POINT cursor = {};
@@ -213,10 +229,10 @@ bool OpenInExplorer(const std::wstring& appId, const tbf::inject::Taskbar& taskb
     request.anchorY = cursor.y - MulDiv(24, dpiY, 96);  // the panel puts it on its bar
     wcsncpy_s(request.appId, appId.c_str(), _TRUNCATE);
 
-    AllowSetForegroundWindow(taskbar.process);
-    COPYDATASTRUCT data = {tbf::kOpenRequest, sizeof(request), &request};
+    AllowSetForegroundWindow(process);
+    COPYDATASTRUCT message = {tbf::kOpenRequest, sizeof(request), &request};
     DWORD_PTR accepted = 0;
-    return SendMessageTimeoutW(panel, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 3000,
+    return SendMessageTimeoutW(panel, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&message), SMTO_ABORTIFHUNG, 3000,
                                &accepted) &&
            accepted;
 }
@@ -454,6 +470,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     const std::wstring data = tbf::DefaultDataDirectory();
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+#ifdef TBF_TEST
+    wchar_t host[256] = {};  // "<process id> <its data directory>"
+    if (GetEnvironmentVariableW(L"TBF_TEST_PANEL", host, ARRAYSIZE(host)))
+        return OpenInExplorer(appId, wcschr(host, L' ') + 1, static_cast<DWORD>(_wtoi(host))) ? 0 : 1;
+#endif
     tbf::state::Create(data);
     tbf::LogOpen(data);
     const wchar_t* why = L"Folders could not load into the taskbar";
@@ -477,7 +498,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (result == tbf::inject::Result::WrongProcessor) why = L"Folders need a computer with an x64 processor";
         if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
             tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process))
-            opened = OpenInExplorer(appId, taskbar);
+            opened = OpenInExplorer(appId, data, taskbar.process);
         if (!opened) tbf::Log(L"stub: could not open in explorer (%s)", tbf::inject::Describe(result));
     }
     if (!opened) ShowMenu(appId, data, why);

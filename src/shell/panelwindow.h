@@ -80,7 +80,7 @@ constexpr size_t kMostFound = 60;          // of a search: more is a reason to t
 // TBF_TEST_LEAK: 1 surface, 2 bytes, 3 icon bitmap, 4 handle, 5 pages (each per open), 8 animation (per step),
 // 9 a window picture never given back, 11 a block for every pin asked for, 12 for every move of a button,
 // 13 for every change to the folders, 14 for every look at a directory, 15 for every answer about the
-// taskbar's buttons, 16 for every time a screen reader asks
+// taskbar's buttons, 16 for every time a screen reader asks, 17 for every window that stands in for a folder
 extern int g_leakOnPurpose;
 #endif
 
@@ -113,6 +113,12 @@ struct Page {
     float callout = 0;  // along the taskbar, from the body's corner
     std::vector<std::wstring> labels;
     std::vector<char> running;  // per item: its program, or one in it, has a window open
+};
+
+// A folder to open: from the taskbar, or from the Dock of RustyFiles, which says more.
+struct Opening : OpenRequest {
+    bool docked = false;
+    DockRequest dock = {};
 };
 
 struct Slot {  // one of the two page pictures; two, so that one can fade into the other
@@ -151,11 +157,11 @@ private:
     // from where it was to its new size.
     void Reshape(const Bubble& before);
     void OnToggle();
-    void Open(const OpenRequest& request);
+    void Open(const Opening& request);
     void Abandon();
     void StandDown(const wchar_t* why);
     bool Remake();
-    bool Show(const OpenRequest& request);
+    bool Show(const Opening& request);
     RECT BodyOf(float width, float bodyHeight) const;  // on the screen, beside the pin
     void Place(Page& page);
     POINT Tip() const;  // where the callout touches the pin, in the window
@@ -246,6 +252,8 @@ private:
     Part PartAt(POINTF point);
     std::wstring Question() const;
     void SetOwner(HWND owner);
+    LRESULT TakeStandIn(HWND window, DWORD token);
+    void LeaveStandIn();
     void Deactivated();
     LRESULT Answer(Query question, LPARAM extra);
     LRESULT TakePin(const COPYDATASTRUCT& data);  // the editor asking for a folder to be pinned
@@ -391,7 +399,10 @@ private:
     ULONGLONG waitingSince_ = 0;
     ULONGLONG ignoreUntil_ = 0;
     std::wstring ignoreAppId_;
-    OpenRequest waiting_ = {};
+    Opening waiting_ = {};
+    bool docked_ = false;      // opened from the Dock of RustyFiles
+    DWORD dockToken_ = 0;      // which opening from there
+    HWND standIn_ = nullptr;   // the window that has the folder's identity meanwhile (common\product.h)
     bool waitingToOpen_ = false;
     std::vector<PinRequest> pinsWaiting_;  // asked for, not yet done
     WORD pinsMade_ = 0, pinsNot_ = 0;

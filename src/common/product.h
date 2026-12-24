@@ -29,6 +29,29 @@ struct OpenRequest {
     wchar_t appId[96];
 };
 
+// The same, asked for by a click on the Dock of RustyFiles (open\dock.h), which is no taskbar of Explorer's: so
+// the request says where the icon is and what the Dock looks like.
+constexpr ULONG_PTR kDockRequest = 0x54424605;
+struct DockRequest {
+    RECT icon;     // from the Dock's outer edge to its inner one, in screen pixels
+    DWORD side;    // of the screen: shell\layout.h, Side
+    DWORD token;   // which opening this is, never 0
+    DWORD light;   // the Dock's look; colours are 0xRRGGBB
+    UINT32 body, ink;
+    UINT32 accent;  // kNoColour: Windows' own
+    wchar_t appId[96];
+};
+constexpr UINT32 kNoColour = 0xFFFFFFFF;
+
+// The Dock marks an icon as running, and treats a click on it so, by the windows of its identity. The panel is one
+// window for all folders, so while a folder is open from the Dock a window of TbfLoader.exe stands in for it
+// (loader\standin.h) and owns the panel. It sends the panel kStandInMessage with itself and the request's token:
+// answered 1 once that folder is open. With no window it says that the icon was pressed again. The panel posts it
+// kStandInOver when the folder closes.
+constexpr wchar_t kStandInClass[] = L"TaskbarFolders.StandIn";
+constexpr UINT kStandInMessage = WM_APP + 16;
+constexpr UINT kStandInOver = WM_APP + 1;
+
 // Put a folder's shortcut on the taskbar, in the place of its old pin if it names one (shell\pins.h):
 // WM_COPYDATA to the panel window with this id and a PinRequest. Answered at once, done just after.
 constexpr ULONG_PTR kPinRequest = 0x54424602;

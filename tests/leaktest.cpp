@@ -78,6 +78,7 @@ struct Options {
     bool work;     // search, ask before opening everything, rename, move, remove and put back
     bool files;    // a live folder, with other files in it every time
     bool marks;    // the bars under the folders' buttons on the taskbar
+    bool dock;     // opened from the Dock of RustyFiles, with a window that stands in for the folder
     bool reader;   // another program reads the panel all the while, as Narrator does
 };
 
@@ -1372,6 +1373,115 @@ void OpenAndFollow(HWND window, int cycle) {
     Expect(say(anchorX) == 0, L"a report after closing is turned away");
 }
 
+bool AskFromDock(HWND window, const tbf::DockRequest& request) {
+    COPYDATASTRUCT data = {tbf::kDockRequest, sizeof(request), const_cast<tbf::DockRequest*>(&request)};
+    return SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)) != 0;
+}
+
+void AwaitOpen(HWND window, bool open, const wchar_t* what) {
+    for (int i = 0; i < 2000; ++i) {
+        if ((Ask(window, tbf::Query::Open) != 0) == open) return;
+        Sleep(i < 1000 ? 0 : 1);
+    }
+    Expect(false, what);
+}
+
+// Opened from the Dock: on any side of the screen, in its colours, which are others every time, and with a window
+// that stands in for the folder. TbfLoader.exe has that; here it is this thread's. It goes in every way there is.
+void OpenAndDock(HWND window, int cycle) {
+    static const ATOM type = [] {
+        WNDCLASSEXW about = {sizeof(about)};
+        about.lpfnWndProc = [](HWND at, UINT message, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            if (message == tbf::kStandInOver) return DestroyWindow(at), 0;
+            return DefWindowProcW(at, message, wParam, lParam);
+        };
+        about.hInstance = GetModuleHandleW(nullptr);
+        about.lpszClassName = tbf::kStandInClass;
+        return RegisterClassExW(&about);
+    }();
+    Expect(type != 0, L"a class for the window that stands in");
+    const LONG x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const LONG right = x + GetSystemMetrics(SM_CXVIRTUALSCREEN), bottom = y + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    const LONG middle = GetSystemMetrics(SM_CXSCREEN) / 2, centre = GetSystemMetrics(SM_CYSCREEN) / 2;
+    const RECT places[] = {{middle, bottom + 4000, middle + 44, bottom + 4048}, {middle, y - 4048, middle + 44, y - 4000},
+                           {x - 4048, centre, x - 4000, centre + 44}, {right + 4000, centre, right + 4048, centre + 44}};
+    tbf::DockRequest request = {};
+    request.side = cycle & 3;
+    request.icon = places[request.side];
+    request.token = cycle + 100000;
+    request.light = cycle & 1;
+    request.body = request.light ? 0xF5F5F7 : 0x1C1C1E + (cycle & 7);
+    request.ink = request.light ? 0x1A1A1A : 0xFFFFFF;
+    request.accent = cycle % 3 ? tbf::kNoColour : 0x29F7FF;
+    wcscpy_s(request.appId, kFolderAppId);
+
+    tbf::DockRequest wrong = request;
+    wrong.token = 0;
+    Expect(!AskFromDock(window, wrong), L"a request without a token is turned down");
+    wrong = request;
+    wrong.side = 4;
+    Expect(!AskFromDock(window, wrong), L"and one for a side there is not");
+    wrong = request;
+    wrong.icon.right = wrong.icon.left;
+    Expect(!AskFromDock(window, wrong), L"and one for no icon");
+
+    const auto standIn = [] {
+        return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, tbf::kStandInClass, L"stand-in", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                               GetModuleHandleW(nullptr), nullptr);
+    };
+    const auto offer = [window](HWND who, DWORD token) {
+        return SendMessageW(window, tbf::kStandInMessage, reinterpret_cast<WPARAM>(who), token);
+    };
+    const auto gone = [](HWND who) {  // told to go, by a message that is posted
+        for (int i = 0; i < 1000 && IsWindow(who); ++i) {
+            MSG message;
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+            if (IsWindow(who)) Sleep(1);
+        }
+        return !IsWindow(who);
+    };
+    const HWND stranger = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+    const HWND first = standIn(), second = standIn();
+    Expect(offer(first, request.token) == 0, L"a window is not taken before the folder is open");
+    Expect(AskFromDock(window, request), L"a request from the Dock is taken");
+    AwaitOpen(window, true, L"open from the Dock");
+    Expect(offer(first, request.token + 1) == 0 && offer(stranger, request.token) == 0, L"nor for another opening, nor any window");
+    Expect(offer(first, request.token) == 1 && GetWindow(window, GW_OWNER) == first, L"then it is, and the panel is its");
+    Expect(offer(second, request.token) == 0, L"one is enough");
+    DestroyWindow(stranger);
+    switch (cycle % 5) {
+        case 0:  // the icon pressed again
+            offer(nullptr, request.token + 1);
+            Expect(Ask(window, tbf::Query::Open) == 1, L"a press meant for an earlier opening does nothing");
+            offer(nullptr, request.token);
+            break;
+        case 1:  // the shortcut started again, as a middle click does
+            ++request.token;
+            AskFromDock(window, request);
+            break;
+        case 2:  // its process ended
+            DestroyWindow(first);
+            Expect(IsWindow(window) && Ask(window, tbf::Query::Open) == 1, L"the panel outlives the window it was given to");
+            SendMessageW(window, WM_CLOSE, 0, 0);
+            break;
+        case 3:  // another folder's icon: it takes the place of this one
+            ++request.token;
+            wcscpy_s(request.appId, L"TaskbarFolders.Folder.windows");
+            AskFromDock(window, request);
+            Expect(gone(first), L"the window of the folder before goes");
+            AwaitOpen(window, true, L"another folder opens instead");
+            for (int i = 0; i < 1000 && !offer(second, request.token); ++i) Sleep(1);
+            Expect(GetWindow(window, GW_OWNER) == second, L"and has its own");
+            offer(nullptr, request.token);
+            break;
+        default: SendMessageW(window, WM_CLOSE, 0, 0);
+    }
+    AwaitOpen(window, false, L"closed");
+    Expect(gone(first), L"the window that stood in is told to go");
+    if (cycle % 5 == 3) Expect(gone(second), L"the other too");
+    if (IsWindow(second)) DestroyWindow(second);
+}
+
 // With the Ctrl key held, and no other.
 void WithControl(HWND window, WPARAM key) {
     const DWORD thread = GetWindowThreadProcessId(window, nullptr);
@@ -1768,6 +1878,11 @@ void OpenAndClose(HWND window, const Options& options, int cycle) {
         return;
     }
     if (options.pins) return AskForPins(window);
+    if (options.dock) {
+        OpenAndDock(window, cycle);
+        if (options.paced) HideNow(window);
+        return;
+    }
     if (options.follow) {
         OpenAndFollow(window, cycle);
         if (options.paced) HideNow(window);
@@ -1812,6 +1927,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
             options.nav ? L", with navigation" : L"", options.launch ? L", starting a program each time" : L"",
             options.pages    ? L", turning pages"
             : options.follow ? L", following the button"
+            : options.dock   ? L", from the Dock of RustyFiles"
             : options.reader ? L", changing things while a screen reader reads"
             : options.work   ? L", searching and changing things"
             : options.files  ? L", with files"
@@ -1843,7 +1959,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     // Heap size was measured to level off at about 2000 fast opens; anything less counts
     // the filling of caches as growth.
     const int warmUp = options.paced ? std::min(200, cycles)
-                       : options.nav || options.pages || options.pins || options.follow || options.work || options.files || options.marks
+                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.work || options.files || options.marks
                            ? std::min(600, cycles)
                                                       : std::min(2000, cycles);
     const int step = cycles >= 24 ? cycles / 24 : 1;
@@ -2037,6 +2153,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--pages") == 0) options.pages = true;
         else if (wcscmp(argv[i], L"--pins") == 0) options.pins = true;
         else if (wcscmp(argv[i], L"--follow") == 0) options.follow = true;
+        else if (wcscmp(argv[i], L"--dock") == 0) options.dock = true;
         else if (wcscmp(argv[i], L"--work") == 0) options.work = true;
         else if (wcscmp(argv[i], L"--files") == 0) options.files = true;
         else if (wcscmp(argv[i], L"--marks") == 0) options.marks = options.preview = true;  // with the same windows about

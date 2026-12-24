@@ -77,6 +77,11 @@ $runs = @(
     @('follow',          'TbfShell.dll',       120,  0,   @('--follow'),                   0, ''),
     @('still-follow',    'TbfShellTest_d.dll', 60,   0,   @('--follow'),                   0, ''),
     @('canary-follow',   'TbfShellTest_d.dll', 60,   0,   @('--follow'),                   12, 'blocks of one size'),
+    # Opened from the Dock of RustyFiles: on every side, in other colours each time, and owned meanwhile by a window
+    # that stands in for the folder and goes in every way there is.
+    @('dock',            'TbfShell.dll',       120,  0,   @('--dock'),                     0, ''),
+    @('debug-dock',      'TbfShellTest_d.dll', 60,   0,   @('--dock'),                     0, ''),
+    @('canary-dock',     'TbfShellTest_d.dll', 60,   0,   @('--dock'),                     17, 'blocks of one size'),
     # Looking for things in every folder, the question before everything is opened, and changing the folders:
     # renaming, moving by hand and by keys, removing and putting back. An opening of these draws the panel some
     # sixty times and waits for the screen each time, so they are fewer; the debug DLL counts our own blocks

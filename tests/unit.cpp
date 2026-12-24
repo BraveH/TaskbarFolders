@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 
+#include "../src/open/dockplace.h"
 #include "../src/open/patience.h"
 
 #include "../src/common/jumplayout.h"
@@ -214,6 +215,49 @@ void Anchors() {
           "a button on any of them is taken as it is");
     Check(on({0, 9000}, left, screen, 0, 518) && on({5, 300}, right, screen, 1872, 518), "or the bar's middle");
     Check(tbf::ButtonOn({0, 300}, left, screen, Side::Left, 44).right == 48, "as wide as an upright bar");
+}
+
+// What the Dock of RustyFiles says of itself: its windows' shapes, its settings and its look.
+void OnTheDock() {
+    using tbf::Side;
+    using tbf::dock::IconOn;
+    const auto same = [](const RECT& a, const RECT& b) { return EqualRect(&a, &b) != FALSE; };
+    const RECT island = {466, 1035, 1453, 1079};
+    Check(same(IconOn(island, {island}, {600, 1050}, Side::Bottom, 1), {578, 1035, 622, 1079}), "an icon within the glass: a button around the pointer");
+    Check(same(IconOn(island, {}, {-900, 9}, Side::Bottom, 1), {444, 1035, 488, 1079}), "a point off the island is brought to it");
+    // Icons that grow under the pointer: the one it is on, and its neighbour.
+    const RECT grown = {466, 1010, 1453, 1079};
+    const std::vector<RECT> parts = {{500, 1016, 550, 1035}, {560, 1010, 630, 1035}, {466, 1035, 1453, 1079}};
+    Check(same(IconOn(grown, parts, {612, 1050}, Side::Bottom, 1), {560, 1010, 630, 1079}), "an icon that stands out is taken whole");
+    const RECT upright = {1870, 300, 1914, 900};
+    Check(same(IconOn(upright, {upright}, {1890, 500}, Side::Right, 1.5f), {1870, 467, 1914, 533}), "on an upright Dock, at another scale");
+
+    const std::wstring settings = L"dock_enabled = true\r\ndock_bar_app_theme=true # so\ndock_maximized_backdrop = \"blur\"\n"
+                                  L"dock_backdrop_always = true\n[later]\ntheme = \"no\"\n";
+    Check(tbf::dock::Setting(settings, L"dock_maximized_backdrop") == L"blur" && tbf::dock::Setting(settings, L"dock_bar_app_theme") == L"true" &&
+              tbf::dock::Setting(settings, L"dock_bar").empty() && tbf::dock::Setting(settings, L"theme").empty(),
+          "a setting is read by its whole name, and only at the top");
+    tbf::json::Value theme;
+    const char* look = "{\"version\":1,\"theme\":\"light\",\"accent\":\"#29F7FF\",\"colors\":{\"card\":\"#102030\",\"text\":\"#FFFFFF80\"}}";
+    Check(tbf::json::Parse(look, std::strlen(look), theme, nullptr), "a look to read");
+    tbf::DockRequest request = {};
+    tbf::dock::Dress(request, false, L"", &theme);
+    Check(!request.light && request.body == 0x1C1C1E && request.ink == 0xFFFFFF && request.accent == tbf::kNoColour,
+          "the Dock goes by Windows, whatever the program's own theme");
+    tbf::dock::Dress(request, true, L"", nullptr);
+    Check(request.light && request.body == 0xF5F5F7 && request.ink == 0x1A1A1A, "light too");
+    tbf::dock::Dress(request, false, settings, &theme);
+    Check(request.light && request.body == 0x102030 && request.ink == 0x889098 && request.accent == 0x29F7FF,
+          "unless its bar is told to follow that; what lets something through is mixed");
+    tbf::dock::Dress(request, false, settings, nullptr);
+    Check(!request.light && request.body == 0x1C1C1E, "and there is one");
+    Check(tbf::dock::ColourOf(L"#12345", 0, 7) == 7 && tbf::dock::ColourOf(L"#12345G", 0, 7) == 7 && tbf::dock::ColourOf(L"red", 0, 7) == 7,
+          "no colour is no colour");
+
+    const tbf::Theme system = tbf::MakeTheme(false, false, nullptr), docked = tbf::DockTheme(system, false, 0x1C1C1E, 0xFFFFFF, tbf::kNoColour);
+    Check(docked.body == 0x1C1C1E && docked.accent == system.accent && docked.bar == system.bar && docked.edge != system.edge, "the Dock's shade, Windows' accent");
+    const tbf::Theme contrast = tbf::ContrastTheme(0, 0xFFFFFF, 0xFF, 0);
+    Check(tbf::DockTheme(contrast, true, 1, 2, 3) == contrast, "a contrast theme is the user's own");
 }
 
 float Tall(const tbf::Layout& layout) {  // with the callout under it
@@ -455,6 +499,7 @@ int main(int argc, char** argv) {
     Offsets();
     JumpPlaces();
     Anchors();
+    OnTheDock();
     Layouts();
     FolderChecks();
     std::printf(g_failed ? "%d check(s) failed\n" : "all checks passed\n", g_failed);
