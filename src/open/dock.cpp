@@ -169,6 +169,11 @@ std::vector<Island> Islands() {
     return islands;
 }
 
+std::wstring Program() {
+    const std::vector<Island> islands = Islands();
+    return islands.empty() ? std::wstring() : ProgramOf(islands.front().window);
+}
+
 bool RowOn(HMONITOR monitor, const std::vector<Island>& islands, Row& row) {
     MONITORINFO info = {sizeof(info)};
     if (!GetMonitorInfoW(monitor, &info)) return false;

@@ -24,6 +24,9 @@ constexpr wchar_t kSwitch[] = L"--run";
 constexpr wchar_t kOpen[] = L"open";
 constexpr wchar_t kRunAsAdmin[] = L"runas";
 constexpr wchar_t kShow[] = L"show";  // show the target in File Explorer
+// Last of all, after --run or --open-all: chosen in a folder that was opened from the Dock of RustyFiles, whose own file
+// manager is then to show what is a folder.
+constexpr wchar_t kFromDock[] = L"--from-dock";
 constexpr wchar_t kResolve[] = L"--resolve";
 constexpr wchar_t kTargetsFile[] = L"targets.tsv";  // what --resolve writes into the data directory
 // A change to the folders made in the panel (open\change.h): --edit, the data directory, what kind, the item,

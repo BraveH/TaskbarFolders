@@ -21,6 +21,9 @@ struct Island {
 };
 std::vector<Island> Islands();
 
+// The program that has the Dock, which is the file manager too. Empty if there is none.
+std::wstring Program();
+
 // The one with the pins on a screen, and how its icons stand.
 struct Row {
     Island island;

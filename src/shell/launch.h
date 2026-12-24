@@ -17,6 +17,7 @@ struct Request {
     std::wstring workingDir;
     Verb verb = Verb::Open;
     std::vector<std::wstring> command;
+    bool docked = false;  // in a folder opened from the Dock of RustyFiles
 };
 
 // `moduleDirectory` is where TbfOpen.exe is. A dry run only logs, for the tests.

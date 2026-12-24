@@ -302,6 +302,7 @@ void Panel::StartAll(const edit::Address& at) {
     launch::Request request;
     request.verb = launch::Verb::OpenAll;
     request.command = {run::kOpenAll, options_.dataDirectory, edit::Text(*config_, at)};
+    request.docked = docked_;
     launch::Post(std::move(request));
     Close(L"everything in it opened");
 }

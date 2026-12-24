@@ -9,7 +9,7 @@
 // It also starts what is chosen in the panel, so that explorer never calls the shell for that itself
 // (see common\run.h):
 //
-//   TbfOpen.exe --run <open|runas|show> <target> <arguments> <working directory>
+//   TbfOpen.exe --run <open|runas|show> <target> <arguments> <working directory> [--from-dock]
 //
 // And it asks what the taskbar files each program and shortcut of the folders under, so that the panel
 // can tell which windows are theirs:  TbfOpen.exe --resolve <data directory>
@@ -73,8 +73,60 @@ std::wstring LinkTarget(const std::wstring& path) {
     return target;
 }
 
+bool g_fromDock;  // of RustyFiles: folders are shown by that then, not by File Explorer
+
+// Has the RustyFiles whose Dock is there show a folder, or a file in its folder: as the Dock itself does it.
+bool ShowInRustyFiles(const std::wstring& what) {
+    const std::wstring program = tbf::dock::Program();
+    if (program.empty()) return false;
+    std::wstring line = L"\"" + program + L"\"";
+    tbf::run::Append(line, what);
+    STARTUPINFOW startup = {sizeof(startup)};
+    PROCESS_INFORMATION process = {};
+    if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+        tbf::Log(L"launch: could not start %s (%lu)", program.c_str(), GetLastError());
+        return false;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
+// What RustyFiles is to be given for a folder: its path, or the name of one of the two others that it can show. Nothing if
+// `target` is not a folder, or not one that leads there.
+std::wstring FolderIn(const std::wstring& target) {
+    const auto directory = [](const std::wstring& path) {
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+    };
+    PIDLIST_ABSOLUTE item = nullptr;
+    if (target.size() > 4 && _wcsicmp(target.c_str() + target.size() - 4, L".lnk") == 0) {
+        Microsoft::WRL::ComPtr<IShellLinkW> link;
+        Microsoft::WRL::ComPtr<IPersistFile> file;
+        if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link.As(&file)) ||
+            FAILED(file->Load(target.c_str(), STGM_READ)) || link->GetIDList(&item) != S_OK)
+            return std::wstring();
+    } else if (_wcsnicmp(target.c_str(), L"shell:", 6) == 0 || target.compare(0, 2, L"::") == 0) {
+        if (FAILED(SHParseDisplayName(target.c_str(), nullptr, &item, 0, nullptr))) return std::wstring();
+    } else {
+        return directory(target) ? target : std::wstring();
+    }
+    std::wstring found;
+    PWSTR path = nullptr;
+    if (SUCCEEDED(SHGetNameFromIDList(item, SIGDN_FILESYSPATH, &path)) && directory(path)) found = path;
+    CoTaskMemFree(path);
+    for (const auto& [known, name] : {std::pair(FOLDERID_RecycleBinFolder, L"shell:RecycleBinFolder"), std::pair(FOLDERID_ComputerFolder, L"shell:MyComputerFolder")}) {
+        PIDLIST_ABSOLUTE place = nullptr;
+        if (found.empty() && SUCCEEDED(SHGetKnownFolderIDList(known, 0, nullptr, &place)) && ILIsEqual(item, place)) found = name;
+        ILFree(place);
+    }
+    ILFree(item);
+    return found;
+}
+
 void ShowInExplorer(const std::wstring& path) {
     const std::wstring target = LinkTarget(path);
+    if (g_fromDock && ShowInRustyFiles(L"/select," + target)) return;
     PIDLIST_ABSOLUTE item = nullptr;
     HRESULT hr = SHParseDisplayName(target.c_str(), nullptr, &item, 0, nullptr);
     if (SUCCEEDED(hr)) hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
@@ -86,6 +138,8 @@ void Start(const wchar_t* verb, const std::wstring& target, const std::wstring& 
            const std::wstring& workingDir) {
     AllowSetForegroundWindow(ASFW_ANY);  // hand on the foreground we were given
     if (wcscmp(verb, tbf::run::kShow) == 0) return ShowInExplorer(target);
+    if (g_fromDock && arguments.empty())
+        if (const std::wstring folder = FolderIn(target); !folder.empty() && ShowInRustyFiles(folder)) return;
     const std::wstring directory = workingDir.empty() ? DirectoryOf(target) : workingDir;
     SHELLEXECUTEINFOW info = {sizeof(info)};
     info.fMask = SEE_MASK_NOASYNC;  // we end as soon as this returns
@@ -370,6 +424,10 @@ void Follow(HWND panel, WPARAM token, const std::wstring& appId, POINT at) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int count = 0;
     wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (arguments && count > 4 && wcscmp(arguments[count - 1], tbf::run::kFromDock) == 0) {
+        g_fromDock = true;
+        --count;
+    }
     if (arguments && count == 6 && wcscmp(arguments[1], tbf::run::kSwitch) == 0) {
         // Something chosen in the panel: start it and end.
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;

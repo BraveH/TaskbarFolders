@@ -57,6 +57,7 @@ void Run(const Request& request) {
         line = L"\"" + std::wstring(g_helper) + L"\"";
         for (const std::wstring& argument : request.command) run::Append(line, argument);
     }
+    if (request.docked) run::Append(line, run::kFromDock);
     STARTUPINFOW startup = {sizeof(startup)};
     startup.dwFlags = STARTF_FORCEOFFFEEDBACK;  // what it starts shows the busy pointer itself
     PROCESS_INFORMATION process = {};

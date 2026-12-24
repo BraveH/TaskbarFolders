@@ -1160,7 +1160,7 @@ void Panel::Activate(int index, bool keyboard, launch::Verb verb) {
     if (verb == launch::Verb::Open && item.runAsAdmin) verb = launch::Verb::RunAsAdmin;
     Log(L"panel: chose \"%s\"", item.name.c_str());
     AllowSetForegroundWindow(ASFW_ANY);  // while we still have the foreground to give
-    launch::Post({item.target, item.args, item.workingDir, verb});
+    launch::Post({item.target, item.args, item.workingDir, verb, {}, docked_});
     Close(L"item chosen");
 }
 
@@ -1315,7 +1315,7 @@ void Panel::Menu(int index, POINT screen) {
         }
     }
     if (all) entry(kMenuOpenAll, unasked ? L"Open everything in it" : L"Open everything in it\x2026");
-    if (!directory.empty()) entry(kMenuExplore, L"Open in File Explorer");
+    if (!directory.empty()) entry(kMenuExplore, docked_ ? L"Open in RustyFiles" : L"Open in File Explorer");
     if (editable) {
         line();
         entry(kMenuRename, L"Rename");
@@ -1343,7 +1343,7 @@ void Panel::Menu(int index, POINT screen) {
         case kMenuRunAsAdmin: Activate(index, false, launch::Verb::RunAsAdmin); break;
         case kMenuShow:
             AllowSetForegroundWindow(ASFW_ANY);
-            launch::Post({item.target, L"", L"", launch::Verb::ShowInExplorer});
+            launch::Post({item.target, L"", L"", launch::Verb::ShowInExplorer, {}, docked_});
             Close(L"location shown");
             break;
         case kMenuEdit:
@@ -1354,8 +1354,8 @@ void Panel::Menu(int index, POINT screen) {
         case kMenuOpenAll: OpenAll(at, source ? index : kNothing); break;
         case kMenuExplore:
             AllowSetForegroundWindow(ASFW_ANY);
-            launch::Post({directory, L"", L"", launch::Verb::Open});
-            Close(L"opened in File Explorer");
+            launch::Post({directory, L"", L"", launch::Verb::Open, {}, docked_});
+            Close(L"opened in the file manager");
             break;
         case kMenuRename: StartRename(index); break;
         case kMenuRemove: Remove(index); break;
