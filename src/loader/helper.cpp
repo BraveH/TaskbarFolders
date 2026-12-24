@@ -1,6 +1,7 @@
 #include "helper.h"
 
 #include <dwmapi.h>
+#include <imm.h>
 #include <propkey.h>
 #include <propvarutil.h>
 #include <shellapi.h>
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <set>
+#include <thread>
 #include <vector>
 
 #include "../common/inject.h"
@@ -23,17 +25,21 @@ namespace {
 
 constexpr UINT_PTR kLookTimer = 1, kPointerTimer = 2;
 constexpr UINT kLookMs = 2000;
-constexpr UINT kStandInTurn = WM_APP + 5;  // to one of our windows from itself: hide, if it is not the one to be seen
+constexpr UINT kOwnerTaken = WM_APP + 5;  // to the helper from itself: whether the panel has taken the window; and of which opening
 constexpr ULONGLONG kPatience = 3 * 60 * 1000;  // for a Dock that is not there yet, or not any more
 constexpr ULONGLONG kStillTheSame = 10 * 1000;  // so long the Dock may take to do something about a click
 constexpr ULONGLONG kSlowStart = 3 * 1000;      // and mostly takes less than this
 constexpr ULONGLONG kJustNow = 250;
 constexpr ULONGLONG kAsking = 450;              // so long after the pointer has come to rest the Dock may still show a card
-constexpr ULONGLONG kForgotten = 350;           // and so long after one of our windows has gone it does not ask for that one
+constexpr ULONGLONG kLeaving = 700;             // or after it has left the icon, or a press on it, as the Dock lays itself out anew
+constexpr ULONGLONG kTelling = 120;             // so often it is told to look at the windows again while they take turns
+constexpr ULONGLONG kForgotten = 500;           // and so long after that it does not know one that had gone by then
+constexpr UINT kTurn = 30;                      // for one of them: less than the Dock waits before it shows a card
+constexpr size_t kSpare = 16;                   // so many of them come and go in that time
 
 struct Standing {  // one of a folder's windows
     HWND window;
-    ULONGLONG gone;  // when it was hidden
+    ULONGLONG told;  // when the Dock was first told to look again after it had gone; 0 if it has not been
 };
 
 struct Known {  // a folder
@@ -46,8 +52,14 @@ struct Known {  // a folder
     size_t shown = 0;
     HWND owner = nullptr;       // the one the panel has, while the folder is open
     bool open = false;
+    bool taken = false;         // and the panel has it by now
     DWORD token = 0;            // of that opening
+    ULONGLONG asked = 0;        // when the panel was asked to open it; 0 once it has
     ULONGLONG closed = 0;       // when it was
+    bool under = false;         // the pointer is at its icon
+    ULONGLONG until = 0;        // its windows take turns, wherever the pointer is
+    ULONGLONG told = 0;         // when the Dock was last told of them
+    ULONGLONG turned = 0;       // and when one last took over from another
     bool opening = false;       // what the last click seen to was for: else to close it
     std::vector<ULONGLONG> seen;  // the clicks seen to that the Dock has not come with yet
     ULONGLONG came = 0;         // when it last did
@@ -75,6 +87,7 @@ unsigned long long g_stamp;    // of what the pins were read from
 bool g_own, g_agreed;          // the Dock's list is its own; it has been seen to be laid out as worked out
 int g_unheard, g_wrong;        // clicks seen to that the Dock never came with, and those it came with for another, in a row
 ULONGLONG g_lastDock, g_pressedAt;
+Microsoft::WRL::ComPtr<ITaskbarList> g_taskbar;
 bool g_watching;               // where the pointer is
 constexpr int kMostWrong = 2;  // more, and the Dock is not laid out as worked out
 HWND g_before;                 // what was in front when the Dock was pressed, which takes the keyboard from nobody
@@ -101,11 +114,14 @@ void PutAway(const Known& folder) {
     PostMessageW(g_panel, kStandInMessage, 0, folder.token);  // which tells us when it has
 }
 
+// The panel answers once it has opened the folder. That is not waited for here: windows are to take turns meanwhile.
 void AskFor(const DockRequest& request) {
-    COPYDATASTRUCT message = {kDockRequest, sizeof(request), const_cast<DockRequest*>(&request)};
-    DWORD_PTR taken = 0;
     AllowSetForegroundWindow(PanelProcess());
-    SendMessageTimeoutW(g_panel, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&message), SMTO_ABORTIFHUNG, 1000, &taken);
+    std::thread([panel = g_panel, asked = request]() mutable {
+        COPYDATASTRUCT message = {kDockRequest, sizeof(asked), &asked};
+        DWORD_PTR taken = 0;
+        SendMessageTimeoutW(panel, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&message), SMTO_ABORTIFHUNG, 1000, &taken);
+    }).detach();
 }
 
 // The Dock comes with a click on this folder. Whether it has been seen to; and if not, whether it was where the icon was
@@ -182,27 +198,114 @@ void Clicked(Known& folder) {
 
 HWND Shown(const Known& folder) { return folder.windows.empty() ? nullptr : folder.windows[folder.shown].window; }
 
+// Only those that matter: with a program in the way that looks at each such call, all of them take a while.
 void Stand(const Known& folder, HWND after) {
-    for (const Standing& one : folder.windows)
-        SetWindowPos(one.window, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    for (const HWND window : {Shown(folder), folder.owner == Shown(folder) ? nullptr : folder.owner})
+        if (window) SetWindowPos(window, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+bool Identify(HWND window, const std::wstring& identity) {
+    Microsoft::WRL::ComPtr<IPropertyStore> store;
+    PROPVARIANT id;
+    if (FAILED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&store))) || FAILED(InitPropVariantFromString(identity.c_str(), &id))) return false;
+    const HRESULT set = store->SetValue(PKEY_AppUserModel_ID, id);
+    PropVariantClear(&id);
+    return SUCCEEDED(set);
+}
+
+// Explorer's own taskbar, should it be there too, and Alt+Tab are not to show what is no program.
+void KeepOffLists(HWND window) {
+    if (!g_taskbar && (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_taskbar))) || FAILED(g_taskbar->HrInit())))
+        g_taskbar = nullptr;
+    if (g_taskbar) g_taskbar->DeleteTab(window);
+}
+
+void Drop(Known& folder) {
+    const std::vector<Standing> windows = std::move(folder.windows);
+    folder.windows.clear();
+    folder.owner = nullptr;
+    folder.shown = 0;
+    folder.open = false;
+    for (const Standing& one : windows) DestroyWindow(one.window);
+}
+
+// One more window for a folder, hidden as yet.
+bool Make(Known& folder) {
+    // Of no size: there is nothing to see. It has a name, without which the Dock takes it for nothing. And it is disabled, as a
+    // window with a question open is: Windows does not bring it forward by itself, when a program closes and it is the next.
+    RECT at = g_rows.empty() ? RECT() : g_rows.front().island.at;
+    if (folder.open) GetWindowRect(g_panel, &at);
+    const HWND window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, kStandInClass, folder.name.c_str(), WS_POPUP | WS_DISABLED, at.left, at.top,
+                                        0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!window) return false;
+    if (!Identify(window, folder.identity)) return DestroyWindow(window), false;
+    KeepOffLists(window);
+    folder.windows.push_back({window, 0});
+    return true;
+}
+
+// Shows or hides a window without a word to anyone.
+void Quietly(HWND window, bool shown) {
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    SetWindowLongPtrW(window, GWL_STYLE, shown ? style | WS_VISIBLE : style & ~static_cast<LONG_PTR>(WS_VISIBLE));
+}
+
+// A program's icon on the Dock shows a card with a picture of each of its windows, 80 ms after the pointer has come to it, or
+// 200 ms if there is another's card. A folder has none to show. The Dock looks once more, before the card is there, whether the
+// windows are still those it knew as the pointer came, and lets it be if not one is: so for that moment those of a folder take
+// turns, and none has another before it is forgotten. There always is one, and the mark stays. It asks for a card once more as
+// the pointer leaves an icon that was clicked: it is drawn anew, and is then taken to have the pointer on it.
+//
+// Nothing is said of it when one takes over from another: for that the Dock would look at all windows there are, which keeps it
+// busy just when it has a click to see to. It is told so now and then, and one comes back only after that.
+void TakeTurns(Known& folder, bool make = true) {
+    const ULONGLONG now = GetTickCount64();
+    const size_t before = folder.shown;
+    size_t next = 0;
+    while (next < folder.windows.size() && (next == before || !folder.windows[next].told || now - folder.windows[next].told < kForgotten)) ++next;
+    if (next == folder.windows.size() && (!make || !Make(folder))) return;
+    folder.shown = next;
+    Quietly(folder.windows[next].window, true);
+    Quietly(folder.windows[before].window, false);
+    folder.windows[before].told = 0;
+#ifdef TBF_TEST
+    if (now - folder.turned > 80 && now - folder.turned < 900) Log(L"helper: LATE for %s, %llu ms since the last turn", folder.name.c_str(), now - folder.turned);
+#endif
+    folder.turned = now;
+    if (now - folder.told < kTelling) return;
+    folder.told = now;
+    for (Standing& one : folder.windows)
+        if (!one.told) one.told = now;
+    folder.windows[next].told = 0;
+    NotifyWinEvent(EVENT_OBJECT_SHOW, folder.windows[next].window, OBJID_WINDOW, CHILDID_SELF);
+}
+
+// The timer is the last to be heard: what comes with a click keeps it from it for as long as a card takes.
+bool Due(const Known& folder) {
+    const ULONGLONG now = GetTickCount64();
+    return now < folder.until && now - folder.turned >= kTurn && Shown(folder);
 }
 
 LRESULT CALLBACK StandIn(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
         case kStandInOver:
             if (Known* const folder = Folder(window)) {
+                Stand(*folder, HWND_BOTTOM);
                 folder->open = false;
                 folder->owner = nullptr;
                 folder->closed = GetTickCount64();
-                Stand(*folder, HWND_BOTTOM);
                 PostMessageW(g_window, WM_TIMER, 0, 0);
             }
             return 0;
-        case WM_SHOWWINDOW:  // the Dock may still know one that has had its turn, and brings that forward
-            if (Known* const folder = Folder(window); folder && wParam && window != Shown(*folder)) PostMessageW(window, kStandInTurn, 0, 0);
-            break;
-        case kStandInTurn:
-            if (const Known* const folder = Folder(window); folder && window != Shown(*folder)) ShowWindow(window, SW_HIDE);
+        case WM_WINDOWPOSCHANGED:  // the Dock may still know one that has had its turn, and shows that to bring it forward
+            if (Known* const folder = Folder(window); folder && window != Shown(*folder) && IsWindowVisible(window)) {
+                Quietly(window, false);
+                for (Standing& one : folder->windows)
+                    if (one.window == window) one.told = 0;
+            }
+            return 0;
+        case WM_ACTIVATEAPP:  // to each of them
+            if (Known* const folder = Folder(window); folder && Due(*folder)) TakeTurns(*folder, false);
             return 0;
         case WM_CLOSE:  // "Close" on the icon's menu; there is nothing to close of a folder that is not open
             if (const Known* const folder = Folder(window); folder && folder->open) PutAway(*folder);
@@ -229,46 +332,6 @@ LRESULT CALLBACK Refuse(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
 }
 
-bool Identify(HWND window, const std::wstring& identity) {
-    Microsoft::WRL::ComPtr<IPropertyStore> store;
-    PROPVARIANT id;
-    if (FAILED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&store))) || FAILED(InitPropVariantFromString(identity.c_str(), &id))) return false;
-    const HRESULT set = store->SetValue(PKEY_AppUserModel_ID, id);
-    PropVariantClear(&id);
-    return SUCCEEDED(set);
-}
-
-// Explorer's own taskbar, should it be there too, and Alt+Tab are not to show what is no program.
-void KeepOffLists(HWND window) {
-    Microsoft::WRL::ComPtr<ITaskbarList> taskbar;
-    if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&taskbar))) && SUCCEEDED(taskbar->HrInit()))
-        taskbar->DeleteTab(window);
-}
-
-void Drop(Known& folder) {
-    const std::vector<Standing> windows = std::move(folder.windows);
-    folder.windows.clear();
-    folder.owner = nullptr;
-    folder.shown = 0;
-    folder.open = false;
-    for (const Standing& one : windows) DestroyWindow(one.window);
-}
-
-// One more window for a folder, hidden as yet.
-bool Make(Known& folder) {
-    // Of no size: there is nothing to see. It has a name, without which the Dock takes it for nothing. And it is disabled, as a
-    // window with a question open is: Windows does not bring it forward by itself, when a program closes and it is the next.
-    RECT at = g_rows.empty() ? RECT() : g_rows.front().island.at;
-    if (folder.open) GetWindowRect(g_panel, &at);
-    const HWND window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE | (folder.open ? WS_EX_TOPMOST : 0), kStandInClass, folder.name.c_str(),
-                                        WS_POPUP | WS_DISABLED, at.left, at.top, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-    if (!window) return false;
-    if (!Identify(window, folder.identity)) return DestroyWindow(window), false;
-    KeepOffLists(window);
-    folder.windows.push_back({window, 0});
-    return true;
-}
-
 // On another of Windows' desktops than the one in view, which its windows belong to one of.
 bool Elsewhere(HWND window) {
     DWORD cloaked = 0;
@@ -285,29 +348,16 @@ void Arrange() {
             Stand(folder, HWND_BOTTOM);
             ShowWindow(Shown(folder), SW_SHOWNA);
         }
-        for (const Standing& one : folder.windows)
-            if (one.window != Shown(folder) && IsWindowVisible(one.window)) ShowWindow(one.window, SW_HIDE);
+        for (Standing& one : folder.windows)
+            if (one.window != Shown(folder) && IsWindowVisible(one.window)) {
+                ShowWindow(one.window, SW_HIDE);
+                one.told = 0;
+            }
         any = any || Shown(folder);
     }
     if (any && !g_watching) SetTimer(g_window, kPointerTimer, USER_TIMER_MINIMUM, nullptr);
     if (!any && g_watching) KillTimer(g_window, kPointerTimer);
     g_watching = any;
-}
-
-// A program's icon on the Dock shows a card with a picture of each of its windows, 80 ms after the pointer has come to it, or
-// 200 ms if there is another's card. A folder has none to show. The Dock looks once more, before the card is there, whether the
-// windows are still those it knew as the pointer came, and lets it be if not one is: so for that moment those of a folder take
-// turns, and none has another before it is forgotten. There always is one, and the mark stays.
-void TakeTurns(Known& folder) {
-    const ULONGLONG now = GetTickCount64();
-    const size_t before = folder.shown;
-    size_t next = 0;
-    while (next < folder.windows.size() && (next == before || now - folder.windows[next].gone < kForgotten)) ++next;
-    if (next == folder.windows.size() && !Make(folder)) return;
-    folder.shown = next;
-    ShowWindow(folder.windows[next].window, SW_SHOWNA);
-    ShowWindow(folder.windows[before].window, SW_HIDE);
-    folder.windows[before].gone = now;
 }
 
 // Where the pointer is. Nobody tells of it but by a message for every bit of its way: so it is looked for, often while it is
@@ -321,19 +371,26 @@ void Watch() {
     if (at.x != last.x || at.y != last.y) moved = now;
     last = at;
     bool near_ = false;
+    for (Known& folder : g_folders) {
+        bool under = false;
+        for (const dock::Row& row : g_rows) {
+            RECT icon = {};
+            if (!PtInRect(&row.island.whole, at)) continue;
+            const bool known = row.plain && dock::PinOn(row.island.whole, row.island.at, row.beside, folder.place, row.unit, row.side, icon);
+            under = under || !known || dock::Near(icon, row.island.whole, at, row.side);
+        }
+        if (folder.under && !under) folder.until = (std::max)(folder.until, now + kLeaving);
+        folder.under = under;
+        const bool turns = now < folder.until || (under && now - moved <= kAsking);
+        if (turns && Shown(folder)) TakeTurns(folder);
+        near_ = near_ || turns;
+    }
     for (const dock::Row& row : g_rows) {
         RECT around = row.island.whole;
         InflateRect(&around, 300, 300);
         near_ = near_ || PtInRect(&around, at);
-        if (!PtInRect(&row.island.whole, at) || now - moved > kAsking) continue;
-        for (Known& folder : g_folders) {
-            RECT icon = {};
-            if (!Shown(folder)) continue;
-            const bool known = row.plain && dock::PinOn(row.island.whole, row.island.at, row.beside, folder.place, row.unit, row.side, icon);
-            if (!known || dock::Near(icon, row.island.whole, at, row.side)) TakeTurns(folder);
-        }
     }
-    const UINT next = near_ || now - moved < 1000 ? 40 : now - moved < 30000 ? 120 : 400;
+    const UINT next = near_ || now - moved < 1000 ? kTurn : now - moved < 30000 ? 120 : 200;
     SetTimer(g_window, kPointerTimer, next, nullptr);
 }
 
@@ -343,21 +400,32 @@ void Opened(LPARAM number, DWORD token) {
     if (!folder) return;
     if (Shown(*folder) && Elsewhere(Shown(*folder))) Drop(*folder);
     folder->open = true;
+    folder->taken = false;
     folder->token = token;
+    folder->asked = 0;
     if (!Shown(*folder) && !Make(*folder)) {
         folder->open = false;
         return;
     }
-    Stand(*folder, HWND_TOPMOST);  // as the panel is, which would otherwise go down among the other windows with its owner
     folder->owner = Shown(*folder);
-    DWORD_PTR taken = 0;
-    SendMessageTimeoutW(g_panel, kStandInMessage, reinterpret_cast<WPARAM>(folder->owner), token, SMTO_ABORTIFHUNG, 1000, &taken);
-    if (taken == 1) {
-        ShowWindow(folder->owner, SW_SHOWNA);
+    Stand(*folder, HWND_TOPMOST);  // as the panel is, which would otherwise go down among the other windows with its owner
+    std::thread([panel = g_panel, helper = g_window, owner = folder->owner, token] {
+        DWORD_PTR taken = 0;
+        SendMessageTimeoutW(panel, kStandInMessage, reinterpret_cast<WPARAM>(owner), token, SMTO_ABORTIFHUNG, 1000, &taken);
+        PostMessageW(helper, kOwnerTaken, taken == 1, token);
+    }).detach();
+}
+
+void Taken(bool taken, DWORD token) {
+    const auto folder = std::find_if(g_folders.begin(), g_folders.end(), [token](const Known& one) { return one.open && !one.taken && one.token == token; });
+    if (folder == g_folders.end()) return;
+    folder->taken = taken;
+    if (taken) {
+        ShowWindow(Shown(*folder), SW_SHOWNA);
     } else {  // closed again by then
+        Stand(*folder, HWND_BOTTOM);
         folder->open = false;
         folder->owner = nullptr;
-        Stand(*folder, HWND_BOTTOM);
     }
     Arrange();
 }
@@ -436,7 +504,10 @@ void Look() {
     FindPanel();
     ReadFolders();
     for (Known& folder : g_folders)  // the panel lets go of us before it says so; and Explorer may have ended
-        if (folder.open && GetWindow(g_panel, GW_OWNER) != folder.owner) folder.open = false;
+        if (folder.open && folder.taken && GetWindow(g_panel, GW_OWNER) != folder.owner) folder.open = false;
+    // One takes long enough to make that they are better there before they are needed.
+    for (Known& folder : g_folders)
+        for (int more = 0; more < 4 && Shown(folder) && folder.windows.size() < kSpare && Make(folder); ++more) {}
     Arrange();
     if (GetTickCount64() - g_lastDock > kPatience) DestroyWindow(g_window);
 }
@@ -477,7 +548,7 @@ void Pressed(HWND window) {
     ReadFolders();
     bool own = false;
     const std::vector<std::wstring> pins = dock::PinsOf(row, own);
-    for (const Known& folder : g_folders) {
+    for (Known& folder : g_folders) {
         const int place = dock::PlaceIn(pins, folder.appId);
 #ifdef TBF_TEST
         Log(L"helper: %s is pin %d, surely %d, plain %d, own %d, icons %d", folder.name.c_str(), place, dock::Surely(row, place, press.at), row.plain, own, row.icons);
@@ -488,6 +559,7 @@ void Pressed(HWND window) {
         press.when = GetTickCount64();
         press.number = folder.number;
         press.slack = std::lround(4 * row.unit);
+        folder.until = press.when + kLeaving;
         press.wasOpen = folder.open || press.when - folder.closed < kJustNow;
         dock::Ask(row, folder.appId, press.request);
         g_last = press;
@@ -507,10 +579,12 @@ void Released() {
 #endif
     if (!folder || Held() || (std::max)(std::abs(at.x - press.at.x), std::abs(at.y - press.at.y)) > press.slack) return;
     const ULONGLONG now = GetTickCount64();
-    folder->opening = !press.wasOpen;
+    const bool coming = folder->asked && now - folder->asked < kSlowStart;  // on its way: asked once more, the panel closes it again
+    folder->opening = !press.wasOpen && !coming;
     folder->seen.push_back(now);
-    if (press.wasOpen) PutAway(*folder);  // unless the press has closed it by itself
-    else AskFor(press.request);
+    if (press.wasOpen) return PutAway(*folder);  // unless the press has closed it by itself
+    folder->asked = coming ? 0 : now;
+    AskFor(press.request);
 }
 
 void CALLBACK Captured(HWINEVENTHOOK, DWORD event, HWND window, LONG, LONG, DWORD, DWORD) {
@@ -531,6 +605,7 @@ LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             }
             return 0;
         case kFolderOpened: Opened(lParam, static_cast<DWORD>(wParam)); return 0;
+        case kOwnerTaken: Taken(wParam != 0, static_cast<DWORD>(lParam)); return 0;
         case kClickTaken: {
             Known* const folder = Folder(lParam);
             return folder && SeenTo(*folder);
@@ -567,18 +642,25 @@ int Run(const std::wstring& data, DWORD host) {
     g_host = host;
     LogOpen(data);
     g_lastDock = GetTickCount64();
+    ImmDisableIME(0);  // nobody writes in our windows, and to make one ready for it as the Dock brings it forward takes 100 ms
     MakeWindow(kStandInClass, StandIn, nullptr);
     g_window = MakeWindow(kHelperClass, Procedure, HWND_MESSAGE);
     const HHOOK hook = SetWindowsHookExW(WH_CBT, Refuse, nullptr, GetCurrentThreadId());
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);  // it does little, and that in time
     if (g_window) {
         SetCoalescableTimer(g_window, kLookTimer, kLookMs, nullptr, 500);
         Look();
         MSG message;
-        while (GetMessageW(&message, nullptr, 0, 0) > 0) DispatchMessageW(&message);
+        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            DispatchMessageW(&message);
+            for (Known& folder : g_folders)
+                if (Due(folder)) TakeTurns(folder);
+        }
     }
     if (g_hook) UnhookWinEvent(g_hook);
     for (Known& folder : g_folders) Drop(folder);
     if (hook) UnhookWindowsHookEx(hook);
+    g_taskbar = nullptr;
     CoUninitialize();
     return 0;
 }
