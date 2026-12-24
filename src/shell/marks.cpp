@@ -196,6 +196,8 @@ bool Marks::Tick() {
         for (const HWND bar : up)  // while it was away nobody could say where its buttons are
             if (std::find(up_.begin(), up_.end(), bar) == up_.end()) ask_ = true;
         up_ = std::move(up);
+        // The look may have been read for the panel too. Once more after it has changed: that takes a theme a moment.
+        if (ticks_ % 5 == 0 && !(Now() == mark_)) look_ = changed_ = ask_ = true;
         // One at a time, not in a row, and after one that got no answer not for a while.
         bool failed = false;
         const bool asking = launch::FindingSpots(&failed);
@@ -208,7 +210,6 @@ bool Marks::Tick() {
             ask_ = false;
             askAgain_ = now + kBetweenMs;
             if (look::Styled()) look::Ask();  // another theme may have been chosen since
-            if (!(Now() == mark_)) look_ = changed_ = true;
             launch::Request request;
             request.verb = launch::Verb::Spots;
             request.command = {run::kFindSpots, std::to_wstring(reinterpret_cast<INT_PTR>(panel_)), std::to_wstring(++token_)};

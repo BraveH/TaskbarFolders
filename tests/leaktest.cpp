@@ -2019,19 +2019,24 @@ int ReadPanel(HWND window) {
 
 // The two styled taskbars by turns, read at every opening; and what was read is what is there.
 void OpenOnStyled(HWND window, int cycle) {
-    const auto look = reinterpret_cast<void (*)(unsigned long*, unsigned long*, unsigned long*, float*, float*, float*, float*, float*)>(
+    const auto look = reinterpret_cast<void (*)(unsigned long*, unsigned long*, unsigned long*, float*, float*, float*, float*, float*, long*)>(
         GetProcAddress(reinterpret_cast<HMODULE>(GetWindowLongPtrW(window, GWLP_HINSTANCE)), "TbfTestLook"));
     if (!look) return Expect(false, L"only the test DLL can tell what it has read");
     SetPropW(g_tray, L"TaskbarFolders.TestFrame", g_trayFrames[cycle % 2]);
+    static long before = 0;
+    long looked = 0;
     Toggle(window, true);
     unsigned long body = 0, line = 0, mark = 0;
     float corner = 0, plate = 0, wide = 0, tall = 0, down = 0;
-    look(&body, &line, &mark, &corner, &plate, &wide, &tall, &down);
-    const bool right = cycle % 2 ? body >> 24 == 0xFF && line == 0x30FFFFFF && mark == 0xFF8BE9FD && corner == 16 && plate == 0 && wide == 6 && tall == 3
+    look(&body, &line, &mark, &corner, &plate, &wide, &tall, &down, &looked);
+    const bool right = cycle % 2 ? body >> 24 == 0xC0 && line == 0x30FFFFFF && mark == 0xFF8BE9FD && corner == 16 && plate == 0 && wide == 6 && tall == 3
                                  : body == 0xFF302D47 && line == 0x40FF8000 && mark == 0xFFEBBCBA && corner == 7 && plate == 6 && wide == 10 && tall == 4 && down == 18;
     if (!right)
         wprintf(L"  %d: body %08lX line %08lX mark %08lX corner %g plate %g mark %g x %g at %g\n", cycle % 2, body, line, mark, corner, plate, wide, tall, down);
     Expect(right, L"what was read of the taskbar's look is what it is");
+    // Of the second the colour alone does not say what it looks like: two rows of its pixels are looked at, every time.
+    Expect(looked - before == cycle % 2, L"the pixels are looked at where the taskbar is see-through, and only there");
+    before = looked;
     Sleep(30);
     Toggle(window, false);
 }

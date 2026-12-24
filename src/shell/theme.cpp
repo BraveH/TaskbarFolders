@@ -109,6 +109,10 @@ Theme DockTheme(const Theme& system, bool light, UINT32 body, UINT32 ink, UINT32
     return theme;
 }
 
+UINT32 Told(const Look& look, const Theme& system) {
+    return look.body ? Mix(system.body, look.body & 0xFFFFFF, (look.body >> 24) / 255.0f) : kNoColour;
+}
+
 Theme StyledTheme(const Theme& system, const Look& look, UINT32 body) {
     if (!look.styled || system.line >= 1.0f) return system;
     Theme theme = system;
@@ -136,7 +140,7 @@ Theme StyledTheme(const Theme& system, const Look& look, UINT32 body) {
     } else {
         theme.edge = Mix(theme.body, theme.ink, theme.line);
     }
-    if (look.mark.colour != kNoColour) theme.mark = Mix(theme.body, look.mark.colour, (look.mark.colour >> 24) / 255.0f);
+    if (look.mark.colour != kNoColour && look.mark.colour != system.bar) theme.mark = Mix(theme.body, look.mark.colour, (look.mark.colour >> 24) / 255.0f);
     if (look.corner >= 0) theme.corner = (std::max)(1.0f, (std::min)(look.corner, 20.0f));
     // As a button's plate, on something twice its size: 4 is Windows' own there and 9 here, and a round button's is 20.
     if (look.plate >= 0) theme.wash = (std::min)(look.plate <= 4.0f ? look.plate * 2.25f : 9.0f + (look.plate - 4.0f) * 0.69f, 20.0f);

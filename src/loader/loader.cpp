@@ -12,6 +12,7 @@
 //   TbfLoader.exe --close <directory>  close the programs installed there (Setup and uninstall)
 //   TbfLoader.exe --refresh-offsets    work out where things are in this Windows build's taskbar,
 //                                      and in the DLL behind its right-click list
+//   TbfLoader.exe --refresh-look       work out where the taskbar's elements are, for the look of a styled one
 //   TbfLoader.exe --dock       beside the Dock of RustyFiles, for as long as that is there (helper.h)
 //   TbfLoader.exe --make-offsets <Taskbar.dll> <directory>   the first into a directory, for testing
 //   TbfLoader.exe --make-jump <broker DLL> <directory>       the second, the same way

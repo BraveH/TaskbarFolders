@@ -75,6 +75,9 @@ Look LookAfter(const Look& before, Look now);
 // A look for a taskbar on another screen, which is styled alike: its window is at `tray`.
 Look LookOn(const Look& look, const RECT& tray);
 
+// The bar's colour as told, 0xRRGGBB, or kNoColour: what is see-through is over Windows' own.
+UINT32 Told(const Look& look, const Theme& system);
+
 // The panel beside such a taskbar, which looks like `body` (0xRRGGBB, or kNoColour if that is not known): `system` in
 // those colours and shapes, unless it is a contrast theme.
 Theme StyledTheme(const Theme& system, const Look& look, UINT32 body);
@@ -99,6 +102,9 @@ Look Latest();
 // What that part of the screen looks like, 0xRRGGBB: of its uppermost and lowermost rows, where no icons are. kNoColour if
 // it is not on a screen.
 UINT32 Seen(const RECT& bare);
+#ifdef TBF_TEST
+long Looked();  // how often its picture was taken
+#endif
 
 }  // namespace look
 }  // namespace tbf

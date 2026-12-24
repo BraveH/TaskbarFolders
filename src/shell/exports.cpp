@@ -49,10 +49,11 @@ extern "C" __declspec(dllexport) unsigned long TbfTestDeviceReferences() {
 
 // What was read last of the taskbar's look, for the test to compare with what it is.
 extern "C" __declspec(dllexport) void TbfTestLook(unsigned long* body, unsigned long* line, unsigned long* mark, float* corner,
-                                                  float* plate, float* wide, float* tall, float* down) {
+                                                  float* plate, float* wide, float* tall, float* down, long* looked) {
     const tbf::Look look = tbf::look::Latest();
     *body = look.body, *line = look.line, *mark = look.mark.colour;
     *corner = look.corner, *plate = look.plate, *wide = look.mark.wide, *tall = look.mark.tall, *down = look.mark.down;
+    *looked = tbf::look::Looked();
 }
 
 extern "C" __declspec(dllexport) long TbfTestRecolours() {

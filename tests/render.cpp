@@ -4,6 +4,7 @@
 //              [--scroll rows] [--select n] [--hover n] [--theme light|dark] [--accent RRGGBB]
 //              [--taskbar-accent 1] [--side top|left|right] [--language ar] [--search text]
 //              [--rename text] [--ask 1] [--notice 1] [--move n,before|n,-1,inside] [--running 1,4]
+//              [--styled body,line,corner,plate]   beside a styled taskbar: 0 or AARRGGBB, and how round
 #include <windows.h>
 
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <cwchar>
 #include <string>
 
+#include "../src/shell/look.h"
 #include "../src/shell/panel.h"
 
 int wmain(int argc, wchar_t** argv) {
@@ -18,6 +20,7 @@ int wmain(int argc, wchar_t** argv) {
     tbf::panel::Picture picture;
     bool light = false, accentOnTaskbar = false, hasAccent = false, contrast = false;
     BYTE palette[32] = {};
+    tbf::Look look;
     for (int i = 4; i + 1 < argc; i += 2) {
         const std::wstring option = argv[i];
         const wchar_t* value = argv[i + 1];
@@ -52,6 +55,12 @@ int wmain(int argc, wchar_t** argv) {
         } else if (option == L"--running") {
             for (const wchar_t* at = value; at && *at; at = wcschr(at, L',') ? wcschr(at, L',') + 1 : nullptr)
                 picture.running.push_back(_wtoi(at));
+        } else if (option == L"--styled") {
+            unsigned long body = 0, line = 0;
+            look.styled = swscanf_s(value, L"%lx,%lx,%f,%f", &body, &line, &look.corner, &look.plate) == 4;
+            if (!look.styled) return wprintf(L"--styled wants four values\n"), 2;
+            look.body = body;
+            look.line = line;
         } else if (option == L"--theme") {
             light = wcscmp(value, L"light") == 0;
         } else if (option == L"--contrast") {  // as Windows' "Night sky"
@@ -72,6 +81,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     picture.colours = contrast ? tbf::ContrastTheme(RGB(0, 0, 0), RGB(255, 255, 255), RGB(214, 180, 253), RGB(43, 43, 43))
                                : tbf::MakeTheme(light, accentOnTaskbar, hasAccent ? palette : nullptr);
+    picture.colours = tbf::StyledTheme(picture.colours, look, tbf::Told(look, picture.colours));
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
     const bool drawn = tbf::panel::RenderPng(argv[3], argv[1], argv[2], picture);
     CoUninitialize();

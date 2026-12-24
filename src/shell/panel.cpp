@@ -528,12 +528,12 @@ void Panel::OnToggle() {
 }
 
 // What the taskbar the button is on looks like, 0xRRGGBB, or kNoColour if that cannot be told.
-UINT32 Panel::BodyOn(const Opening& request) {
+UINT32 Panel::BodyOn(const Opening& request, const Theme& system) {
     RECT bar = {};
     const HWND tray = TaskbarOn(MonitorFromPoint({request.anchorX + 2, request.anchorY + 2}, MONITOR_DEFAULTTONEAREST));
     if (tray && GetWindowRect(tray, &bar)) look_ = LookOn(look_, bar);
     const UINT32 seen = IsRectEmpty(&look_.bare) ? kNoColour : look::Seen(look_.bare);
-    return seen != kNoColour ? seen : look_.body ? look_.body & 0xFFFFFF : kNoColour;
+    return seen != kNoColour ? seen : Told(look_, system);
 }
 
 void Panel::Open(const Opening& request) {
@@ -551,7 +551,7 @@ void Panel::Open(const Opening& request) {
         Theme now = SystemTheme();
         if (request.docked) now = DockTheme(now, dock.light != 0, dock.body, dock.ink, dock.accent);
         else if (look_.styled) {
-            const UINT32 body = BodyOn(request);
+            const UINT32 body = BodyOn(request, now);
             now = StyledTheme(now, look_, body);
             Log(L"panel: the taskbar is styled: %06lX (%hs), line %08lX, corners %.1f and %.1f, mark %.0f x %.0f in %08lX, read in %.2f ms", now.body,
                 IsRectEmpty(&look_.bare) ? "told" : body == kNoColour ? "not seen" : "seen", look_.line, look_.corner, look_.plate, look_.mark.wide, look_.mark.tall, look_.mark.colour,

@@ -590,6 +590,11 @@ Look Latest() {
     return g_look;
 }
 
+#ifdef TBF_TEST
+volatile LONG g_looked;
+long Looked() { return g_looked; }
+#endif
+
 UINT32 Seen(const RECT& bare) {
     // Two rows, a little in from the edges and from round ends. Whatever else is there, most of it is the bar.
     const LONG wide = bare.right - bare.left, tall = bare.bottom - bare.top;
@@ -615,6 +620,9 @@ UINT32 Seen(const RECT& bare) {
                             BitBlt(memory, 0, 1, across, 1, screen, bare.left + in, bare.bottom - 1 - down, SRCCOPY);
         GdiFlush();
         SelectObject(memory, before);
+#ifdef TBF_TEST
+        InterlockedIncrement(&g_looked);
+#endif
         if (copied) {
             const auto* const rows = static_cast<const UINT32*>(bits);
             const LONG step = (std::max)(1L, across / kMost);

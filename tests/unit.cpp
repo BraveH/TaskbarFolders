@@ -418,6 +418,17 @@ void StyledTaskbars() {
         Check(only.mark == 0xFF8800 && only.body == plainly.body && only.edge == plainly.edge && only.corner == plainly.corner && only.wash == plainly.wash,
               "then all else of the panel is as ever");
     }
+    for (const bool light : {false, true})  // the mod is there, and has changed nothing
+        for (const bool accent : {false, true}) {
+            BYTE palette[32] = {};
+            for (int i = 0; i < 32; ++i) palette[i] = static_cast<BYTE>(i * 7);
+            const Theme windows = MakeTheme(light, accent, palette);
+            Reading same = reading;
+            same.bar[0].fill.colour = light ? 0xFFEEEEEE : 0xFF1C1C1C;
+            same.buttons = {pin({}, 4), running(plain(windows.bar), {}, 16, 3, 17.5f), running(plain(windows.bar), {}, 6, 3, 17.5f)};
+            const Look untouched = LookOf(same);
+            Check(StyledTheme(windows, untouched, Told(untouched, windows)) == windows, "a taskbar as Windows has it, the panel as ever");
+        }
 
     reading = {};  // the line along the edge, as tall as the bar, over what Windows has there
     reading.bar = {{mixed(0xFF265FDA), {}, 0, bar}, {mixed(0xFF1C1C1C), {}, 0, bar}, {}, {}};
@@ -441,6 +452,12 @@ void StyledTaskbars() {
     Check(styled.body == 0x265FDA && styled.ink == 0xFFFFFF && styled.corner == 2 && styled.wash == 0, "white on a strong blue");
     Check(StyledTheme(system, look, 0xF3F3F3).light && StyledTheme(system, look, 0xF3F3F3).ink < 0x202020, "dark ink on a light bar");
     Check(StyledTheme(system, look, 0xE8C060).ink < 0x202020 && StyledTheme(system, look, 0x800020).ink == 0xFFFFFF, "by how bright a shade is to the eye");
+    look.body = 0x33FFFFFF;
+    Check((Told(look, system) & 0xFF) > (system.body & 0xFF) && (Told(look, system) & 0xFF) < 0x70, "a little white over it is not white");
+    look.body = 0xFF123456;
+    Check(Told(look, system) == 0x123456, "all there is of a colour is that colour");
+    look.body = 0;
+    Check(Told(look, system) == kNoColour, "and no colour is none");
     look.line = 0x66FF0000;
     styled = StyledTheme(system, look, 0x000000);
     Check(styled.lined == 0xFF0000 && styled.edge == 0x660000, "the line around it, and what that comes to");

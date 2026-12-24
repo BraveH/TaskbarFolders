@@ -40,7 +40,7 @@ constexpr wchar_t kMixed[] = LR"(<Grid x:Name="RootGrid" CornerRadius="16" Borde
   <Grid.Background><AcrylicBrush TintColor="#202020" TintOpacity="0.5" FallbackColor="#1C1C1C"/></Grid.Background>
   <Grid x:Name="BackgroundControl"><Grid Background="#05000000"><Rectangle x:Name="BackgroundFill" Visibility="Collapsed" Fill="Red"/>
     <Rectangle x:Name="BackgroundStroke"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-      <GradientStop Color="#FF245EDB" Offset="0"/><GradientStop Color="#FF3F8CF3" Offset="0.1"/><GradientStop Color="#FF1941A5" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle></Grid></Grid>
+      <GradientStop Color="#C0245EDB" Offset="0"/><GradientStop Color="#C03F8CF3" Offset="0.1"/><GradientStop Color="#C01941A5" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle></Grid></Grid>
   <StackPanel x:Name="TaskbarFrameRepeater" Orientation="Horizontal">
     <Grid Width="44"><Grid x:Name="IconPanel" Width="44" Height="48"><Border x:Name="BackgroundElement" Width="40" Height="40"><Border.Background><ImageBrush/></Border.Background></Border>
       <Rectangle x:Name="RunningIndicator" Width="38" Height="38" Stroke="#FF8BE9FD" StrokeThickness="2" Fill="Transparent"/></Grid></Grid>
