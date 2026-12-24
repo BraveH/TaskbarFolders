@@ -17,8 +17,9 @@ namespace TbfSettings;
 
 public static class RustyDock
 {
-    // A folder as the Dock is to have it. The icon starts the shortcut in the Start menu's folder.
-    public record Entry(string Id, string Name, string Identity, string Shortcut, string Icon);
+    // A folder as the Dock is to have it. Its icon starts what the folder's shortcut does, and not the shortcut itself,
+    // which takes the Dock a second longer.
+    public record Entry(string Id, string Name, string Identity, string Program, string Arguments, string Icon);
 
     // Where RustyFiles keeps its settings, or null if it is not on this computer.
     public static string? Home { get; } = FindHome();
@@ -141,9 +142,9 @@ public static class RustyDock
             if (entry.Name.Trim().Length > 0) pin["name"] = entry.Name;  // while it is being typed, the one it has
             else if (TextOf(pin, "name") == null) pin["name"] = "Folder";
             pin["aumid"] = entry.Identity.ToLowerInvariant();
-            // Every folder's shortcut starts the same program, and the Dock takes pins of one program for the same.
+            // Every folder starts the same program, and by this the Dock would take its windows for any of them.
             pin.Remove("exe");
-            pin["launch"] = new JsonObject { ["kind"] = "link", ["path"] = entry.Shortcut };
+            pin["launch"] = new JsonObject { ["kind"] = "exe", ["path"] = entry.Program, ["args"] = entry.Arguments };
             pin["icon"] = new JsonObject { ["kind"] = "file", ["path"] = entry.Icon };
         }
         return root.ToJsonString() != before;

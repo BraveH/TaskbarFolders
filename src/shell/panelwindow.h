@@ -254,6 +254,8 @@ private:
     void SetOwner(HWND owner);
     LRESULT TakeStandIn(HWND window, DWORD token);
     void LeaveStandIn();
+    LRESULT TakeHelper(HWND helper);
+    void TellHelper();
     void Deactivated();
     LRESULT Answer(Query question, LPARAM extra);
     LRESULT TakePin(const COPYDATASTRUCT& data);  // the editor asking for a folder to be pinned
@@ -403,6 +405,7 @@ private:
     bool docked_ = false;      // opened from the Dock of RustyFiles
     DWORD dockToken_ = 0;      // which opening from there
     HWND standIn_ = nullptr;   // the window that has the folder's identity meanwhile (common\product.h)
+    HWND helper_ = nullptr;    // the one to tell of what is open, if the Dock is there
     bool waitingToOpen_ = false;
     std::vector<PinRequest> pinsWaiting_;  // asked for, not yet done
     WORD pinsMade_ = 0, pinsNot_ = 0;

@@ -2,6 +2,8 @@
 #pragma once
 #include <windows.h>
 
+#include <cwchar>
+
 namespace tbf {
 
 // A folder's pin carries this AppUserModelID prefix; the hook acts on nothing else.
@@ -51,6 +53,34 @@ constexpr UINT32 kNoColour = 0xFFFFFFFF;
 constexpr wchar_t kStandInClass[] = L"TaskbarFolders.StandIn";
 constexpr UINT kStandInMessage = WM_APP + 16;
 constexpr UINT kStandInOver = WM_APP + 1;
+
+// TbfLoader.exe --dock is there for as long as that Dock is (loader\helper.h). It hears a click on a folder's icon as it is
+// made, and asks for the folder before the Dock has started anything. Its window makes itself known to the panel with
+// kHelperMessage, answered 1, and from then on the panel posts it which folders have something open (kFolderRuns: lParam is
+// a folder's number, and wParam 0 before the first, 1 for each, 2 after the last) and that one has been opened from the Dock
+// (kFolderOpened: the request's token, the folder's number). TbfOpen.exe, which the Dock starts for the same click, asks it
+// with kClickTaken, for the folder with that number, whether that has been seen to: answered 1 once for each such click.
+constexpr wchar_t kHelperClass[] = L"TaskbarFolders.Dock";
+constexpr UINT kHelperMessage = WM_APP + 17;
+constexpr UINT kFolderRuns = WM_APP + 2;
+constexpr UINT kFolderOpened = WM_APP + 3;
+constexpr UINT kClickTaken = WM_APP + 4;
+// To the panel, from one that has the right to give it: the folder that is open may have the keyboard.
+constexpr UINT kTakeFocus = WM_APP + 18;
+
+// A folder's number: made from its identifier, or from an identity with that in it. One from before folders had an
+// identifier has a number of its own. Never 0.
+inline LPARAM NumberOf(const wchar_t* folder) {
+    constexpr size_t kPrefix = ARRAYSIZE(kAppIdPrefix) - 1;
+    const bool more = _wcsnicmp(folder, kAppIdPrefix, kPrefix) == 0;  // after a dot there, what stands for its name and picture
+    if (more) folder += kPrefix;
+    ULONGLONG number = 14695981039346656037ull;
+    for (; *folder && !(more && *folder == L'.'); ++folder) {
+        const wchar_t c = *folder >= L'A' && *folder <= L'Z' ? static_cast<wchar_t>(*folder + 32) : *folder;
+        number = (number ^ c) * 1099511628211ull;
+    }
+    return static_cast<LPARAM>(number ? number : 1);
+}
 
 // Put a folder's shortcut on the taskbar, in the place of its old pin if it names one (shell\pins.h):
 // WM_COPYDATA to the panel window with this id and a PinRequest. Answered at once, done just after.

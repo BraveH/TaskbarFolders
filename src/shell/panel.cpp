@@ -416,12 +416,16 @@ void Panel::SetOwner(HWND owner) {
     SetWindowLongPtrW(window_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
 }
 
+bool IsStandIn(HWND window) {
+    wchar_t name[64] = {};
+    return GetClassNameW(window, name, ARRAYSIZE(name)) && wcscmp(name, kStandInClass) == 0;
+}
+
 // Only the folder that is open takes one, and one of ours: the panel is then its, as it is otherwise the taskbar's.
 LRESULT Panel::TakeStandIn(HWND window, DWORD token) {
     if (!open_ || !docked_ || token != dockToken_) return 0;
     if (!window) return Close(L"icon pressed again"), 1;
-    wchar_t name[64] = {};
-    if (standIn_ || !GetClassNameW(window, name, ARRAYSIZE(name)) || wcscmp(name, kStandInClass) != 0) return 0;
+    if (standIn_ || !IsStandIn(window)) return 0;
 #ifdef TBF_TEST
     if (g_leakOnPurpose == 17) CoTaskMemAlloc(64);
 #endif
@@ -434,6 +438,27 @@ LRESULT Panel::TakeStandIn(HWND window, DWORD token) {
 void Panel::LeaveStandIn() {
     if (standIn_) PostMessageW(standIn_, kStandInOver, 0, 0);
     standIn_ = nullptr;
+}
+
+// TbfLoader.exe --dock says that it is there: the latest one counts.
+LRESULT Panel::TakeHelper(HWND helper) {
+    wchar_t name[64] = {};
+    if (!GetClassNameW(helper, name, ARRAYSIZE(name)) || wcscmp(name, kHelperClass) != 0) return 0;
+    helper_ = helper;
+    TellHelper();
+    if (open_ && docked_) PostMessageW(helper_, kFolderOpened, dockToken_, NumberOf(appId_.c_str()));
+    return 1;
+}
+
+void Panel::TellHelper() {
+    if (!helper_) return;
+    if (!IsWindow(helper_)) {
+        helper_ = nullptr;
+        return;
+    }
+    PostMessageW(helper_, kFolderRuns, 0, 0);
+    for (const std::wstring& folder : marks_.Folders()) PostMessageW(helper_, kFolderRuns, 1, NumberOf(folder.c_str()));
+    PostMessageW(helper_, kFolderRuns, 2, 0);
 }
 
 // The sender waits for this answer, and COM cannot call out while it does: noted now, done after.
@@ -485,6 +510,13 @@ void Panel::OnToggle() {
         if (!Presses()) return;  // this click is the one that just closed the panel, not a new one
     }
     if (!options_.takeFocus) return Open(request);  // no taskbar click to wait for
+    if (request.docked && !PrimaryButtonDown()) {   // nor is that Dock Explorer's
+        waitingToOpen_ = false;
+        KillTimer(window_, kOpenTimer);
+        static_cast<void>(Presses());
+        presses_ = 0;
+        return Open(request);
+    }
     waiting_ = request;
     waitingToOpen_ = true;
     pressedMeanwhile_ = false;
@@ -737,6 +769,7 @@ bool Panel::Show(const Opening& request) {
         if (open_ && presses_) Deactivated();
         if (!open_) return true;
     }
+    if (docked_ && helper_) PostMessageW(helper_, kFolderOpened, dockToken_, NumberOf(appId_.c_str()));
     SetTimer(window_, kProbeTimer, 1200, nullptr);
     // After the opening has been handed to the compositor, so that it never waits for this.
     FindTargets();
@@ -1592,7 +1625,10 @@ bool Panel::Mark(Page& page) {
 // of the taskbar has been heard of (marks.h).
 void Panel::MarkPins() {
     const std::shared_ptr<const Config> config = store_.Load(options_.dataDirectory);
-    if (!config || !config->settings.markFolders) return marks_.Clear();
+    if (!config || !config->settings.markFolders) {
+        marks_.Clear();
+        return TellHelper();
+    }
     FindTargets();
     LookForWindows();
     const auto open = [this](const auto& self, const Item& item) -> bool {
@@ -1603,6 +1639,7 @@ void Panel::MarkPins() {
     for (const Folder& folder : config->folders)
         if (open(open, folder)) folders.push_back(folder.id.empty() ? folder.appId : folder.id);
     marks_.Set(std::move(folders), SystemTheme().bar);  // the panel takes Windows' colours only as it opens
+    TellHelper();
     if (open_) {
         if (Mark(Current())) Repaint();
     } else {
@@ -1767,6 +1804,10 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         case kPinMessage: PinWaiting(); return 0;
         case kStandInMessage: return TakeStandIn(reinterpret_cast<HWND>(wParam), static_cast<DWORD>(lParam));
+        case kHelperMessage: return TakeHelper(reinterpret_cast<HWND>(wParam));
+        case kTakeFocus:
+            if (open_ && docked_ && GetForegroundWindow() != window) SetForegroundWindow(window);
+            return 0;
         case reader::kAskMessage: return reader_.Told(wParam);
         case kUseMessage:
             if (!open_ || static_cast<unsigned>(lParam) != generation_) return 0;
@@ -1814,7 +1855,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             const HWND front = GetForegroundWindow();
             if (front == window) return 0;
             presses_ |= Presses();
-            if (presses_ || (front && !IsTaskbar(front))) {
+            if (presses_ || (front && !IsTaskbar(front) && !(docked_ && IsStandIn(front)))) {
                 Close(L"focus lost");
                 return 0;
             }

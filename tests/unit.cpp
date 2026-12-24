@@ -244,6 +244,21 @@ void OnTheDock() {
     Check(tbf::dock::Near(icon, window, {-1633, 1569}, Side::Bottom) && tbf::dock::Near(icon, window, {-1680, 1500}, Side::Bottom) &&
               !tbf::dock::Near(icon, window, {-1633, 1200}, Side::Bottom) && !tbf::dock::Near(icon, window, {-1500, 1569}, Side::Bottom),
           "a click on it is told from one elsewhere");
+    int icons = 0;
+    Check(tbf::dock::Adds(1270 - 650, 0.85f, icons) && icons == 13 && tbf::dock::Adds(-816 + 1745, 1.275f, icons) && icons == 13, "the length of a row that is whole");
+    Check(!tbf::dock::Adds(1270 - 650 - 20, 0.85f, icons) && !tbf::dock::Adds(10, 0.85f, icons), "one that has been squeezed is known by it");
+    // The middle of an icon at rest is on it at any size; a step aside is not sure, and further on it is the next one.
+    using tbf::dock::Surely;
+    for (const float peak : {1.0f, 1.25f, 1.55f})
+        for (int i = 0; i < 13; ++i) {
+            const float middle = 12 + 54.0f * i + 22;
+            Check(Surely(i, 13, middle, peak) && !Surely(i, 13, middle + 54, peak) && !Surely(i, 13, middle - 54, peak), "the icon under the pointer");
+            Check(!Surely(i, 13, middle + 27, peak) && !Surely(i, 13, middle - 27, peak), "between two icons it is neither");
+        }
+    Check(!Surely(13, 13, 12 + 54.0f * 13 + 22, 1) && !Surely(-1, 13, 0, 1), "an icon there is not");
+    Check(tbf::NumberOf(L"ab12") == tbf::NumberOf(L"TaskbarFolders.Folder.AB12.0badc0de") && tbf::NumberOf(L"ab12") != tbf::NumberOf(L"ab1") &&
+              tbf::NumberOf(L"TaskbarFolders.One") != tbf::NumberOf(L"TaskbarFolders.Two") && tbf::NumberOf(L"") != 0, "a folder's number");
+    Check(tbf::dock::PeakOf(L"") == 1.55f && tbf::dock::PeakOf(L"highlight") == 1 && tbf::dock::PeakOf(L"subtle") == 1.25f, "how much they grow");
     POINT at = {};
     Check(tbf::dock::Clicked({{{900, 200}, 400}, {{800, 300}, 380}, {{-1633, 1569}, -40}, {{0, 0}, -900}}, at) && at.x == -1633, "the pointer as it was at the click, not as it is");
     Check(!tbf::dock::Clicked({{{900, 200}, 400}, {{800, 300}, 380}}, at) && at.x == 800, "or as near to it as is known");
@@ -258,14 +273,14 @@ void OnTheDock() {
                        "{\"name\":\"Mail\",\"launch\":{\"kind\":\"packaged\",\"id\":\"x\"}},{\"name\":\"A\",\"aumid\":\"taskbarfolders.folder.ab12\",\"launch\":{\"kind\":\"link\",\"path\":\"a\"}},"
                        "{\"name\":\"B\",\"aumid\":\"taskbarfolders.folder.ab1.77\",\"launch\":{\"kind\":\"link\",\"path\":\"b\"}}]}";
     Check(tbf::json::Parse(pins, std::strlen(pins), list, nullptr), "a list to read");
-    bool kept = false;
     const auto there = [](const std::wstring& file) { return file != L"gone"; };
-    Check(tbf::dock::PlaceIn(list, L"TaskbarFolders.Folder.ab12.0badc0de", there, kept) == 1 && kept && tbf::dock::PlaceIn(list, L"TaskbarFolders.Folder.ab1", there, kept) == 2 &&
-              tbf::dock::PlaceIn(list, L"TaskbarFolders.Folder.ab", there, kept) == -1,
+    std::vector<std::wstring> shown;
+    Check(tbf::dock::ListedIn(list, there, shown) && shown.size() == 3 && tbf::dock::PlaceIn(shown, L"TaskbarFolders.Folder.ab12.0badc0de") == 1 &&
+              tbf::dock::PlaceIn(shown, L"TaskbarFolders.Folder.ab1") == 2 && tbf::dock::PlaceIn(shown, L"TaskbarFolders.Folder.ab") == -1,
           "a folder's place, whatever name and picture it has now, without the pins that are not shown");
     tbf::json::Value mirrored;
     const char* fresh = "{\"version\":1,\"seeded\":false,\"pins\":[]}";
-    Check(tbf::json::Parse(fresh, std::strlen(fresh), mirrored, nullptr) && tbf::dock::PlaceIn(mirrored, L"TaskbarFolders.Folder.ab", there, kept) == -1 && !kept,
+    Check(tbf::json::Parse(fresh, std::strlen(fresh), mirrored, nullptr) && !tbf::dock::ListedIn(mirrored, there, shown),
           "a list not begun is not gone by");
 
     const std::wstring settings = L"dock_enabled = true\r\ndock_bar_app_theme=true # so\ndock_maximized_backdrop = \"blur\"\n"

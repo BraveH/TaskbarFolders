@@ -185,7 +185,7 @@ public static class Pins
         if (!Directory.Exists(Programs(store))) return null;
         var shortcut = ShortcutPath(store, folder);
         return File.Exists(shortcut) && ShellInterop.ReadShortcut(shortcut) is { } link && IdentityOf(link) is { } identity
-            ? new RustyDock.Entry(folder.Id ?? "", folder.Name, identity, shortcut, link.IconPath)
+            ? new RustyDock.Entry(folder.Id ?? "", folder.Name, identity, link.Target, link.Arguments, link.IconPath)
             : null;
     }
 

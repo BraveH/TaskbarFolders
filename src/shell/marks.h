@@ -32,6 +32,7 @@ public:
     void Told(WPARAM what, const wchar_t* area);  // of a changed setting of Windows (WM_SETTINGCHANGE)
     bool Tick();                              // true when it is time to look at the open windows again
 
+    const std::vector<std::wstring>& Folders() const { return folders_; }  // those with something open
     int Shown() const { return static_cast<int>(bars_.size()); }
     DWORD Token() const { return token_; }
 

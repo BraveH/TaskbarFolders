@@ -54,8 +54,9 @@ constexpr wchar_t kListClass[] = L"Windows.UI.Core.CoreWindow";  // the class of
 // the point being somewhere on the panel's monitor): the message's lParam holds the button's middle in
 // screen pixels, both parts kNowhere if it cannot be seen. The panel answers 0 once it has no more use
 // for it.
-// The window that stands in for a folder opened from the Dock of RustyFiles, of TbfLoader.exe (loader\standin.h).
-constexpr wchar_t kStandIn[] = L"--stand-in";
+// TbfLoader.exe, beside the Dock of RustyFiles (loader\helper.h). The tests add the process that has the panel, and its
+// data directory.
+constexpr wchar_t kDock[] = L"--dock";
 constexpr wchar_t kFollow[] = L"--follow";
 constexpr int kFollowArguments = 7;  // the program's name included
 constexpr unsigned kFollowMessage = 0x8000 + 12;  // WM_APP + 12

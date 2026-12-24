@@ -1,5 +1,5 @@
-// TbfLoader.exe: puts TbfShell.dll into explorer and exits. Nothing stays running, but for --stand-in,
-// while a folder is open.
+// TbfLoader.exe: puts TbfShell.dll into explorer and exits. Nothing stays running, but for --dock,
+// where the Dock of RustyFiles is in use.
 //
 //   TbfLoader.exe              load (does nothing if already loaded); at sign-in, when the network
 //                              may not be up yet, it keeps trying for a few minutes
@@ -12,7 +12,7 @@
 //   TbfLoader.exe --close <directory>  close the programs installed there (Setup and uninstall)
 //   TbfLoader.exe --refresh-offsets    work out where things are in this Windows build's taskbar,
 //                                      and in the DLL behind its right-click list
-//   TbfLoader.exe --stand-in ...       while a folder is open from the Dock of RustyFiles (standin.h)
+//   TbfLoader.exe --dock       beside the Dock of RustyFiles, for as long as that is there (helper.h)
 //   TbfLoader.exe --make-offsets <Taskbar.dll> <directory>   the first into a directory, for testing
 //   TbfLoader.exe --make-jump <broker DLL> <directory>       the second, the same way
 #include <windows.h>
@@ -29,7 +29,7 @@
 #include "../common/taskbar.h"
 #include "../common/util.h"
 #include "../shell/log.h"
-#include "standin.h"
+#include "helper.h"
 #include "symbols.h"
 
 namespace {
@@ -167,7 +167,9 @@ int Load(bool patient) {
     Say(tbf::inject::Describe(result));
     if (result != tbf::inject::Result::WrongProcessor && !HaveJump(data) && tbf::SymbolDownloadAllowed())
         Later(L"--refresh-jump");
-    return result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded ? 0 : 1;
+    const bool loaded = result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded;
+    if (loaded && tbf::helper::Wanted()) Later(tbf::run::kDock);
+    return loaded ? 0 : 1;
 }
 
 int Unload() {
@@ -295,7 +297,8 @@ int Status() {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc == 6 && wcscmp(argv[1], tbf::run::kStandIn) == 0) return tbf::standin::Run(argv[2], argv[3], argv[4], argv[5]);
+    if (argc > 1 && wcscmp(argv[1], tbf::run::kDock) == 0)
+        return argc == 4 ? tbf::helper::Run(argv[3], wcstoul(argv[2], nullptr, 10)) : tbf::helper::Run(tbf::DefaultDataDirectory(), 0);
     AttachConsole(ATTACH_PARENT_PROCESS);
     const std::wstring command = argc > 1 ? argv[1] : L"";
     const std::wstring data = tbf::DefaultDataDirectory();

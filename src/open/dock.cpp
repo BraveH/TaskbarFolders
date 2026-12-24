@@ -24,13 +24,6 @@ std::wstring ProgramOf(HWND window) {
     return read ? path : L"";
 }
 
-struct Island {
-    HWND window = nullptr;
-    RECT whole = {};  // the window, which stays as it is while what is in it grows
-    RECT at = {};     // the part of it that is there, on the screen
-    DWORD process = 0;
-};
-
 // One of the Dock's islands: shown, on top, never in front, cut to a shape, and at an edge of its screen. RustyFiles'
 // own windows are not, and neither is what opens above the Dock.
 bool IsIsland(HWND window, Island& island) {
@@ -56,18 +49,6 @@ bool IsIsland(HWND window, Island& island) {
 
 LONG LengthOf(const RECT& at) {
     return (std::max)(at.right - at.left, at.bottom - at.top);
-}
-
-std::vector<Island> Islands() {
-    std::vector<Island> islands;
-    EnumWindows(
-        [](HWND window, LPARAM data) -> BOOL {
-            Island island;
-            if (IsIsland(window, island)) reinterpret_cast<std::vector<Island>*>(data)->push_back(island);
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&islands));
-    return islands;
 }
 
 // Whether one of Explorer's taskbars is to be seen on a screen.
@@ -142,27 +123,28 @@ bool SystemIsLight() {
                         L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS || value != 0;
 }
 
-// The folder's place among the Dock's pins, -1 if it cannot be told. Until its user changes something on it, the Dock
-// shows those of Windows' taskbar.
-int PlaceOf(const std::wstring& pins, const std::wstring& appId) {
-    const std::string text = Contents(pins);
-    json::Value list;
-    if (!text.empty() && json::Parse(text.data(), text.size(), list, nullptr)) {
-        bool kept = false;
-        const int place = PlaceIn(
-            list, appId, [](const std::wstring& file) { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; }, kept);
-        if (kept) return place;
+// The pins of Windows' taskbar. Windows keeps a little memory for each every time it is asked for them, and there is one
+// here that goes on running: so they are only asked for again after they have changed.
+const std::vector<std::wstring>& OnTaskbar() {
+    static std::vector<std::wstring> identities;
+    static ULONGLONG read = 0;
+    HKEY key = nullptr;
+    FILETIME written = {};
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband", 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+        RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &written);
+        RegCloseKey(key);
     }
-    int place = 0;
-    bool found = false;
+    const ULONGLONG now = static_cast<ULONGLONG>(written.dwHighDateTime) << 32 | written.dwLowDateTime;
+    if (now && now == read) return identities;
+    read = now;
+    identities.clear();
     pinned::List taskbar;
     if (taskbar.Open())
-        taskbar.Each([&](PCIDLIST_ABSOLUTE, const std::wstring& identity) {
-            found = IsFolders(identity, appId);
-            if (!found) ++place;
-            return found;
+        taskbar.Each([](PCIDLIST_ABSOLUTE, const std::wstring& identity) {
+            identities.push_back(identity);
+            return false;
         });
-    return found ? place : -1;
+    return identities;
 }
 
 DWORD Starter() {
@@ -174,6 +156,76 @@ DWORD Starter() {
 }
 
 }  // namespace
+
+std::vector<Island> Islands() {
+    std::vector<Island> islands;
+    EnumWindows(
+        [](HWND window, LPARAM data) -> BOOL {
+            Island island;
+            if (IsIsland(window, island)) reinterpret_cast<std::vector<Island>*>(data)->push_back(island);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&islands));
+    return islands;
+}
+
+bool RowOn(HMONITOR monitor, const std::vector<Island>& islands, Row& row) {
+    MONITORINFO info = {sizeof(info)};
+    if (!GetMonitorInfoW(monitor, &info)) return false;
+    row = {};
+    std::vector<Island> here;
+    for (const Island& island : islands)
+        if (MonitorFromWindow(island.window, MONITOR_DEFAULTTONEAREST) == monitor) here.push_back(island);
+    if (here.empty()) return false;
+    // The pins are on the longest one, and the way it lies says which edge the Dock is on.
+    row.island = *std::max_element(here.begin(), here.end(), [](const Island& a, const Island& b) { return LengthOf(a.at) < LengthOf(b.at); });
+    row.side = SideOf(row.island.at, info.rcMonitor);
+    const bool upright = Upright(row.side);
+    UINT dpiX = 96, dpiY = 96;
+    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
+    row.scale = dpiX / 96.0f;
+    row.beside = std::lround(10 * row.scale);
+    for (const Island& island : here)
+        if (island.window != row.island.window) row.beside = upright ? island.at.top - island.whole.top : island.at.left - island.whole.left;
+    std::wstring settings;
+    Places(row.island.window, settings, row.pinsFile, row.lookFile);
+    const std::string written = Contents(settings);
+    row.settings.assign(written.begin(), written.end());
+    row.unit = row.scale * SizeOf(Setting(row.settings, L"dock_size"));
+    row.peak = PeakOf(Setting(row.settings, L"dock_magnify"));
+    const RECT& whole = row.island.whole;
+    const LONG length = (upright ? whole.bottom - whole.top : whole.right - whole.left) - 2 * (row.beside + std::lround(kGrowth * row.unit));
+    row.plain = PlainRow(row.settings) && Adds(length, row.unit, row.icons);
+    return true;
+}
+
+std::vector<std::wstring> PinsOf(const Row& row, bool& own) {
+    const std::string text = Contents(row.pinsFile);
+    json::Value list;
+    std::vector<std::wstring> identities;
+    own = !text.empty() && json::Parse(text.data(), text.size(), list, nullptr) &&
+          ListedIn(list, [](const std::wstring& file) { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; }, identities);
+    return own ? identities : OnTaskbar();
+}
+
+bool Surely(const Row& row, int place, POINT at) {
+    if (!row.plain || !PtInRect(&row.island.at, at)) return false;
+    const bool upright = Upright(row.side);
+    const LONG from = (upright ? row.island.whole.top : row.island.whole.left) + row.beside + std::lround(kGrowth * row.unit);
+    return Surely(place, row.icons, ((upright ? at.y : at.x) - from) / row.unit, row.peak);
+}
+
+void Ask(const Row& row, const std::wstring& appId, DockRequest& request) {
+    wcsncpy_s(request.appId, appId.c_str(), _TRUNCATE);
+    request.side = static_cast<DWORD>(row.side);
+    static DWORD count = 0;
+    request.token = (GetTickCount() + ++count) ^ GetCurrentProcessId() << 16;
+    if (!request.token) request.token = 1;
+    const std::string shown = Contents(row.lookFile);
+    json::Value theme;
+    const bool read = !shown.empty() && json::Parse(shown.data(), shown.size(), theme, nullptr);
+    Dress(request, SystemIsLight(), row.settings, read ? &theme : nullptr);
+}
 
 Click Remember() {
     Click click;
@@ -202,68 +254,52 @@ Click Remember() {
 }
 
 bool Find(const std::wstring& appId, const Click& click, DockRequest& request) {
-    std::vector<Island> islands = Islands();
+    const std::vector<Island> islands = Islands();
     if (islands.empty()) return false;
     POINT at = {};
     const bool known = Clicked(click.trail, at);
     const HMONITOR monitor = click.monitor ? click.monitor : MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
     // Started by the Dock, or from its Start panel, a search or a key where there is no other bar.
     const bool dock = std::any_of(islands.begin(), islands.end(), [&](const Island& island) { return island.process == click.starter; });
-    if (!dock && TaskbarShown(monitor)) return false;
-    islands.erase(std::remove_if(islands.begin(), islands.end(),
-                                 [monitor](const Island& island) { return MonitorFromWindow(island.window, MONITOR_DEFAULTTONEAREST) != monitor; }),
-                  islands.end());
-    MONITORINFO info = {sizeof(info)};
-    if (islands.empty() || !GetMonitorInfoW(monitor, &info)) return false;
-    // The pins are on the longest one, and the way it lies says which edge the Dock is on.
-    const Island& row = *std::max_element(islands.begin(), islands.end(), [](const Island& a, const Island& b) { return LengthOf(a.at) < LengthOf(b.at); });
-    const Side side = SideOf(row.at, info.rcMonitor);
-    UINT dpiX = 96, dpiY = 96;
-    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
-    const float scale = dpiX / 96.0f;
-    const Island* under = nullptr;
-    LONG beside = std::lround(10 * scale);
-    for (const Island& island : islands) {
-        if (PtInRect(&island.whole, at)) under = &island;
-        if (&island != &row) beside = Upright(side) ? island.at.top - island.whole.top : island.at.left - island.whole.left;
-    }
+    Row row;
+    if ((!dock && TaskbarShown(monitor)) || !RowOn(monitor, islands, row)) return false;
 
-    std::wstring settings, pins, look;
-    Places(row.window, settings, pins, look);
-    const std::string written = Contents(settings);
-    const std::wstring toml(written.begin(), written.end());
-    // The icon's place is worked out as the Dock does it. Should the pointer have been somewhere else on the Dock, then the
-    // Dock is laid out in a way that is not known here, and the pointer is right.
+    // The icon's place is worked out as the Dock does it, by its own list. Going by Windows' pins, which are not all on
+    // the Dock, that has to agree with where the pointer was.
+    bool own = false;
     RECT icon = {};
-    const bool worked = PlainRow(toml) && PinOn(row.whole, row.at, beside, PlaceOf(pins, appId), scale * SizeOf(Setting(toml, L"dock_size")), side, icon);
-    const bool near_ = worked && std::any_of(click.trail.begin(), click.trail.end(), [&](const Moment& moment) { return Near(icon, row.whole, moment.at, side); });
-    if (worked && (near_ || !known || !under)) {
-        request.icon = icon;
-    } else {
-        const Island& island = under ? *under : row;
-        request.icon = IconOn(island.at, PartsOf(island.window), at, side, scale);
-    }
-    request.side = static_cast<DWORD>(side);
-    request.token = GetTickCount() ^ GetCurrentProcessId() << 16;
-    if (!request.token) request.token = 1;
-
-    const std::string shown = Contents(look);
-    json::Value theme;
-    const bool read = !shown.empty() && json::Parse(shown.data(), shown.size(), theme, nullptr);
-    Dress(request, SystemIsLight(), toml, read ? &theme : nullptr);
+    const bool plain = row.plain && PinOn(row.island.whole, row.island.at, row.beside, PlaceIn(PinsOf(row, own), appId), row.unit, row.side, icon);
+    const bool agrees = plain && std::any_of(click.trail.begin(), click.trail.end(),
+                                             [&](const Moment& moment) { return Near(icon, row.island.whole, moment.at, row.side); });
+    const auto under = std::find_if(islands.begin(), islands.end(), [&](const Island& island) { return PtInRect(&island.whole, at) != FALSE; });
+    const bool worked = plain && (own || agrees || !known || under == islands.end());
+    const Island& clicked = under != islands.end() && MonitorFromWindow(under->window, MONITOR_DEFAULTTONEAREST) == monitor ? *under : row.island;
+    request.icon = worked ? icon : IconOn(clicked.at, PartsOf(clicked.window), at, row.side, row.scale);
+    Ask(row, appId, request);
 #ifdef TBF_TEST
-    Log(L"dock: %s, icon %ld..%ld, pointer %ld,%ld%s", worked && (near_ || !known || !under) ? (near_ ? L"worked out" : L"worked out, pointer elsewhere") : L"by the pointer",
+    Log(L"dock: %s, icon %ld..%ld, pointer %ld,%ld%s", worked ? agrees ? L"worked out" : L"worked out, pointer elsewhere" : L"by the pointer",
         request.icon.left, request.icon.right, at.x, at.y, known ? L"" : L" (late)");
 #endif
     return true;
 }
 
-void StandIn(HWND panel, const DockRequest& request, const std::wstring& name) {
+bool Taken(const std::wstring& appId) {
+    const HWND helper = FindWindowExW(HWND_MESSAGE, nullptr, kHelperClass, nullptr);
+    DWORD_PTR taken = 0;
+    return helper && SendMessageTimeoutW(helper, kClickTaken, 0, NumberOf(appId.c_str()), SMTO_ABORTIFHUNG, 500, &taken) && taken;
+}
+
+void Attend() {
+    if (FindWindowExW(HWND_MESSAGE, nullptr, kHelperClass, nullptr)) return;
     const std::wstring program = ModuleDirectory(nullptr) + L"\\TbfLoader.exe";
-    std::wstring line = L"\"" + program + L"\"";
-    for (const std::wstring& word : {std::wstring(run::kStandIn), std::to_wstring(reinterpret_cast<INT_PTR>(panel)),
-                                     std::to_wstring(request.token), std::wstring(request.appId), name})
-        run::Append(line, word);
+    std::wstring line = L"\"" + program + L"\" " + run::kDock;
+#ifdef TBF_TEST
+    wchar_t host[256] = {};  // as in open.cpp
+    if (GetEnvironmentVariableW(L"TBF_TEST_PANEL", host, ARRAYSIZE(host))) {
+        run::Append(line, std::wstring(host, wcschr(host, L' ')));
+        run::Append(line, wcschr(host, L' ') + 1);
+    }
+#endif
     STARTUPINFOW startup = {sizeof(startup)};
     PROCESS_INFORMATION process = {};
     if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) return;

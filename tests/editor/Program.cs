@@ -367,7 +367,7 @@ static class Program
         var config = With("Apps", "AI");
         Node apps = config.Folders[0], ai = config.Folders[1];
         var picture = "1";
-        RustyDock.Entry? Made(Node folder) => folder.Name == "" ? null : new(folder.Id!, folder.Name, $"{Config.AppIdPrefix}{folder.Id}.{picture}ABC", $@"C:\Menu\{folder.Name}.lnk", $@"C:\pins\{folder.Id}-{picture}.ico");
+        RustyDock.Entry? Made(Node folder) => folder.Name == "" ? null : new(folder.Id!, folder.Name, $"{Config.AppIdPrefix}{folder.Id}.{picture}ABC", @"C:\Folders\TbfOpen.exe", $"--open {folder.Id}", $@"C:\pins\{folder.Id}-{picture}.ico");
         bool Sync() => RustyDock.Sync(list, memory, config, Made);
         System.Text.Json.Nodes.JsonObject Now() => (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(list))!;
         string Shown(string which = "pins") => string.Join(",", ((System.Text.Json.Nodes.JsonArray?)Now()[which])?.Select(pin => (string)pin!["name"]!) ?? []);
@@ -387,9 +387,13 @@ static class Program
         Check(Sync() && Shown() == "Chrome,Apps,AI", "folders are added after what is there");
         Check(Now()["pins"]![0]!.ToJsonString() == System.Text.Json.Nodes.JsonNode.Parse(chrome)!.ToJsonString() && (int)Now()["new"]!["a"]! == 1, "which stays as it was, with what we do not know");
         var pin = Now()["pins"]![1]!;
-        Check((string)pin["aumid"]! == $"taskbarfolders.folder.{apps.Id}.1abc" && pin["exe"] == null && (string)pin["launch"]!["kind"]! == "link" &&
-              (string)pin["launch"]!["path"]! == @"C:\Menu\Apps.lnk" && (string)pin["icon"]!["path"]! == $@"C:\pins\{apps.Id}-1.ico", "each as the Dock writes one, by its identity and not its program");
+        Check((string)pin["aumid"]! == $"taskbarfolders.folder.{apps.Id}.1abc" && pin["exe"] == null && (string)pin["launch"]!["kind"]! == "exe" &&
+              (string)pin["launch"]!["path"]! == @"C:\Folders\TbfOpen.exe" && (string)pin["launch"]!["args"]! == $"--open {apps.Id}" && (string)pin["icon"]!["path"]! == $@"C:\pins\{apps.Id}-1.ico", "each as the Dock writes one, by its identity and not its program");
         Check(!Sync(), "once is enough");
+        var older = Now();
+        older["pins"]![1]!["launch"] = System.Text.Json.Nodes.JsonNode.Parse("{\"kind\":\"link\",\"path\":\"C:\\\\Menu\\\\Apps.lnk\"}");
+        File.WriteAllText(list, older.ToJsonString());
+        Check(Sync() && (string)Now()["pins"]![1]!["launch"]!["kind"]! == "exe" && Shown() == "Chrome,Apps,AI" && !Sync(), "one that starts the shortcut, as it was before, starts the program");
         picture = "2";
         apps.Name = "Tools";
         Check(Sync() && Shown() == "Chrome,Tools,AI" && ((string)Now()["pins"]![1]!["icon"]!["path"]!).EndsWith("-2.ico"), "a new name or picture arrives, in the same place");

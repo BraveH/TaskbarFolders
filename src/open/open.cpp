@@ -193,7 +193,7 @@ void Resolve(const std::wstring& data) {
 }
 
 // `process` is Explorer's, or for the tests one that has the panel in its place.
-bool OpenInExplorer(const std::wstring& appId, const std::wstring& data, DWORD process, const tbf::dock::Click& click) {
+bool OpenInExplorer(const std::wstring& appId, DWORD process, const tbf::dock::Click& click) {
     HWND panel = nullptr;
     for (int i = 0; i < 50 && !panel; ++i) {
         panel = tbf::inject::PanelOf(process);
@@ -201,17 +201,18 @@ bool OpenInExplorer(const std::wstring& appId, const std::wstring& data, DWORD p
     }
     if (!panel) return false;
 
+    if (tbf::dock::Taken(appId)) {  // open by now, or closed
+        AllowSetForegroundWindow(process);
+        PostMessageW(panel, tbf::kTakeFocus, 0, 0);
+        return true;
+    }
     if (tbf::DockRequest dock = {}; tbf::dock::Find(appId, click, dock)) {
-        wcsncpy_s(dock.appId, appId.c_str(), _TRUNCATE);
         AllowSetForegroundWindow(process);
         COPYDATASTRUCT message = {tbf::kDockRequest, sizeof(dock), &dock};
         DWORD_PTR taken = 0;
         if (!SendMessageTimeoutW(panel, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&message), SMTO_ABORTIFHUNG, 3000, &taken) || !taken)
             return false;
-        tbf::ConfigStore store;
-        const std::shared_ptr<const tbf::Config> config = store.Load(data);
-        const tbf::Folder* const folder = config ? config->Find(appId.c_str()) : nullptr;
-        tbf::dock::StandIn(panel, dock, folder && !folder->name.empty() ? folder->name : L"Taskbar Folders");
+        tbf::dock::Attend();
         return true;
     }
 
@@ -474,7 +475,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 #ifdef TBF_TEST
     wchar_t host[256] = {};  // "<process id> <its data directory>"
     if (GetEnvironmentVariableW(L"TBF_TEST_PANEL", host, ARRAYSIZE(host)))
-        return tbf::LogOpen(wcschr(host, L' ') + 1), OpenInExplorer(appId, wcschr(host, L' ') + 1, static_cast<DWORD>(_wtoi(host)), click) ? 0 : 1;
+        return tbf::LogOpen(wcschr(host, L' ') + 1), OpenInExplorer(appId, static_cast<DWORD>(_wtoi(host)), click) ? 0 : 1;
 #endif
     tbf::state::Create(data);
     tbf::LogOpen(data);
@@ -499,7 +500,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (result == tbf::inject::Result::WrongProcessor) why = L"Folders need a computer with an x64 processor";
         if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
             tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process))
-            opened = OpenInExplorer(appId, data, taskbar.process, click);
+            opened = OpenInExplorer(appId, taskbar.process, click);
         if (!opened) tbf::Log(L"stub: could not open in explorer (%s)", tbf::inject::Describe(result));
     }
     if (!opened) ShowMenu(appId, data, why);

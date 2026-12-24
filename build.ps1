@@ -52,7 +52,7 @@ $open = $common + @('src\open\open.cpp', 'src\open\change.cpp', 'src\open\dock.c
 
 $targets = @(
     @{ Out = 'TbfShell.dll';         Flags = $release; Sources = $panel + 'src\shell\shell.cpp'; Dll = $true; Link = $hardened + $late; About = 'Taskbar Folders panel' }
-    @{ Out = 'TbfLoader.exe';        Flags = $release; Sources = 'src\loader\loader.cpp', 'src\loader\standin.cpp', 'src\loader\symbols.cpp', 'src\shell\log.cpp'; Link = @('/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup') + $hardened; About = 'Taskbar Folders loader' }
+    @{ Out = 'TbfLoader.exe';        Flags = $release; Sources = $common + @('src\loader\loader.cpp', 'src\loader\helper.cpp', 'src\loader\symbols.cpp', 'src\open\dock.cpp'); Link = @('/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup') + $hardened; About = 'Taskbar Folders loader' }
     @{ Out = 'TbfOpen.exe';          Flags = $release; Sources = $open; Link = @('/SUBSYSTEM:WINDOWS') + $hardened; About = 'Taskbar Folders pin' }
     @{ Out = 'TbfOpenTest.exe';      Flags = $release + '/DTBF_TEST'; Sources = $open; Link = , '/SUBSYSTEM:WINDOWS' }  # for trying it on a real Dock
     @{ Out = 'TbfShellTest_d.dll';   Flags = $debug + '/DTBF_TEST'; Sources = $panel; Dll = $true; Link = $late }

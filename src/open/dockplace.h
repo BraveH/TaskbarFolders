@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cwctype>
 #include <string>
 #include <vector>
@@ -53,6 +54,38 @@ inline bool PinOn(const RECT& window, const RECT& island, LONG beside, int index
     if (index < 0 || end > to) return false;
     icon = upright ? RECT{island.left, begin, island.right, end} : RECT{begin, island.top, end, island.bottom};
     return true;
+}
+
+// Whether a row of icons, each as wide as the next, and perhaps up to three lines between them makes glass this long. One
+// that has been squeezed onto a small screen does not, and then PinOn is not to be gone by. `icons` is how many there are.
+inline bool Adds(LONG length, float unit, int& icons) {
+    constexpr float kLine = 11, kEnds = 2 * kPadding - kGap;
+    const float along = (length - 2) / unit - kEnds, slack = 1.5f / unit;  // the glass is cut a pixel wider at each end
+    icons = static_cast<int>((along + slack) / (kIcon + kGap));
+    const float rest = along - icons * (kIcon + kGap);
+    const int lines = static_cast<int>(std::lround(rest / kLine));
+    return icons > 0 && lines <= 3 && std::fabs(rest - lines * kLine) <= slack;
+}
+
+// Whether a click there is on the icon of that place, and would be however far the icons have grown under the pointer
+// (rf-win, dock\magnify.rs): each by the distance of its middle from the pointer, `peak` times at most, and the row stays
+// in the middle of the screen. `pointer` is in units from the row's end at rest. Near an icon's edge it is not sure.
+inline bool Surely(int index, int icons, float pointer, float peak) {
+    constexpr float kReach = 2.5f * (kIcon + kGap), kPi = 3.14159265f, kEdge = 3;
+    for (const float most : {1.0f, (1 + peak) / 2, peak}) {
+        const auto wide = [&](int i) {
+            const float away = std::fabs(pointer - (kPadding + i * (kIcon + kGap) + kIcon / 2));
+            return kIcon * (1 + (most - 1) * 0.5f * (1 + std::cos(kPi * (std::min)(away / kReach, 1.0f))));
+        };
+        float before = 0, grown = 0;
+        for (int i = 0; i < icons; ++i) {
+            grown += wide(i) - kIcon;
+            if (i < index) before += wide(i) + kGap;
+        }
+        const float begin = kPadding + before - grown / 2;
+        if (pointer < begin + kEdge || pointer > begin + wide(index) - kEdge) return false;
+    }
+    return index >= 0 && index < icons;
 }
 
 struct Moment {
@@ -107,9 +140,14 @@ inline std::wstring Setting(const std::wstring& toml, const std::wstring& name) 
 
 // Whether the Dock is set to stand its icons in the plain row that PinOn knows.
 inline bool PlainRow(const std::wstring& settings) {
-    for (const wchar_t* name : {L"dock_window_titles", L"dock_pins_left", L"dock_compact_when_thin", L"dock_middle_low"})
+    for (const wchar_t* name : {L"dock_window_titles", L"dock_pins_left", L"dock_apps_left", L"dock_compact_when_thin", L"dock_middle_low"})
         if (Setting(settings, name) == L"true") return false;
     return Setting(settings, L"dock_ignored_apps").empty();
+}
+
+// How much the icon under the pointer grows.
+inline float PeakOf(const std::wstring& setting) {
+    return setting == L"off" || setting == L"highlight" ? 1.0f : setting == L"subtle" ? 1.25f : 1.55f;
 }
 
 // Whether a pin's identity is that of this folder: its own, and whatever stands for its name and picture after that.
@@ -120,22 +158,26 @@ inline bool IsFolders(const std::wstring& identity, const std::wstring& appId) {
            (identity.size() == own.size() || identity[own.size()] == L'.');
 }
 
-// The folder's place among the pins on the Dock, by its own list (dock-pins.json); it leaves out those whose file is
-// gone, which `there` tells. -1 if the folder is not on it. `kept` is false if the Dock has no list of its own yet.
+// The identities of the pins the Dock shows by its own list (dock-pins.json), in their order; empty for one without. It
+// leaves out those whose file is gone, which `there` tells. False if it has no list of its own yet.
 template <typename There>
-int PlaceIn(const json::Value& list, const std::wstring& appId, There there, bool& kept) {
+bool ListedIn(const json::Value& list, There there, std::vector<std::wstring>& identities) {
     const json::Value* const seeded = list.type == json::Type::Object ? list.Get(L"seeded") : nullptr;
     const json::Value* const pins = list.type == json::Type::Object ? list.Get(L"pins") : nullptr;
-    kept = seeded && seeded->type == json::Type::Bool && seeded->boolean && pins && pins->type == json::Type::Array;
-    if (!kept) return -1;
-    int place = 0;
+    if (!seeded || seeded->type != json::Type::Bool || !seeded->boolean || !pins || pins->type != json::Type::Array) return false;
     for (const json::Value& pin : pins->items) {
         if (pin.type != json::Type::Object || pin.Text(L"name").empty()) continue;
-        if (IsFolders(pin.Text(L"aumid"), appId)) return place;
         const json::Value* const launch = pin.Get(L"launch");
         const std::wstring file = launch && launch->type == json::Type::Object ? launch->Text(L"path") : L"";
-        if (file.empty() || there(file)) ++place;
+        if (file.empty() || there(file)) identities.push_back(pin.Text(L"aumid"));
     }
+    return true;
+}
+
+// The folder's place among them, or -1.
+inline int PlaceIn(const std::vector<std::wstring>& identities, const std::wstring& appId) {
+    for (size_t i = 0; i < identities.size(); ++i)
+        if (IsFolders(identities[i], appId)) return static_cast<int>(i);
     return -1;
 }
 
