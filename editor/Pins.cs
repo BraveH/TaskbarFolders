@@ -137,6 +137,16 @@ public static class Pins
         ? Directory.GetFiles(Pinned, "*.lnk").Where(file => IsFor(file, folder)).ToList()
         : new List<string>();
 
+    // Whether something else has a pin's file to itself at the moment.
+    public static bool AnyHeld()
+    {
+        foreach (var file in Directory.Exists(Pinned) ? Directory.GetFiles(Pinned, "*.lnk") : Array.Empty<string>())
+            try { File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose(); }
+            catch (FileNotFoundException) { }
+            catch (Exception e) when (Files.IsTrouble(e)) { return true; }
+        return false;
+    }
+
     // Writes the folder's icon and shortcut. Returns the shortcut, and the identity its pin should have.
     public static (string Shortcut, string Identity) Write(Store store, Node folder)
     {

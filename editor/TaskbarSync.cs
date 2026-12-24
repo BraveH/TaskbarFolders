@@ -3,6 +3,7 @@
 // not prompt for each one; reading the list and unpinning need nothing of it.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -144,11 +145,13 @@ public static class TaskbarSync
             if (wait > TimeSpan.Zero) await Task.Delay(wait);
         }
         var lost = Lost(config, lately);
-        if (lost.Count > 0)
+        for (var i = 0; i < 10 && lost.Count > 0; i++)  // or it cannot be read just now
         {
-            await Task.Delay(1000);  // or it could not be read just now
+            await Task.Delay(500);
             lost = Lost(config, lately);
+            if (i > 0 && !Pins.AnyHeld()) break;
         }
+        await Sweep(config);
         foreach (var folder in config.Folders)
             if (all || lately.Contains(folder.Id ?? ""))
                 foreach (var pin in Pins.PinnedCopies(folder)) ShellInterop.Changed(pin);
@@ -165,6 +168,28 @@ public static class TaskbarSync
             else unsettled.Remove(key);
         }
         return again;
+    }
+
+    // Shortcuts of these folders among the pins' files that are no pins: the taskbar leaves one behind that it
+    // could not read. The next pin of the folder would be called "Apps (2)" for it.
+    static async Task Sweep(Config config)
+    {
+        var strays = Strays(config);
+        if (strays.Count == 0) return;
+        await Task.Delay(700);
+        // Only what is one at both times. A pin whose file is held just now looks like no pin.
+        foreach (var file in strays.Intersect(Strays(config), StringComparer.OrdinalIgnoreCase))
+            try { File.Delete(file); }
+            catch (Exception e) when (Files.IsTrouble(e)) { }  // the next time then
+    }
+
+    static List<string> Strays(Config config)
+    {
+        if (Pins.AnyHeld() || PinnedList.Pins() is not { } pins || Pins.AnyHeld() ||
+            pins.Any(pin => pin.Path.Length == 0 && config.Folders.Any(folder => Pins.Belongs(pin.AppId, folder))))
+            return new();
+        return config.Folders.SelectMany(Pins.PinnedCopies)
+            .Where(file => !pins.Any(pin => pin.Path.Equals(file, StringComparison.OrdinalIgnoreCase))).ToList();
     }
 
     // Of these, the folders that should have a pin and have none.
