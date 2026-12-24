@@ -53,7 +53,7 @@
       <MenuItem Header="{l:T 'Screenshots, live'}" Click="NewScreenshots_Click" />
       <MenuItem Header="{l:T 'Another directory, live…'}" Click="NewLive_Click" />
       <Separator />
-      <MenuItem x:Name="PinMenu" Header="{l:T 'Show on taskbar'}" IsCheckable="True" Click="PinMenu_Click" />
+      <MenuItem x:Name="PinMenu" Header="{l:T 'Pin to taskbar'}" Click="PinMenu_Click" />
       <Separator />
       <MenuItem Header="{l:T 'Import from App Group…'}" Click="Import_Click" />
       <MenuItem Header="{l:T 'Open the data folder'}" Click="OpenData_Click" />
@@ -150,16 +150,21 @@
             <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
               <Setter Property="IsExpanded" Value="{Binding Expanded, Mode=TwoWay}" />
               <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+              <Setter Property="AutomationProperties.ItemStatus" Value="{Binding PinNote}" />
+              <Setter Property="AutomationProperties.HelpText" Value="{Binding PinNote}" />
             </Style>
           </TreeView.ItemContainerStyle>
           <TreeView.ItemTemplate>
             <HierarchicalDataTemplate ItemsSource="{Binding Subfolders}">
               <Grid MinWidth="160">
-                <Border x:Name="Mark" CornerRadius="6" BorderThickness="1.5" BorderBrush="Transparent" Padding="2,1">
+                <Border x:Name="Mark" CornerRadius="6" BorderThickness="1.5" BorderBrush="Transparent" Padding="2,1"
+                        ToolTip="{Binding PinNote}">
                   <StackPanel x:Name="Row" Orientation="Horizontal">
                     <Image Source="{Binding Image}" Width="22" Height="22" Margin="0,0,9,0"
                            RenderOptions.BitmapScalingMode="HighQuality" />
                     <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="Pin" Text="&#xE840;" Style="{StaticResource Glyph}" FontSize="11" Margin="8,0,0,0"
+                               Foreground="{DynamicResource MutedBrush}" Visibility="Collapsed" />
                   </StackPanel>
                 </Border>
                 <!-- where a dragged folder would go -->
@@ -178,9 +183,11 @@
                 <DataTrigger Binding="{Binding DropMark}" Value="after">
                   <Setter TargetName="Below" Property="Visibility" Value="Visible" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding Off}" Value="True">
+                <DataTrigger Binding="{Binding PinState}" Value="pinned">
+                  <Setter TargetName="Pin" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding PinState}" Value="unpinned">
                   <Setter TargetName="Row" Property="Opacity" Value="0.45" />
-                  <Setter TargetName="Mark" Property="ToolTip" Value="{l:T 'Not on the taskbar'}" />
                 </DataTrigger>
               </HierarchicalDataTemplate.Triggers>
             </HierarchicalDataTemplate>
@@ -223,7 +230,14 @@
               <TextBlock Text="&#xE70F;" Style="{StaticResource Glyph}" Foreground="{DynamicResource MutedBrush}" />
             </Button>
           </Grid>
-          <TextBlock x:Name="FolderCount" Style="{StaticResource Muted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+          <DockPanel>
+            <StackPanel x:Name="PinStatus" DockPanel.Dock="Left" Orientation="Horizontal">
+              <TextBlock x:Name="PinSign" Text="&#xE840;" Style="{StaticResource Glyph}" FontSize="11" Margin="0,0,6,0"
+                         Foreground="{DynamicResource MutedBrush}" />
+              <TextBlock x:Name="PinWords" Style="{StaticResource Muted}" TextWrapping="NoWrap" />
+            </StackPanel>
+            <TextBlock x:Name="FolderCount" Style="{StaticResource Muted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
         </StackPanel>
       </DockPanel>
 

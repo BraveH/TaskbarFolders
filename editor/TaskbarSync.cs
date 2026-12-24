@@ -46,21 +46,21 @@ public static class TaskbarSync
 
     // Brings the taskbar to what the folders say: asks for the pins that are missing or out of date, and
     // takes away those of folders that are gone. The configuration must be saved first, since Explorer
-    // reads it before it pins. Returns the folders whose new pin is on its way, and whether something
-    // could not be asked because folders are not running.
-    public static (List<Node> awaited, bool unasked) Apply(Store store, Config config,
+    // reads it before it pins. Returns the folders whose new pin is on its way, and those whose pin could
+    // not be asked for.
+    public static (List<Node> awaited, List<Node> unasked) Apply(Store store, Config config,
         IEnumerable<(string AppId, string Path)> pins)
     {
         var here = pins.ToList();
         var awaited = new List<Node>();
-        var unasked = false;
+        var unasked = new List<Node>();
         foreach (var orphan in Pins.Orphans(config)) PinnedList.Unpin(orphan);
         foreach (var folder in config.Folders)
         {
             var key = folder.Id ?? "";  // a folder at the top always has one
             if (folder.Off)
             {
-                asked.Remove(key);
+                Forget(folder);
                 continue;
             }
             var (shortcut, identity) = Pins.Write(store, folder);
@@ -85,7 +85,7 @@ public static class TaskbarSync
             if (asked.TryGetValue(key, out var last) && last == wanted) continue;
             if (!Ask(identity, present ? Pins.Source(store, shortcut, old) : shortcut, old))
             {
-                unasked = true;
+                if (!present) unasked.Add(folder);
                 continue;
             }
             asked[key] = wanted;
@@ -104,14 +104,28 @@ public static class TaskbarSync
     // By folder, what has been asked of Explorer and not yet seen to be so.
     static readonly Dictionary<string, string> asked = new(StringComparer.OrdinalIgnoreCase);
 
+    // Whether a new pin of this folder has been asked for and is still being waited for.
+    public static bool Awaits(Node folder) => folder.Pinned != true && !folder.Off && unsettled.ContainsKey(folder.Id ?? "");
+
+    // What was asked for this folder counts no more: its pin may be asked for again, as often as at first.
+    public static void Forget(Node folder)
+    {
+        asked.Remove(folder.Id ?? "");
+        unsettled.Remove(folder.Id ?? "");
+    }
+
     // Waits a few seconds for the new pins to appear, and notes those that did; they are taken out of
-    // the list, so what is left was not pinned. True if any was.
-    public static async Task<bool> Confirm(List<Node> awaited)
+    // the list, so what is left was not pinned. So are folders that are removed or switched off meanwhile:
+    // nobody waits for those. True if any was pinned.
+    public static async Task<bool> Confirm(Config config, List<Node> awaited)
     {
         var any = false;
-        for (var i = 0; i < 40 && awaited.Count > 0; i++)
+        // Less long when one is asked for once more: Settle looks again after this, and somebody is waiting to be told.
+        var tries = awaited.Any(folder => unsettled.TryGetValue(folder.Id ?? "", out var pin) && pin.Times == 1) ? 40 : 10;
+        for (var i = 0; i < tries && awaited.Count > 0; i++)
         {
             await Task.Delay(100);
+            Unwanted(config, awaited);
             if (PinnedList.AppIds() is not { } pinned) break;
             foreach (var folder in awaited.Where(folder => pinned.Any(identity => Pins.Belongs(identity, folder))).ToList())
             {
@@ -122,6 +136,10 @@ public static class TaskbarSync
         }
         return any;
     }
+
+    // Takes out the folders that are to have no pin any more.
+    public static void Unwanted(Config config, List<Node> folders) =>
+        folders.RemoveAll(folder => folder.Off || !config.Folders.Contains(folder));
 
     // By folder, the pins asked for that have not been looked at since: when, and how often each was asked for.
     static readonly Dictionary<string, (DateTime When, int Times)> unsettled = new(StringComparer.OrdinalIgnoreCase);
@@ -219,8 +237,11 @@ public static class TaskbarSync
         public IntPtr Data;
     }
 
+    // Tests answer themselves.
+    internal static Func<string, string, string, bool> Ask { get; set; } = AskExplorer;
+
     // Through the panel's window. False if folders are not running in the taskbar.
-    static bool Ask(string appId, string shortcut, string replaces)
+    static bool AskExplorer(string appId, string shortcut, string replaces)
     {
         var window = Panel();
         if (window == IntPtr.Zero) return false;

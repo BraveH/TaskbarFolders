@@ -504,7 +504,7 @@ public partial class MainWindow : Window
         EarlierMenu.IsEnabled = node != null && list!.IndexOf(node) > 0;
         LaterMenu.IsEnabled = node != null && list!.IndexOf(node) < list.Count - 1;
         PinMenu.IsEnabled = !settingsShown && current != null && IsRoot(current);
-        PinMenu.IsChecked = PinMenu.IsEnabled && Shown(current!);
+        PinMenu.Header = T(PinMenu.IsEnabled && Shown(current!) ? "Unpin from taskbar" : "Pin to taskbar");
     }
 
     void Window_KeyDown(object sender, KeyEventArgs e)
@@ -724,7 +724,7 @@ public partial class MainWindow : Window
         if (shown) OpenFolder(owner ?? config.Folders.FirstOrDefault());
         else ShowInspector();
         var said = inside > 0 ? Count("Removed “{1}” and the {0} item in it.|Removed “{1}” and the {0} items in it.", inside, node.Name) : T("Removed “{0}”.", node.Name);
-        if (pinned) said += " " + T("It comes off the taskbar too.");
+        if (pinned) said += " " + T("It is unpinned from the taskbar too.");
         undoRemove = () =>
         {
             list.Insert(Math.Min(at, list.Count), node);
@@ -763,18 +763,34 @@ public partial class MainWindow : Window
 
     // ---- the taskbar ----------------------------------------------------------------------
 
+    // A button and a menu say what they will do; whether the folder is pinned is said beside its name and in the list.
     void UpdatePin()
     {
+        var pins = ManagesTaskbar ? Pins.PinnedIdentities() : new();
+        foreach (var folder in config.Folders)
+        {
+            var there = !folder.Off && (!ManagesTaskbar || pins.Any(identity => Pins.Belongs(identity, folder)));
+            folder.PinState = there ? "pinned" : Pinning(folder) ? "pinning" : "unpinned";
+            folder.PinNote = folder.PinState switch
+            {
+                "pinned" => T("Pinned to the taskbar"),
+                "pinning" => T("Being pinned to the taskbar…"),
+                _ => T("Not pinned to the taskbar"),
+            };
+            foreach (var below in folder.Descendants()) below.PinState = below.PinNote = null;
+        }
         var root = current != null && IsRoot(current);
-        PinButton.Visibility = root ? Visibility.Visible : Visibility.Collapsed;
+        PinButton.Visibility = PinStatus.Visibility = root ? Visibility.Visible : Visibility.Collapsed;
         if (!root) return;
-        var shown = Shown(current!);
-        PinGlyph.Text = shown ? "\uE73E" : "\uE718";
-        PinLabel.Text = shown ? T("On taskbar") : T("Show on taskbar");
+        var shown = current!.PinState == "pinned";
+        PinSign.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        PinWords.Text = current.PinNote + "  ·  ";
+        PinGlyph.Text = shown ? "\uE77A" : "\uE718";
+        PinLabel.Text = shown ? T("Unpin from taskbar") : current.PinState == "pinning" ? T("Pinning…") : T("Pin to taskbar");
         System.Windows.Automation.AutomationProperties.SetName(PinButton, PinLabel.Text);  // also when only its sign shows
         PinButton.ToolTip = shown
-            ? T("Click to take it off the taskbar. The folder is kept here.")
-            : T("Pins this folder to the taskbar.");
+            ? T("Takes this folder off the taskbar. It is kept here.")
+            : T("Puts this folder on the taskbar.");
     }
 
     // In a narrow window the button keeps its sign and gives its words' room to the folder's name.
@@ -783,12 +799,17 @@ public partial class MainWindow : Window
 
     void Pin_Click(object sender, RoutedEventArgs e)
     {
-        if (current != null && IsRoot(current)) SetShown(current, !Shown(current));
+        if (current != null && IsRoot(current)) TogglePin(current);
     }
 
     void PinMenu_Click(object sender, RoutedEventArgs e)
     {
-        if (current != null && IsRoot(current)) SetShown(current, PinMenu.IsChecked);
+        if (current != null && IsRoot(current)) TogglePin(current);
+    }
+
+    void TogglePin(Node folder)
+    {
+        if (!Pinning(folder)) SetShown(folder, !Shown(folder));  // else what was asked for is still being done
     }
 
     // ---- newer versions -------------------------------------------------------------------

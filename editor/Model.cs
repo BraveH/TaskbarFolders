@@ -57,6 +57,7 @@ public sealed class Node : INotifyPropertyChanged
     [JsonPropertyName("pinned")] public bool? Pinned { get; set; }
     [JsonPropertyName("items")] public ObservableCollection<Node>? Items { get; set; }
 
+    string? _pinState, _pinNote;
     [JsonIgnore] public bool IsFolder => Kind == "folder";
     [JsonIgnore] public bool IsLive => IsFolder && !string.IsNullOrEmpty(Live);
     [JsonIgnore] public bool TakesItems => IsFolder && !IsLive;
@@ -65,6 +66,9 @@ public sealed class Node : INotifyPropertyChanged
     [JsonIgnore] public string? Problem { get => _problem; set { _problem = value; Changed(); Changed(nameof(Broken)); } }
     [JsonIgnore] public bool Broken => _problem != null;
     [JsonIgnore] public bool Expanded { get; set; }
+    // Folders at the top: "pinned", "pinning" or "unpinned", and that in words. Kept by MainWindow.UpdatePin.
+    [JsonIgnore] public string? PinState { get => _pinState; set { if (_pinState != value) { _pinState = value; Changed(); } } }
+    [JsonIgnore] public string? PinNote { get => _pinNote; set { if (_pinNote != value) { _pinNote = value; Changed(); } } }
     // While something is dragged over it: "before", "after", "into" or nothing.
     [JsonIgnore] public string? DropMark { get => _dropMark; set { if (_dropMark != value) { _dropMark = value; Changed(); } } }
     // The folders among the items, for the sidebar.
@@ -94,6 +98,7 @@ public sealed class Settings
     [JsonPropertyName("maxHeightPercent")] public int MaxHeightPercent { get; set; } = 50;
     [JsonPropertyName("keepTaskbarShown")] public bool KeepTaskbarShown { get; set; } = true;
     [JsonPropertyName("markFolders")] public bool MarkFolders { get; set; } = true;
+    [JsonPropertyName("rustyFilesDock")] public bool RustyFilesDock { get; set; } = true;  // the editor's: RustyDock.cs
     [JsonPropertyName("language")] public string? Language { get; set; }  // null: as Windows
     [JsonPropertyName("checkForUpdates")] public bool CheckForUpdates { get; set; } = true;  // the editor's
 }

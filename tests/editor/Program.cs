@@ -359,10 +359,137 @@ static class Program
         Check(Place.From(["--at-folder"]) == null && Place.From([]) == null && Place.From(["--theme", "dark"]) == null, "no place given");
     }
 
+    // The list of the Dock of RustyFiles, which is another program's.
+    static void OnTheDock()
+    {
+        var directory = Fresh();
+        string list = Path.Combine(directory, "dock-pins.json"), memory = Path.Combine(directory, "dock.json");
+        var config = With("Apps", "AI");
+        Node apps = config.Folders[0], ai = config.Folders[1];
+        var picture = "1";
+        RustyDock.Entry? Made(Node folder) => folder.Name == "" ? null : new(folder.Id!, folder.Name, $"{Config.AppIdPrefix}{folder.Id}.{picture}ABC", $@"C:\Menu\{folder.Name}.lnk", $@"C:\pins\{folder.Id}-{picture}.ico");
+        bool Sync() => RustyDock.Sync(list, memory, config, Made);
+        System.Text.Json.Nodes.JsonObject Now() => (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(list))!;
+        string Shown(string which = "pins") => string.Join(",", ((System.Text.Json.Nodes.JsonArray?)Now()[which])?.Select(pin => (string)pin!["name"]!) ?? []);
+        void TakeOff(string name)
+        {
+            var root = Now();
+            var pins = (System.Text.Json.Nodes.JsonArray)root["pins"]!;
+            pins.Remove(pins.First(pin => (string)pin!["name"]! == name));
+            File.WriteAllText(list, root.ToJsonString());
+        }
+
+        Check(!Sync() && !File.Exists(list), "a Dock without a list of its own is not given one");
+        File.WriteAllText(list, "{\"version\":1,\"seeded\":false,\"pins\":[]}");
+        Check(!Sync() && Shown() == "", "nor is one it has not begun filled");
+        const string chrome = "{\"name\":\"Chrome\",\"aumid\":\"chrome\",\"exe\":\"c:\\\\chrome.exe\",\"launch\":{\"kind\":\"link\",\"path\":\"C:\\\\é.lnk\"},\"icon\":{\"kind\":\"shell\",\"name\":\"x\"},\"later\":[1,2]}";
+        File.WriteAllText(list, "{\"version\":1,\"seeded\":true,\"new\":{\"a\":1},\"pins\":[" + chrome + "]}");
+        Check(Sync() && Shown() == "Chrome,Apps,AI", "folders are added after what is there");
+        Check(Now()["pins"]![0]!.ToJsonString() == System.Text.Json.Nodes.JsonNode.Parse(chrome)!.ToJsonString() && (int)Now()["new"]!["a"]! == 1, "which stays as it was, with what we do not know");
+        var pin = Now()["pins"]![1]!;
+        Check((string)pin["aumid"]! == $"taskbarfolders.folder.{apps.Id}.1abc" && pin["exe"] == null && (string)pin["launch"]!["kind"]! == "link" &&
+              (string)pin["launch"]!["path"]! == @"C:\Menu\Apps.lnk" && (string)pin["icon"]!["path"]! == $@"C:\pins\{apps.Id}-1.ico", "each as the Dock writes one, by its identity and not its program");
+        Check(!Sync(), "once is enough");
+        picture = "2";
+        apps.Name = "Tools";
+        Check(Sync() && Shown() == "Chrome,Tools,AI" && ((string)Now()["pins"]![1]!["icon"]!["path"]!).EndsWith("-2.ico"), "a new name or picture arrives, in the same place");
+        apps.Name = "";
+        Check(!Sync() && Shown() == "Chrome,Tools,AI", "a name being typed does not");
+        apps.Name = "Tools";
+
+        TakeOff("AI");
+        Check(!Sync() && Shown() == "Chrome,Tools", "a folder taken off the Dock stays off");
+        picture = "3";
+        Check(Sync() && Shown() == "Chrome,Tools", "also when it changes");
+        ai.Disabled = true;
+        Sync();
+        ai.Disabled = null;
+        Check(Sync() && Shown() == "Chrome,Tools,AI", "until it is switched off and on again");
+
+        // Moved to the Dock's left island, and there twice.
+        var moved = Now();
+        var tools = moved["pins"]![1]!.DeepClone();
+        ((System.Text.Json.Nodes.JsonArray)moved["pins"]!).RemoveAt(1);
+        moved["left"] = new System.Text.Json.Nodes.JsonArray(tools, tools.DeepClone());
+        File.WriteAllText(list, moved.ToJsonString());
+        Check(Sync() && Shown() == "Chrome,AI" && Shown("left") == "Tools", "one is found wherever it was put, and is there once");
+
+        config.Folders.Remove(ai);
+        Check(Sync() && Shown() == "Chrome", "a folder that is gone goes");
+        Check(RustyDock.Sync(list, memory, new Config(), Made) && Shown() == "Chrome" && Shown("left") == "", "and all of them, when they are not to be there");
+        Check(Sync() && Shown() == "Chrome,Tools", "to come back when they are");
+
+        foreach (var foreign in new[] { "not json", "[]", "{\"version\":2,\"seeded\":true,\"pins\":[]}", "{\"version\":1,\"seeded\":true,\"pins\":{}}" })
+        {
+            File.WriteAllText(list, foreign);
+            Check(!Sync() && File.ReadAllText(list) == foreign, "a list we do not understand is left alone: " + foreign);
+        }
+
+        // Shown from Windows' taskbar at first; the first change made to the Dock is that one is taken off.
+        File.Delete(list);
+        config.Folders.Add(ai);
+        apps.Pinned = ai.Pinned = true;
+        Sync();
+        File.WriteAllText(list, "{\"version\":1,\"seeded\":true,\"pins\":[" + chrome + "]}");
+        config.Folders.Add(With("New").Folders[0]);
+        Check(Sync() && Shown() == "Chrome,New", "taken off with the first change, they stay off; a new one is added");
+        Directory.Delete(directory, true);
+    }
+
+    // A pin that does not come: it is asked for again a few times, given up, and asked for anew when the user does.
+    static void PinsThatDoNotCome()
+    {
+        var directory = Fresh();
+        Pins.Pinned = Path.Combine(directory, "taskbar");
+        Directory.CreateDirectory(Pins.Pinned);
+        var store = new Store(Path.Combine(directory, "data"));
+        var config = With("Apps", "AI");
+        Node apps = config.Folders[0], ai = config.Folders[1];
+        int asked = 0;
+        var comes = false;
+        TaskbarSync.Ask = (identity, _, _) =>
+        {
+            ++asked;
+            if (comes) PinnedList.Now.Add((identity, ""));
+            return true;
+        };
+        ai.Disabled = true;
+        (List<Node> awaited, List<Node> unasked) Apply() => TaskbarSync.Apply(store, config, PinnedList.Pins()!);
+
+        for (var i = 1; i <= 3; i++)
+        {
+            var (awaited, _) = Apply();
+            Check(awaited.SequenceEqual([apps]) && asked == i && TaskbarSync.Awaits(apps) && !TaskbarSync.Awaits(ai), $"a pin is asked for, time {i}");
+            Check(TaskbarSync.Settle(config, all: false).Result == i < 3, $"and again if it did not come, time {i}");
+        }
+        Check(!TaskbarSync.Awaits(apps) && Apply().awaited.Count == 0 && asked == 3, "then it is given up");
+        TaskbarSync.Forget(apps);
+        comes = true;
+        var last = Apply().awaited;
+        Check(asked == 4 && last.Count == 1, "the user's click asks again");
+        Check(TaskbarSync.Confirm(config, last).Result && last.Count == 0 && apps.Pinned == true && !TaskbarSync.Awaits(apps), "and it is there");
+
+        // Removed or switched off while its pin is waited for: that is no failure to speak of.
+        comes = false;
+        ai.Disabled = null;
+        var waited = Apply().awaited;
+        Check(waited.SequenceEqual([ai]), "another is waited for");
+        config.Folders.Remove(ai);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Check(!TaskbarSync.Confirm(config, waited).Result && waited.Count == 0 && watch.ElapsedMilliseconds < 2000, "one that is removed is not waited for");
+        TaskbarSync.Ask = (_, _, _) => false;
+        config.Folders.Add(ai);
+        TaskbarSync.Forget(ai);
+        Check(Apply().unasked.SequenceEqual([ai]) && !TaskbarSync.Awaits(ai), "one that cannot be asked for is named");
+        Directory.Delete(directory, true);
+    }
+
     [STAThread]
     static int Main()
     {
         Places();
+        OnTheDock();
+        PinsThatDoNotCome();
         Speaking();
         Meanwhile();
         Saving();

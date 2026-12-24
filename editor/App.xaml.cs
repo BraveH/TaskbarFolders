@@ -187,6 +187,7 @@ public partial class App : Application
         store.Save(config);
         foreach (var folder in config.Folders) Pins.Write(store, folder);
         Pins.RemoveStale(store, config);
+        RustyDock.Sync(store, config);
         var code = 0;
         if (store.OnTaskbar && PinnedList.Pins() is { } pins)
         {
@@ -196,8 +197,8 @@ public partial class App : Application
             for (List<(string, string)>? here = pins; here != null;)
             {
                 var (awaited, unasked) = TaskbarSync.Apply(store, config, here);
-                if (await TaskbarSync.Confirm(awaited)) store.Save(config);
-                code = awaited.Count > 0 || unasked ? 1 : 0;
+                if (await TaskbarSync.Confirm(config, awaited)) store.Save(config);
+                code = awaited.Count + unasked.Count > 0 ? 1 : 0;
                 here = await TaskbarSync.Settle(config, all: true) ? PinnedList.Pins() : null;
             }
         }
@@ -209,6 +210,7 @@ public partial class App : Application
     static int UnpinAll(Store store)
     {
         if (!store.OnTaskbar) return 0;
+        RustyDock.Clear(store);
         // Every pin of ours, whether the configuration can be read or not.
         foreach (var identity in Pins.Orphans(new Config())) PinnedList.Unpin(identity);
         Pins.RemoveStale(store, new Config());  // and every folder's shortcut in the Start menu

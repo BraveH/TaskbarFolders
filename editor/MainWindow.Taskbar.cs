@@ -43,11 +43,12 @@ public partial class MainWindow
         syncTimer.Start();
     }
 
-    async Task SyncTaskbar()
+    // `now`: a pin was asked for with a click, which does not wait for anything.
+    async Task SyncTaskbar(bool now = false)
     {
         if (!ManagesTaskbar) return;
         // Not while a name is being typed: it is done with Enter, or on leaving the box.
-        if (FolderName.IsKeyboardFocused) return;
+        if (!now && FolderName.IsKeyboardFocused) return;
         if (syncing)
         {
             syncAgain = true;
@@ -63,8 +64,9 @@ public partial class MainWindow
                 if (PinnedList.Pins() is not { } pins) break;
                 if (TaskbarSync.Notice(config, pins.Select(pin => pin.AppId))) store.Save(config);
                 var (awaited, unasked) = TaskbarSync.Apply(store, config, pins);
+                RustyDock.Sync(store, config);
                 UpdatePin();
-                if (await TaskbarSync.Confirm(awaited)) store.Save(config);
+                if (await TaskbarSync.Confirm(config, awaited)) store.Save(config);
                 UpdatePin();
                 var all = !looked;
                 looked = true;
@@ -73,12 +75,31 @@ public partial class MainWindow
                     syncAgain = true;
                     continue;
                 }
-                if (awaited.Count > 0 || unasked)
-                    ShowToast(unasked ? T("Folders are not running in the taskbar, so nothing could be pinned.")
-                        : T("“{0}” could not be pinned to the taskbar.", awaited.First().Name));
+                UpdatePin();
+                SayUnpinned(awaited.Concat(unasked).ToList());
             } while (syncAgain);
         }
-        finally { syncing = false; }
+        finally
+        {
+            syncing = false;
+            UpdatePin();
+        }
+    }
+
+    // Folders whose pin did not come. Each is told of once, until it is asked for again: not at every change that
+    // is made to something else afterwards.
+    readonly HashSet<string> toldUnpinned = new();
+
+    void SayUnpinned(List<Node> folders)
+    {
+        TaskbarSync.Unwanted(config, folders);  // removed while it was being waited for
+        folders.RemoveAll(folder => !toldUnpinned.Add(folder.Id ?? ""));
+        if (folders.FirstOrDefault(folder => folder == current) is not { } folder && (folder = folders.FirstOrDefault()) == null) return;
+        ShowToast(TaskbarSync.Running ? T("“{0}” could not be pinned to the taskbar.", folder.Name)
+            : T("Folders are not running in the taskbar, so nothing could be pinned."), "Try again", () =>
+        {
+            if (!folder.Off && config.Folders.Contains(folder)) SetShown(folder, true);
+        });
     }
 
     // As the window goes: what is asked for now is still done after it has gone, and a copy without a window
@@ -91,6 +112,7 @@ public partial class MainWindow
         // Not while one asked for is still to be seen to: a pin that is not there yet is no pin taken off.
         if (!TaskbarSync.Unsettled && TaskbarSync.Notice(config, pins.Select(pin => pin.AppId))) store.Save(config);
         TaskbarSync.Apply(store, config, pins);
+        RustyDock.Sync(store, config);
         if (!TaskbarSync.Unsettled || Environment.ProcessPath is not { } self) return;
         try { System.Diagnostics.Process.Start(self, "--sync-taskbar --later")?.Dispose(); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }  // as it was before
@@ -99,17 +121,37 @@ public partial class MainWindow
     // Switched on, a folder is pinned; switched off, it stays here without a pin.
     async void SetShown(Node folder, bool shown)
     {
+        HideToast();  // what it says may be of the time before
+        if (!shown && ManagesTaskbar)
+        {
+            foreach (var identity in OwnPins(folder)) PinnedList.Unpin(identity);
+            if (OwnPins(folder).Count > 0)  // it is still there: then that is what is shown
+            {
+                ShowToast(T("“{0}” could not be unpinned from the taskbar.", folder.Name));
+                UpdatePin();
+                return;
+            }
+        }
         folder.Disabled = shown ? null : true;
         folder.Pinned = null;
-        if (!shown && ManagesTaskbar)
-            foreach (var identity in PinnedList.AppIds()?.Where(identity => Pins.Belongs(identity, folder)).ToList() ?? new())
-                PinnedList.Unpin(identity);
+        toldUnpinned.Remove(folder.Id ?? "");
+        TaskbarSync.Forget(folder);
+        pinning = shown && ManagesTaskbar ? folder : null;
         Changed();
         Save();
         UpdatePin();
-        await SyncTaskbar();
+        await SyncTaskbar(now: true);
     }
 
-    // On the taskbar now, or about to be.
+    static List<string> OwnPins(Node folder) =>
+        PinnedList.AppIds()?.Where(identity => Pins.Belongs(identity, folder)).ToList() ?? new();
+
+    // The folder whose pin was asked for with the last click, until that has come out one way or the other.
+    Node? pinning;
+
+    // On its way to the taskbar: neither there nor not there.
+    bool Pinning(Node folder) => ManagesTaskbar && !folder.Off && (TaskbarSync.Awaits(folder) || syncing && folder == pinning) && !Shown(folder);
+
+    // On the taskbar now.
     bool Shown(Node folder) => !folder.Off && (!ManagesTaskbar || Pins.PinnedCopies(folder).Count > 0);
 }

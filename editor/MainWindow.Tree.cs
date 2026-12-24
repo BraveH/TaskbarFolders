@@ -53,9 +53,8 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
         if (IsRoot(folder))
         {
-            var shown = new MenuItem { Header = T("Show on taskbar"), IsCheckable = true, IsChecked = Shown(folder) };
-            shown.Click += (_, _) => SetShown(folder, shown.IsChecked);
-            menu.Items.Add(shown);
+            var shown = Shown(folder);
+            Entry(shown ? "Unpin from taskbar" : "Pin to taskbar", shown ? "\uE77A" : "\uE718", () => TogglePin(folder), enabled: !Pinning(folder));
         }
         var siblings = HolderOf(folder).list.Where(node => node.IsFolder).ToList();
         Entry("Move up", "\uE74A", () => MoveFolder(folder, -1), "Ctrl+Up", siblings.IndexOf(folder) > 0);

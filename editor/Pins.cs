@@ -14,7 +14,8 @@ public static class Pins
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Taskbar Folders")
         : Path.Combine(store.Directory, "programs");
 
-    public static string Pinned =>
+    // Where Windows keeps the files of its pins. Tests have a directory of their own.
+    public static string Pinned { get; internal set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                      @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
 
@@ -137,6 +138,11 @@ public static class Pins
         ? Directory.GetFiles(Pinned, "*.lnk").Where(file => IsFor(file, folder)).ToList()
         : new List<string>();
 
+    // The identities of all our pins.
+    public static List<string> PinnedIdentities() => Directory.Exists(Pinned)
+        ? Directory.GetFiles(Pinned, "*.lnk").Select(file => IdentityOf(ShellInterop.ReadShortcut(file))).OfType<string>().ToList()
+        : new List<string>();
+
     // Whether something else has a pin's file to itself at the moment.
     public static bool AnyHeld()
     {
@@ -165,12 +171,22 @@ public static class Pins
             ShellInterop.WriteShortcut(shortcut, StubPath, "--appid " + identity, icon, identity, folder.Name);
         // Earlier pictures go, but for one that a pin still shows until it has been replaced.
         var shown = store.OnTaskbar
-            ? PinnedCopies(folder).Select(copy => ShellInterop.ReadShortcut(copy)?.IconPath ?? "").ToList()
+            ? PinnedCopies(folder).Select(copy => ShellInterop.ReadShortcut(copy)?.IconPath ?? "").Concat(RustyDock.Pictures()).ToList()
             : new List<string>();
         foreach (var old in Icons(store, folder))
             if (!old.Equals(icon, StringComparison.OrdinalIgnoreCase) && !shown.Contains(old, StringComparer.OrdinalIgnoreCase))
                 File.Delete(old);
         return (shortcut, identity);
+    }
+
+    // The folder's shortcut as Write has left it, for the Dock of RustyFiles.
+    public static RustyDock.Entry? Made(Store store, Node folder)
+    {
+        if (!Directory.Exists(Programs(store))) return null;
+        var shortcut = ShortcutPath(store, folder);
+        return File.Exists(shortcut) && ShellInterop.ReadShortcut(shortcut) is { } link && IdentityOf(link) is { } identity
+            ? new RustyDock.Entry(folder.Id ?? "", folder.Name, identity, shortcut, link.IconPath)
+            : null;
     }
 
     // Windows names a new pin after the shortcut it is made from, and adds "(2)" while the pin being

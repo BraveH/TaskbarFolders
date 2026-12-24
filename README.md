@@ -138,7 +138,7 @@ and behaves on the right](docs/settings.png)
 | Give something a picture | drag an image onto its tile, or choose one under **Icon** |
 | Bring over App Group's groups | **Import from App Group…** (as folders of their own, or inside one folder) |
 | Put a folder on the taskbar | nothing to do: every folder at the top of the list is pinned there by itself |
-| Take one off | unpin it on the taskbar, or switch off **Show on taskbar** (it is kept, dimmed, and can be switched back on) |
+| Take one off | unpin it on the taskbar, or right-click it in the list and choose **Unpin from taskbar** (it is kept, dimmed, and **Pin to taskbar** puts it back) |
 | Rename, reorder or nest folders | in the side list: right-click a folder, or drag it above, below or into another; the taskbar follows |
 
 Explorer itself makes the pins, so Windows does not ask you to confirm each one. A folder whose name or

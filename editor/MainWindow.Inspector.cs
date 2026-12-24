@@ -194,7 +194,7 @@ public partial class MainWindow
     void ShowFolder(Node folder)
     {
         var root = IsRoot(folder);
-        Head(folder, root ? "Folder on the taskbar" : "Folder");
+        Head(folder, "Folder");
         if (folder != current) Action(Line(Inspector), "Open", () => OpenFolder(folder), "Primary");
         if (folder != current) Field(Inspector, "Name", folder.Name, value => folder.Name = value);
 
@@ -539,6 +539,17 @@ public partial class MainWindow
             Changed();
         });
         Caption(marks, "As Windows does under open programs: on the folder it is in, on the ones around that, and on the folder's button on the taskbar.");
+
+        if (RustyDock.Found)
+        {
+            var dock = Card("RustyFiles Dock");
+            Switch(dock, "Keep my folders on the Dock", config.Settings.RustyFilesDock, value =>
+            {
+                config.Settings.RustyFilesDock = value;
+                Changed();
+            });
+            Caption(dock, "The Dock shows what is on Windows' taskbar until you change something on it. From then on it has a list of its own, and your folders are kept in that. One that you take off the Dock stays off.");
+        }
 
         var language = Card("Language");
         var codes = new string?[] { null }.Concat(Words.All.Select(known => known.Code)).ToArray();
