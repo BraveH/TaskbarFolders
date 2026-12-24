@@ -239,6 +239,7 @@ public partial class MainWindow : Window
         OpenFolder(at.Folder, at.Item);
         if (at.Item != null) Items.ScrollIntoView(at.Item);
         Items.Focus();
+        if (place.Files.Count > 0) Take(place.Files.Select(file => new Incoming.Thing(file, null)).ToList(), at.Folder, -1);
     }
 
     // ---- where things are -----------------------------------------------------------------

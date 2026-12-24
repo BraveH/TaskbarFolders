@@ -1,22 +1,25 @@
 // Where the window opens: what the panel's "Edit folder…" hands over (src\common\run.h), so that it
-// shows the folder that was right-clicked and not the first one.
+// shows the folder that was right-clicked and not the first one. And what was dropped on a folder's icon.
 using System.Globalization;
 
 namespace TbfSettings;
 
 public sealed record Place(string Folder, IReadOnlyList<string> Steps, string? Item)
 {
+    public IReadOnlyList<string> Files { get; init; } = [];  // to be put into the folder
+
     public static Place? From(IReadOnlyList<string> arguments)
     {
         string? folder = null, item = null;
-        var steps = new List<string>();
+        List<string> steps = [], files = [];
         for (var i = 0; i + 1 < arguments.Count; i++)
         {
             if (arguments[i] == "--at-folder") folder = arguments[++i];
             else if (arguments[i] == "--at-step") steps.Add(arguments[++i]);
             else if (arguments[i] == "--at-item") item = arguments[++i];
+            else if (arguments[i] == "--take") files.Add(arguments[++i]);
         }
-        return folder == null ? null : new Place(folder, steps, item);
+        return folder == null ? null : new Place(folder, steps, item) { Files = files };
     }
 
     // The folder and the item in it as they are now. What the panel showed may have been changed since:

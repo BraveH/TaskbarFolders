@@ -355,6 +355,8 @@ static class Program
         Check(At("--at-folder", identity, "--at-step", "2|3D", "--at-step", "0|Gone", "--at-item", "0|Tool") == (second, null), "one that is gone ends the way there");
         Check(At("--at-folder", identity, "--at-step", "0|Sketch") == (create, null), "an app is not gone into");
         Check(At("--at-folder", identity, "--at-item", "nonsense") == (create, null), "nonsense picks nothing");
+        Check(Place.From(["--at-folder", identity, "--take", @"C:\a.txt", "--take", @"C:\b c.txt"]) is { Files: [@"C:\a.txt", @"C:\b c.txt"] } &&
+              Place.From(["--at-folder", identity]) is { Files.Count: 0 }, "what was dropped on its icon");
         Check(At("--at-folder", "TaskbarFolders.Folder.nobody") == null, "a folder that is gone is nowhere");
         Check(Place.From(["--at-folder"]) == null && Place.From([]) == null && Place.From(["--theme", "dark"]) == null, "no place given");
     }

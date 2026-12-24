@@ -22,6 +22,7 @@
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
@@ -612,8 +613,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (arguments && count >= 3 && wcscmp(arguments[1], L"--open") == 0)
         appId = std::wstring(tbf::kAppIdPrefix) + arguments[2];
     if (arguments && count >= 3 && wcscmp(arguments[1], L"--appid") == 0) appId = arguments[2];
+    // What is dropped on the folder's icon is given to it as files to open: they go into the folder, and the settings
+    // window shows that, where it can be undone.
+    std::wstring files;
+    for (int i = 3; !appId.empty() && i < count; ++i) {
+        if (!PathIsRelativeW(arguments[i]) && GetFileAttributesW(arguments[i]) != INVALID_FILE_ATTRIBUTES) {
+            tbf::run::Append(files, tbf::run::kTake);
+            tbf::run::Append(files, arguments[i]);
+        }
+    }
     LocalFree(arguments);
     if (appId.empty()) return 2;
+    if (!files.empty()) {
+        std::wstring line;
+        tbf::run::Append(line, tbf::run::kAtFolder);
+        tbf::run::Append(line, appId);
+        line += L" " + files;
+        const HINSTANCE started = ShellExecuteW(nullptr, nullptr, (tbf::ModuleDirectory(nullptr) + L"\\TbfSettings.exe").c_str(), line.c_str(), nullptr, SW_SHOWNORMAL);
+        return reinterpret_cast<INT_PTR>(started) > 32 ? 0 : 1;
+    }
 
     const std::wstring data = tbf::DefaultDataDirectory();
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;

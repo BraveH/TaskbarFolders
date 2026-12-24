@@ -12,6 +12,7 @@
 //   --theme light|dark                           instead of what Windows is set to
 //   --at-folder <identity> [--at-step <n|name> ...] [--at-item <n|name>]
 //                                                opens at that folder, or subfolder, or item (Place.cs)
+//   --at-folder <identity> --take <path> [...]   and puts these into it: what was dropped on its icon
 //   --drop <path or shell:AppsFolder\id> [--drop ...] [--into <folder>] [--report <file>]
 //                                                takes these as if dragged in, and leaves
 //   --check-updates [--report <file>]            asks whether there is a newer release, and leaves

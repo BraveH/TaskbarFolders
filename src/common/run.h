@@ -19,6 +19,7 @@ namespace tbf::run {
 // Where Settings is to open (editor\Place.cs): the identity of the folder's pin, then a step for each
 // folder gone into and perhaps the item picked, each as its place in the folder above, a bar, its name.
 constexpr wchar_t kAtFolder[] = L"--at-folder", kAtStep[] = L"--at-step", kAtItem[] = L"--at-item";
+constexpr wchar_t kTake[] = L"--take";  // and a file to put into the folder; as often as there are files
 
 constexpr wchar_t kSwitch[] = L"--run";
 constexpr wchar_t kOpen[] = L"open";
