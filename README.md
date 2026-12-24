@@ -6,8 +6,8 @@ scrollbar or pages when there is too much to fit. A folder can also show what is
 moment, such as Downloads; typing finds anything in any folder; and Ctrl and the mouse rearrange them.
 In English and Arabic, and [open to other languages](languages/README.md).
 
-![A folder opens from the taskbar, a folder inside it opens in the same panel, pages turn, and the
-panel follows Windows between dark and light and its accent colour](docs/taskbar-folders.webp)
+![A folder opens from the taskbar, a folder inside it opens in the same panel, typing finds a program in
+any folder, new files arrive in Downloads, and an icon is moved to another place](docs/taskbar-folders.webp)
 
 **[Download](https://github.com/BraveH/TaskbarFolders/releases/latest)** ·
 [Watch the trailer](https://amrothabet.com/products/taskbar-folders/#film) ·
