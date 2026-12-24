@@ -30,7 +30,8 @@ struct Row {
     Side side = Side::Bottom;
     float scale = 1, unit = 1, peak = 1;
     LONG beside = 0;
-    int icons = 0;
+    int icons = 0, lines = 0;
+    float room = 0;                   // for the icons to grow into, at each end of the row, in units
     bool plain = false;               // they stand as dockplace.h works it out
     std::wstring settings;            // what is in the Dock's settings
     std::wstring pinsFile, lookFile;  // where the rest is

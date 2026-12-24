@@ -245,20 +245,25 @@ void OnTheDock() {
     Check(!PinOn(window, glass, 15, 14, 1.5f * 0.85f, Side::Bottom, icon) && !PinOn(window, glass, 15, -1, 1.275f, Side::Bottom, icon), "none past its end, nor before it");
     PinOn(window, glass, 15, 1, 1.275f, Side::Bottom, icon);
     Check(tbf::dock::Near(icon, window, {-1633, 1569}, Side::Bottom) && tbf::dock::Near(icon, window, {-1680, 1500}, Side::Bottom) &&
-              !tbf::dock::Near(icon, window, {-1633, 1200}, Side::Bottom) && !tbf::dock::Near(icon, window, {-1500, 1569}, Side::Bottom),
+              !tbf::dock::Near(icon, window, {-1633, 1200}, Side::Bottom) && !tbf::dock::Near(icon, window, {-1500, 1569}, Side::Bottom) &&
+              !tbf::dock::Near(icon, window, {-1565, 1569}, Side::Bottom) && tbf::dock::Near(icon, window, {-1565, 1569}, Side::Bottom, false),
           "a click on it is told from one elsewhere");
-    int icons = 0;
-    Check(tbf::dock::Adds(1270 - 650, 0.85f, icons) && icons == 13 && tbf::dock::Adds(-816 + 1745, 1.275f, icons) && icons == 13, "the length of a row that is whole");
-    Check(!tbf::dock::Adds(1270 - 650 - 20, 0.85f, icons) && !tbf::dock::Adds(10, 0.85f, icons), "one that has been squeezed is known by it");
+    int icons = 0, lines = 0;
+    Check(tbf::dock::Adds(1270 - 650, 0.85f, icons, lines) && icons == 13 && tbf::dock::Adds(-816 + 1745, 1.275f, icons, lines) && icons == 13, "the length of a row that is whole");
+    Check(tbf::dock::Adds(786 - 258, 0.85f, icons, lines) && icons == 11 && lines == 1, "and the lines in it");
+    Check(!tbf::dock::Adds(1270 - 650 - 20, 0.85f, icons, lines) && !tbf::dock::Adds(10, 0.85f, icons, lines), "one that has been squeezed is known by it");
     // The middle of an icon at rest is on it at any size; a step aside is not sure, and further on it is the next one.
     using tbf::dock::Surely;
     for (const float peak : {1.0f, 1.25f, 1.55f})
         for (int i = 0; i < 13; ++i) {
             const float middle = 12 + 54.0f * i + 22;
-            Check(Surely(i, 13, middle, peak) && !Surely(i, 13, middle + 54, peak) && !Surely(i, 13, middle - 54, peak), "the icon under the pointer");
-            Check(!Surely(i, 13, middle + 27, peak) && !Surely(i, 13, middle - 27, peak), "between two icons it is neither");
+            Check(Surely(i, 13, 0, middle, peak, 40) && !Surely(i, 13, 0, middle + 54, peak, 40) && !Surely(i, 13, 0, middle - 54, peak, 40), "the icon under the pointer");
+            Check(!Surely(i, 13, 0, middle + 27, peak, 40) && !Surely(i, 13, 0, middle - 27, peak, 40), "between two icons it is neither");
         }
-    Check(!Surely(13, 13, 12 + 54.0f * 13 + 22, 1) && !Surely(-1, 13, 0, 1), "an icon there is not");
+    Check(!Surely(13, 13, 0, 12 + 54.0f * 13 + 22, 1, 40) && !Surely(-1, 13, 0, 0, 1, 40), "an icon there is not");
+    // Without room beside it the row's icons move along as they grow, on the real one by 24 units where the pointer is at 88:
+    // the second is from 76 to 145 then, and a third of the way to the third icon's place is still on it.
+    Check(Surely(1, 11, 1, 88, 1.55f, 0) && Surely(1, 11, 1, 88, 1.55f, 40) && Surely(2, 11, 1, 124, 1.55f, 40) && !Surely(2, 11, 1, 124, 1.55f, 0), "in a row without room for it");
     Check(tbf::NumberOf(L"ab12") == tbf::NumberOf(L"TaskbarFolders.Folder.AB12.0badc0de") && tbf::NumberOf(L"ab12") != tbf::NumberOf(L"ab1") &&
               tbf::NumberOf(L"TaskbarFolders.One") != tbf::NumberOf(L"TaskbarFolders.Two") && tbf::NumberOf(L"") != 0, "a folder's number");
     Check(tbf::dock::PeakOf(L"") == 1.55f && tbf::dock::PeakOf(L"highlight") == 1 && tbf::dock::PeakOf(L"subtle") == 1.25f, "how much they grow");

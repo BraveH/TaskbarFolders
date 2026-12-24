@@ -377,7 +377,7 @@ void Watch() {
             RECT icon = {};
             if (!PtInRect(&row.island.whole, at)) continue;
             const bool known = row.plain && dock::PinOn(row.island.whole, row.island.at, row.beside, folder.place, row.unit, row.side, icon);
-            under = under || !known || dock::Near(icon, row.island.whole, at, row.side);
+            under = under || !known || dock::Near(icon, row.island.whole, at, row.side, row.room >= dock::kWidens);
         }
         if (folder.under && !under) folder.until = (std::max)(folder.until, now + kLeaving);
         folder.under = under;

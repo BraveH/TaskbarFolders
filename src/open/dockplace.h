@@ -40,7 +40,8 @@ inline RECT IconOn(const RECT& island, const std::vector<RECT>& parts, POINT at,
 }
 
 // The Dock's own measures, in its units: at 100 % and its full size a unit is a pixel (rf-win, dock\layout.rs).
-constexpr float kIcon = 44, kGap = 10, kPadding = 12, kGrowth = 40;
+constexpr float kIcon = 44, kGap = 10, kPadding = 12, kGrowth = 40, kApart = 8;
+constexpr float kWidens = 31;  // at most, at each end, as its icons grow
 
 // Where the folder's icon stands when nothing on the Dock is magnified, worked out as the Dock does it: pins come first
 // on the middle island, each as wide as the next. `window` is the island's whole window, which stays the same while the
@@ -57,21 +58,23 @@ inline bool PinOn(const RECT& window, const RECT& island, LONG beside, int index
 }
 
 // Whether a row of icons, each as wide as the next, and perhaps up to three lines between them makes glass this long. One
-// that has been squeezed onto a small screen does not, and then PinOn is not to be gone by. `icons` is how many there are.
-inline bool Adds(LONG length, float unit, int& icons) {
+// that has been squeezed onto a small screen does not, and then PinOn is not to be gone by. `icons` is how many there are,
+// and `lines` how many of those.
+inline bool Adds(LONG length, float unit, int& icons, int& lines) {
     constexpr float kLine = 11, kEnds = 2 * kPadding - kGap;
     const float along = (length - 2) / unit - kEnds, slack = 1.5f / unit;  // the glass is cut a pixel wider at each end
     icons = static_cast<int>((along + slack) / (kIcon + kGap));
     const float rest = along - icons * (kIcon + kGap);
-    const int lines = static_cast<int>(std::lround(rest / kLine));
+    lines = static_cast<int>(std::lround(rest / kLine));
     return icons > 0 && lines <= 3 && std::fabs(rest - lines * kLine) <= slack;
 }
 
 // Whether a click there is on the icon of that place, and would be however far the icons have grown under the pointer
-// (rf-win, dock\magnify.rs): each by the distance of its middle from the pointer, `peak` times at most, and the row stays
-// in the middle of the screen. `pointer` is in units from the row's end at rest. Near an icon's edge it is not sure.
-inline bool Surely(int index, int icons, float pointer, float peak) {
-    constexpr float kReach = 2.5f * (kIcon + kGap), kPi = 3.14159265f, kEdge = 3;
+// (rf-win, dock\magnify.rs): each by the distance of its middle from the pointer, `peak` times at most. The glass widens by as
+// much, the same at both ends, but by no more than `room` at each: past that the gaps between the icons give way, and all of
+// them move along. `pointer` and `room` are in units, from the row's end at rest. Near an icon's edge it is not sure.
+inline bool Surely(int index, int icons, int lines, float pointer, float peak, float room) {
+    constexpr float kReach = 2.5f * (kIcon + kGap), kPi = 3.14159265f, kEdge = 3, kLeastGap = 2;
     for (const float most : {1.0f, (1 + peak) / 2, peak}) {
         const auto wide = [&](int i) {
             const float away = std::fabs(pointer - (kPadding + i * (kIcon + kGap) + kIcon / 2));
@@ -80,9 +83,11 @@ inline bool Surely(int index, int icons, float pointer, float peak) {
         float before = 0, grown = 0;
         for (int i = 0; i < icons; ++i) {
             grown += wide(i) - kIcon;
-            if (i < index) before += wide(i) + kGap;
+            if (i < index) before += wide(i);
         }
-        const float begin = kPadding + before - grown / 2;
+        const float wider = (std::min)(grown, 2 * room), gap = kGap - (grown - wider) / (std::max)(icons + lines - 1, 1);
+        if (gap < kLeastGap) return false;  // the icons give way too
+        const float begin = kPadding + before + index * gap - wider / 2;
         if (pointer < begin + kEdge || pointer > begin + wide(index) - kEdge) return false;
     }
     return index >= 0 && index < icons;
@@ -94,12 +99,13 @@ struct Moment {
 };
 
 // Whether the pointer could have been on that icon there: the icons beside the one under it make way, by up to half of
-// one, and it grows itself.
-inline bool Near(const RECT& icon, const RECT& window, POINT at, Side side) {
+// one, and it grows itself. In a row without `room` they move by up to a whole one.
+inline bool Near(const RECT& icon, const RECT& window, POINT at, Side side, bool room = true) {
     if (!PtInRect(&window, at)) return false;
     const LONG where = Upright(side) ? at.y : at.x;
     const LONG begin = Upright(side) ? icon.top : icon.left, end = Upright(side) ? icon.bottom : icon.right;
-    return where >= begin - (end - begin) / 2 && where < end + (end - begin) / 2;
+    const LONG aside = room ? (end - begin) / 2 : end - begin;
+    return where >= begin - aside && where < end + aside;
 }
 
 // Where the pointer was as the icon was clicked: this program runs only a moment later, half a second the first time,

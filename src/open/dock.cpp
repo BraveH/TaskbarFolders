@@ -189,18 +189,32 @@ bool RowOn(HMONITOR monitor, const std::vector<Island>& islands, Row& row) {
     UINT dpiX = 96, dpiY = 96;
     GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
     row.scale = dpiX / 96.0f;
-    row.beside = std::lround(10 * row.scale);
-    for (const Island& island : here)
-        if (island.window != row.island.window) row.beside = upright ? island.at.top - island.whole.top : island.at.left - island.whole.left;
     std::wstring settings;
     Places(row.island.window, settings, row.pinsFile, row.lookFile);
     const std::string written = Contents(settings);
     row.settings.assign(written.begin(), written.end());
     row.unit = row.scale * SizeOf(Setting(row.settings, L"dock_size"));
     row.peak = PeakOf(Setting(row.settings, L"dock_magnify"));
+    // What a window has around its glass is not the same above it and below: there is more where its shadow would fall.
+    row.beside = upright ? std::lround(4 * row.unit) - 1 : std::lround(10 * row.scale);
+    LONG beyond = std::lround(10 * row.scale);
+    for (const Island& island : here)
+        if (island.window != row.island.window) {
+            row.beside = upright ? island.at.top - island.whole.top : island.at.left - island.whole.left;
+            beyond = upright ? island.whole.bottom - island.at.bottom : row.beside;
+        }
     const RECT& whole = row.island.whole;
-    const LONG length = (upright ? whole.bottom - whole.top : whole.right - whole.left) - 2 * (row.beside + std::lround(kGrowth * row.unit));
-    row.plain = PlainRow(row.settings) && Adds(length, row.unit, row.icons);
+    const LONG growth = std::lround(kGrowth * row.unit), from = (upright ? whole.top : whole.left) + row.beside + growth,
+               to = (upright ? whole.bottom : whole.right) - beyond - growth;
+    row.plain = PlainRow(row.settings) && Adds(to - from, row.unit, row.icons, row.lines);
+    // The glass keeps this far from the islands beside it, as wide as it may get. All are cut a pixel wider at each end.
+    LONG room = growth;
+    for (const Island& island : here) {
+        if (island.window == row.island.window) continue;
+        const LONG begin = upright ? island.at.top : island.at.left, end = upright ? island.at.bottom : island.at.right;
+        room = (std::min)(room, (begin > from ? begin - to : from - end) + 2 - std::lround(kApart * row.unit));
+    }
+    row.room = (std::max)(room, 0L) / row.unit;
     return true;
 }
 
@@ -217,7 +231,7 @@ bool Surely(const Row& row, int place, POINT at) {
     if (!row.plain || !PtInRect(&row.island.at, at)) return false;
     const bool upright = Upright(row.side);
     const LONG from = (upright ? row.island.whole.top : row.island.whole.left) + row.beside + std::lround(kGrowth * row.unit);
-    return Surely(place, row.icons, ((upright ? at.y : at.x) - from) / row.unit, row.peak);
+    return Surely(place, row.icons, row.lines, ((upright ? at.y : at.x) - from) / row.unit, row.peak, row.room);
 }
 
 void Ask(const Row& row, const std::wstring& appId, DockRequest& request) {
@@ -275,7 +289,7 @@ bool Find(const std::wstring& appId, const Click& click, DockRequest& request) {
     RECT icon = {};
     const bool plain = row.plain && PinOn(row.island.whole, row.island.at, row.beside, PlaceIn(PinsOf(row, own), appId), row.unit, row.side, icon);
     const bool agrees = plain && std::any_of(click.trail.begin(), click.trail.end(),
-                                             [&](const Moment& moment) { return Near(icon, row.island.whole, moment.at, row.side); });
+                                             [&](const Moment& moment) { return Near(icon, row.island.whole, moment.at, row.side, row.room >= kWidens); });
     const auto under = std::find_if(islands.begin(), islands.end(), [&](const Island& island) { return PtInRect(&island.whole, at) != FALSE; });
     const bool worked = plain && (own || agrees || !known || under == islands.end());
     const Island& clicked = under != islands.end() && MonitorFromWindow(under->window, MONITOR_DEFAULTTONEAREST) == monitor ? *under : row.island;
