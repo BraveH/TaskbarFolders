@@ -260,7 +260,8 @@ For a folder to open as fast as it is clicked, and to have its mark, a small hel
 runs for as long as the Dock does. Without RustyFiles it does not run.
 
 What is not as on the Dock: the panel has a plain background where the Dock's glass blurs what is behind it, and the
-lists leave out the rows for moving a window to another screen. The folders need Explorer to be running, so they do
+lists leave out the rows for moving a window to another screen. A Dock that hides by itself does so while a folder is
+open too; the folder stays. The folders need Explorer to be running, so they do
 not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 
 ## Taskbars on other sides
