@@ -170,7 +170,7 @@ void Marks::Told(WPARAM what, const wchar_t* area) {
     if (is(L"ImmersiveColorSet") || what == SPI_SETHIGHCONTRAST) look_ = changed_ = true;
 }
 
-bool Marks::Tick() {
+bool Marks::Tick(bool open) {
     if (!panel_) return false;
     const bool moving = std::any_of(bars_.begin(), bars_.end(), [](const Bar& bar) { return bar.frame > 0; });
     if (moving) Move();
@@ -196,8 +196,17 @@ bool Marks::Tick() {
         for (const HWND bar : up)  // while it was away nobody could say where its buttons are
             if (std::find(up_.begin(), up_.end(), bar) == up_.end()) ask_ = true;
         up_ = std::move(up);
-        // The look may have been read for the panel too. Once more after it has changed: that takes a theme a moment.
-        if (ticks_ % 5 == 0 && !(Now() == mark_)) look_ = changed_ = ask_ = true;
+        // A theme changes the taskbar, and moves its buttons, without a word to anyone. So one that is styled is looked at
+        // now and then, but not while the panel is up, which has done so itself and may be moving. After a change once more:
+        // it takes a theme a moment.
+        if (ticks_ % 10 == 0 && !open && !up_.empty() && look::Styled()) look::Ask();
+        if (ticks_ % 5 == 0) {
+            if (!(Now() == mark_)) look_ = changed_ = ask_ = true;
+            if (const UINT32 laid = look::Latest().laid; laid != laid_) {
+                laid_ = laid;
+                ask_ = true;
+            }
+        }
         // One at a time, not in a row, and after one that got no answer not for a while.
         bool failed = false;
         const bool asking = launch::FindingSpots(&failed);

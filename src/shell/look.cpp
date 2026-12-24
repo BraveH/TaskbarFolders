@@ -62,6 +62,8 @@ Mark MarkOf(const std::vector<Button>& buttons) {
         if (button.runs && (!running || button.mark.wide < running->mark.wide)) running = &button;
     if (!running) return {};
     Mark mark = running->mark;
+    // Not a number is not equal to itself either: the marks would be made anew for ever.
+    if (!std::isfinite(mark.wide) || !std::isfinite(mark.tall) || !std::isfinite(mark.round) || !std::isfinite(mark.down)) return {};
     if (mark.tall > 12.0f) {
         // It is a frame, or a plate behind the icon. Ours would be over the icon: the usual size, then, in that colour.
         const UINT32 colour = Seen(running->frame) && running->frame.colour ? running->frame.colour : mark.colour;
@@ -343,7 +345,8 @@ public:
         if (GetEnvironmentVariableW(L"TBF_TEST_LEAK", nullptr, 0)) way.Detach();
 #endif
         at = {point.X, point.Y, point.X + static_cast<float>(wide), point.Y + static_cast<float>(tall)};
-        return true;
+        // What a theme has scaled down to nothing is at no place that is a number.
+        return std::isfinite(at.left) && std::isfinite(at.top) && std::isfinite(at.right) && std::isfinite(at.bottom);
     }
 
     RECT OnScreen(xaml::IDependencyObject* element) const {
@@ -454,14 +457,18 @@ Look LookUnder(xaml::IDependencyObject* frame, HWND island) {
     if (const auto tray = tree.Find(all.Get(), L"SystemTrayFrameGrid", 2)) reading.tray = SurfaceOf(tree, tray.Get());
     const auto row = tree.Find(root.Get(), L"TaskbarFrameRepeater");
     const int count = (std::min)(tree.Count(row.Get()), kMostButtons);
+    UINT32 laid = 0;
     for (int i = 0; i < count; ++i) {
         const auto panel = tree.Find(tree.Child(row.Get(), i).Get(), L"IconPanel");
         if (!panel) continue;  // Start, the search box
         Box at = {};
         if (!tree.Place(panel.Get(), at) || at.left < -1000.0f) continue;  // kept for later use, far out of sight
         reading.buttons.push_back(ButtonOf(tree, panel.Get()));
+        for (const float side : {at.left, at.top, at.right, at.bottom}) laid = laid * 16777619u + static_cast<UINT32>(std::lround(side));
     }
-    return LookOf(reading);
+    Look look = LookOf(reading);
+    look.laid = laid;
+    return look;
 }
 
 BYTE* Taskbar() { return reinterpret_cast<BYTE*>(GetModuleHandleW(L"Taskbar.dll")); }

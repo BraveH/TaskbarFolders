@@ -2348,7 +2348,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
             if (wParam == Marks::kTimer) {
-                if (marks_.Tick()) MarkPins();
+                if (marks_.Tick(open_)) MarkPins();
                 return 0;
             }
             KillTimer(window, wParam);

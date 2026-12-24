@@ -4,8 +4,9 @@
 //
 // Where the buttons are is asked by TbfOpen.exe (open\spots.h), and only when they may have moved: a window
 // came or went, the bar came up, the pointer has been on it, or the display changed. Nothing is running
-// besides, and nothing of ours runs on the taskbar's thread but the making of these windows (and, on a taskbar that
-// another program has styled, the reading of its look, for them to be as its own are: look.h).
+// besides, and nothing of ours runs on the taskbar's thread but the making of these windows. On a taskbar that another
+// program has styled there is more to it, as nobody says when it changes: its look is read every few seconds (look.h),
+// for these to be as its own are, and to see whether the buttons have moved.
 #pragma once
 #include <windows.h>
 
@@ -33,7 +34,7 @@ public:
     bool Heard(UINT message, WPARAM wParam);  // the shell's notices of windows; true if it was one
     void Moved() { ask_ = true; }             // the buttons may be elsewhere
     void Told(WPARAM what, const wchar_t* area);  // of a changed setting of Windows (WM_SETTINGCHANGE)
-    bool Tick();                              // true when it is time to look at the open windows again
+    bool Tick(bool open);                     // true when it is time to look at the open windows again
 
     const std::vector<std::wstring>& Folders() const { return folders_; }  // those with something open
     int Shown() const { return static_cast<int>(bars_.size()); }
@@ -71,6 +72,7 @@ private:
     unsigned long long written_ = 0;  // the times of those two files
     bool changed_ = true;             // they are others than when the windows were last looked at
     int ticks_ = 0;
+    UINT32 laid_ = 0;  // a styled taskbar's buttons, when their places were last asked for (look.h)
 };
 
 }  // namespace tbf

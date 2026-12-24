@@ -62,6 +62,7 @@ struct Look {
     UINT32 line = 0;           // around it, 0xAARRGGBB; 0: none
     float corner = -1.0f, plate = -1.0f;  // how round it and a button's plate are; negative: as Windows has them
     Mark mark;
+    UINT32 laid = 0;  // a number that changes with where the buttons are
     float took = 0;  // milliseconds of the taskbar's own thread
 };
 

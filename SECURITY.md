@@ -42,8 +42,9 @@ Only if [RustyFiles](https://github.com/gelenmedya/rustyfiles) is on the compute
 
 Only if the Windhawk mod Windows 11 Taskbar Styler has styled the taskbar:
 
-- When a folder opens, and when the taskbar's buttons have moved, the DLL reads the colours and sizes of the taskbar's
-  elements inside Explorer. It changes none of them, and does not touch Windhawk or the mod.
+- When a folder opens, when the taskbar's buttons have moved, and every four seconds while a folder has a bar for open
+  programs, the DLL reads the places, colours and sizes of the taskbar's elements inside Explorer. It changes none of
+  them, and does not touch Windhawk or the mod.
 - Where the taskbar is see-through, its colour is taken from two rows of pixels of the taskbar itself, at its upper and
   lower edge, as they are on the screen at that moment. They become one colour, which `shell.log` on your computer
   names; the pixels are not kept, and nothing of this goes anywhere.

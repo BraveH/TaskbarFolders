@@ -273,8 +273,8 @@ not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 ## On a styled taskbar
 
 With the Windhawk mod [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) the folders
-follow the look you gave the taskbar, by one of its themes or by rules of your own. There is nothing to set up, and
-another theme is taken up at the next click:
+follow the look you gave the taskbar, by one of its themes or by rules of your own. There is nothing to set up. The
+panel takes another theme up at the next click, and the bars under the folders do within a few seconds:
 
 - the panel, its right-click menu and the pictures of open windows have the colour of the bar, or of the islands the
   buttons and the clock stand on where there is no bar, with dark or light writing to go with it; and the bar's
@@ -283,13 +283,17 @@ another theme is taken up at the next click:
 - the bar under a folder with an open program has the shape, colour and height that the theme gives running programs
 - above a taskbar that stands free, the panel does too
 
-It is read off the taskbar's elements at each click, in about 2 ms; nothing here knows any theme by name. Where a
+It is read off the taskbar's elements at each click, and every four seconds while a folder has something open, in about
+2 ms; nothing here knows any theme by name. Where a
 theme leaves something as Windows has it, so does the panel. Contrast themes come first, as ever.
 
-What is not as on the taskbar: glass, blur and pictures. Behind those the panel has one plain colour, the one the
-taskbar shows at that moment. Where a theme marks running programs with a frame or a plate behind the icon, or not at all,
-the folder's mark is Windows' bar, in the theme's colour if there is one. Tried with version 1.11.2 of the mod and
-16 of its themes, on Windows 11 23H2; the DLLs of 24H2 have been checked for what this needs.
+Glass, blur and pictures are not copied: in their place the panel has one plain colour, the one the taskbar shows at
+that moment. (Opened with a key while the taskbar is hidden, there is nothing to look at, and it is the theme's own
+colour as near as can be told.) Where a theme marks running programs with a frame or a plate behind the icon, or not
+at all, the folder's mark is Windows' bar, in the theme's colour if there is one.
+
+Tried with version 1.11.2 of the mod and 16 of its themes, on Windows 11 23H2. It has not been run on 24H2: there only
+the taskbar's files have been checked, and have what this needs.
 
 ## Taskbars on other sides
 
@@ -380,7 +384,7 @@ only `TbfOpen.exe` reads. Without it, right-click gives the plain menu and folde
 `TbfLoader --refresh-offsets` does both by hand.
 
 Where the taskbar's elements are, for [the look of a styled one](#on-a-styled-taskbar), is worked out from the same
-symbols (`look.txt`), and fetched for on its own only where Windhawk is on the computer. Without it the panel looks as
+symbols (`look.txt`). They are fetched for this alone only where Windhawk is on the computer. Without `look.txt` the panel looks as
 beside Windows' own taskbar.
 
 This follows things that move, not things that change. An update can also change more than

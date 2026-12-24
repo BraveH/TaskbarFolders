@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 
 #include "../src/open/destinations.h"
@@ -393,6 +394,12 @@ void StyledTaskbars() {
     look = LookOf(reading);
     Check(!look.body && look.bare.left == 250 && look.bar.top == 1027 && look.corner == 15 && look.line == 0x20FFFFFF, "a blur has to be looked at");
     Check(look.mark.wide == 6 && look.mark.down == 17.5f, "the mark of a program that is not in front");
+    {
+        Reading nowhere = reading;
+        const float none = std::numeric_limits<float>::quiet_NaN();
+        nowhere.buttons = {running(plain(0xFF8F8F8F), {}, none, none, none)};
+        Check(LookOf(nowhere).mark == Mark(), "a mark whose size is not a number is Windows' own");
+    }
     const RECT other = {-2560, 0, 0, 72};
     const Look there = LookOn(LookOf([&] {
                                   Reading same = reading;
