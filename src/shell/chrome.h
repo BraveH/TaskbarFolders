@@ -7,11 +7,12 @@
 #include <dcomp.h>
 #include <wrl/client.h>
 
+#include "layout.h"
 #include "motion.h"
 
 namespace tbf {
 
-// Where the bubble is: its body in window pixels, and the x its callout points at.
+// Where the bubble is: its body in window pixels, and where along the taskbar its callout points.
 struct Bubble {
     float left = 0, top = 0, right = 0, bottom = 0, tip = 0;
 };
@@ -29,10 +30,11 @@ public:
     HRESULT Recolour();
 
     // The pictures for a display scale. `window` is as far as the bubble can ever reach.
-    HRESULT Prepare(float scale, SIZE window);
+    HRESULT Prepare(float scale, SIZE window, Side side);
     void Set(const Bubble& at) { Apply(at, at, nullptr); }
     // Where the callout of a bubble is drawn: on the pin, but not past the body's round corners.
-    float TipX(const Bubble& bubble) const;
+    float TipAt(const Bubble& bubble) const;
+    D2D1_POINT_2F Point(const Bubble& bubble) const;  // the callout's very end
     void Morph(const Bubble& from, const Bubble& to, const motion::Timing& timing) { Apply(from, to, &timing); }
 
     // The disc: a piece of the bubble a shade lighter, with a bright rim and a shadow on what it
@@ -73,6 +75,7 @@ private:
     struct Picture {
         Microsoft::WRL::ComPtr<IDCompositionSurface> surface;
         SIZE size = {};
+        bool upright = false;
     };
 
     HRESULT MakeFill(Fill& fill, const D2D1_COLOR_F& color);
@@ -98,6 +101,8 @@ private:
     Picture shadowPicture_, tipPicture_;
     Picture tipShade_, tipRim_, tipLight_;  // the callout in black, in the rim's colour and in white
     float scale_ = 1, margin_ = 0, corner_ = 0;  // of the shadow's pieces, in pixels
+    Side side_ = Side::Bottom;
+    float tipTall_ = 0;  // the callout's picture, away from the body, in pixels
 };
 
 }  // namespace tbf

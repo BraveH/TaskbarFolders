@@ -1,6 +1,7 @@
 // Size and arithmetic of one folder's page of the panel. Everything here is in device-independent pixels;
 // the panel multiplies by the scale of the monitor it opens on, so it follows the Windows
-// scaling setting.
+// scaling setting. It runs left to right throughout: in a language written the other way the panel turns
+// it round where it draws and where it takes the pointer (Panel::PagePoint, Painter).
 #pragma once
 #include <cmath>
 
@@ -11,8 +12,10 @@ constexpr float kIcon = 24.0f;  // the taskbar's own icon size: 24 px at 100%, 3
 constexpr float kCellWidth = 84.0f;
 constexpr float kCellHeight = 66.0f;
 constexpr float kIconTop = 9.0f;
-constexpr float kLabelTop = 39.0f;
+constexpr float kLabelGap = 6.0f;      // between an icon and its name
 constexpr float kLabelHeight = 19.0f;
+constexpr float kSecondLine = 15.0f;   // more for each further line under an icon
+constexpr float kLiveIcon = 40.0f;     // files are told apart by their pictures, which need the room
 constexpr float kPadding = 12.0f;
 constexpr float kHeader = 38.0f;  // the folder's name, and the way back
 constexpr float kFooter = 8.0f;
@@ -41,21 +44,36 @@ struct Box {
     bool Has(float x, float y) const { return x >= left && x < right && y >= top && y < bottom; }
 };
 
+// The edge of the screen the taskbar is along. The panel opens away from it, its callout towards it.
+enum class Side { Bottom, Top, Left, Right };
+inline bool Upright(Side side) { return side == Side::Left || side == Side::Right; }  // a bar down the side
+
+// What a page's picture has around the body: room for the shadow, and the callout on the bar's side.
+inline Box Around(Side side) {
+    using namespace metrics;
+    Box around = {kShadow, kShadow, kShadow, kShadow};
+    (side == Side::Bottom ? around.bottom : side == Side::Top ? around.top : side == Side::Left ? around.left : around.right) =
+        kCalloutHeight + kShadowBelow;
+    return around;
+}
+
 // A folder that is larger than its panel either scrolls, or is cut into pages that slide sideways.
 // `scroll` is how far along it is either way: down for the one, across for the other.
 struct Layout {
     int items = 0, columns = 1, rows = 1, visibleRows = 1;
     int pages = 1;  // above 1 only in a paged layout
     bool paged = false;
-    float width = 0, bodyHeight = 0, height = 0;  // height includes the callout
+    float width = 0, bodyHeight = 0;
     float gridLeft = 0, gridTop = 0;
+    float cellHeight = metrics::kCellHeight, icon = metrics::kIcon;
 
     bool Scrolls() const { return !paged && rows > visibleRows; }  // there is a scrollbar
     bool Pages() const { return pages > 1; }                        // there are dots
     int PerPage() const { return columns * visibleRows; }
-    float GridHeight() const { return visibleRows * metrics::kCellHeight; }
+    float GridHeight() const { return visibleRows * cellHeight; }
+    float LabelTop() const { return metrics::kIconTop + icon + metrics::kLabelGap; }  // in a cell
     float MaxScroll() const {
-        return paged ? (pages - 1) * width : (rows - visibleRows) * metrics::kCellHeight;
+        return paged ? (pages - 1) * width : (rows - visibleRows) * cellHeight;
     }
     // The page most in view, and the scroll that shows a page squarely.
     int PageAt(float scroll) const {
@@ -74,11 +92,11 @@ struct Layout {
         float left = gridLeft + (item % columns) * metrics::kCellWidth, top = gridTop;
         if (paged) {
             left += (item / PerPage()) * width - scroll;
-            top += (item % PerPage()) / columns * metrics::kCellHeight;
+            top += (item % PerPage()) / columns * cellHeight;
         } else {
-            top += (item / columns) * metrics::kCellHeight - scroll;
+            top += (item / columns) * cellHeight - scroll;
         }
-        return {left, top, left + metrics::kCellWidth, top + metrics::kCellHeight};
+        return {left, top, left + metrics::kCellWidth, top + cellHeight};
     }
     // The items that may be in view: from `first` up to but not including `last`.
     void InView(float scroll, int& first, int& last) const {
@@ -87,7 +105,7 @@ struct Layout {
             if (first < 0) first = 0;
             last = first + 2 * PerPage();  // a slide shows parts of two pages
         } else {
-            first = static_cast<int>(scroll / metrics::kCellHeight) * columns;
+            first = static_cast<int>(scroll / cellHeight) * columns;
             last = first + (visibleRows + 1) * columns;
         }
         if (last > items) last = items;
@@ -105,16 +123,16 @@ struct Layout {
         y -= gridTop;
         if (x < 0 || x >= columns * metrics::kCellWidth || y < 0 || y >= GridHeight()) return -1;
         const float down = paged ? y : y + scroll;
-        const int item = before + static_cast<int>(down / metrics::kCellHeight) * columns +
+        const int item = before + static_cast<int>(down / cellHeight) * columns +
                          static_cast<int>(x / metrics::kCellWidth);
         return item < items ? item : -1;
     }
     // The scroll that brings an item wholly into view, moving as little as possible.
     float Reveal(int item, float scroll) const {
         if (paged) return ScrollOf(item / PerPage());
-        const float top = (item / columns) * metrics::kCellHeight;
+        const float top = (item / columns) * cellHeight;
         if (top < scroll) return top;
-        if (top + metrics::kCellHeight > scroll + GridHeight()) return top + metrics::kCellHeight - GridHeight();
+        if (top + cellHeight > scroll + GridHeight()) return top + cellHeight - GridHeight();
         return scroll;
     }
     // The dot of a page. With many pages they draw closer together rather than run off the panel.
@@ -133,63 +151,99 @@ struct Layout {
     }
 };
 
+// Which side of the screen a bar is on. A bar that is tucked away is still beside its edge.
+inline Side SideOf(const RECT& bar, const RECT& screen) {
+    const LONG wide = bar.right - bar.left, tall = bar.bottom - bar.top;
+    if (wide <= 0 || tall <= 0) return Side::Bottom;
+    if (wide >= tall) return bar.top + bar.bottom < screen.top + screen.bottom ? Side::Top : Side::Bottom;
+    return bar.left + bar.right < screen.left + screen.right ? Side::Left : Side::Right;
+}
+
 // Where the pin's button is, given what the taskbar says of a click (the button's top left corner).
 // Opened from the keyboard it may say nothing of use, and a point that is not on the bar would put the
-// panel out of sight: then the bar's own top, and its middle if the point is not along it either. A bar
-// that is tucked away counts where it will come up. Only for a bar along the bottom.
-inline POINT OnBar(POINT at, const RECT& bar, const RECT& screen, LONG button) {
-    const LONG tall = bar.bottom - bar.top, wide = bar.right - bar.left;
-    if (tall <= 0 || wide <= tall || bar.bottom < (screen.top + screen.bottom) / 2) return at;
-    const LONG top = bar.top < screen.bottom - tall ? bar.top : screen.bottom - tall;
+// panel out of sight: then the bar's own edge, and its middle if the point is not along it either. A bar
+// that is tucked away counts where it will come up. `button`: its size along the bar.
+inline RECT ButtonOn(POINT at, const RECT& bar, const RECT& screen, Side side, LONG button) {
+    LONG wide = bar.right - bar.left, tall = bar.bottom - bar.top;
+    if (Upright(side)) {
+        const LONG left = side == Side::Left ? (bar.left > screen.left ? bar.left : screen.left)
+                                             : (bar.left < screen.right - wide ? bar.left : screen.right - wide);
+        if (at.y + button / 2 < bar.top || at.y + button / 2 > bar.bottom || at.x < left - 8 || at.x >= left + wide)
+            at.y = (bar.top + bar.bottom - button) / 2;
+        return {left, at.y, left + wide, at.y + button};
+    }
+    const LONG top = side == Side::Top ? (bar.top > screen.top ? bar.top : screen.top)
+                                       : (bar.top < screen.bottom - tall ? bar.top : screen.bottom - tall);
     if (at.y < top - 8 || at.y >= top + tall) at.y = top;
     if (at.x + button / 2 < bar.left || at.x + button / 2 > bar.right) at.x = (bar.left + bar.right - button) / 2;
-    return at;
+    return {at.x, at.y, at.x + button, top + tall};
 }
 
 struct Limits {
     float monitorWidth, monitorHeight;
-    float roomAbove;  // between the top of the monitor and the pin
+    float roomTall;  // for the body and a callout above or below it
     float widthShare, heightShare;
     int maxColumns = 0, maxRows = 0;  // the folder's own limits, instead of the shares; 0 = none
     bool paged = false;
+    Side side = Side::Bottom;
+    float roomWide = 0;  // for the body beside an upright bar; 0: as much as the monitor has
 };
+
+// How a page's cells are: as tall as its names and notes need, with icons of one size.
+struct Cells {
+    float height = metrics::kCellHeight, icon = metrics::kIcon;
+};
+constexpr int kMostLines = 3;  // a name in two, and its note
+inline Cells CellsFor(bool files, int lines) {
+    Cells cells;
+    if (files) cells.icon = metrics::kLiveIcon;
+    cells.height += cells.icon - metrics::kIcon + metrics::kSecondLine * (lines - 1);
+    return cells;
+}
+constexpr float kTallestCell =
+    metrics::kCellHeight + metrics::kLiveIcon - metrics::kIcon + metrics::kSecondLine * (kMostLines - 1);
 
 // The room below the grid.
 inline float Footer(const Limits& limits) {
     return limits.paged ? metrics::kPager : metrics::kFooter;
 }
 
+// The callout's share of the height.
+inline float CalloutTall(const Limits& limits) {
+    return Upright(limits.side) ? 0.0f : metrics::kCalloutHeight;
+}
+
 // The widest and tallest the panel may be. A folder limited to so many columns or rows is bounded by
 // those, and then only by the monitor.
 inline float WidthLimit(const Limits& limits) {
-    float width = limits.monitorWidth * limits.widthShare;
-    if (limits.maxColumns > 0) {
-        width = limits.maxColumns * metrics::kCellWidth + 2 * metrics::kPadding;
-        const float screen = limits.monitorWidth - 2 * metrics::kScreenMargin;
-        if (width > screen) width = screen;
-    }
+    float width = limits.maxColumns > 0 ? limits.maxColumns * metrics::kCellWidth + 2 * metrics::kPadding
+                                        : limits.monitorWidth * limits.widthShare;
+    const float screen = limits.roomWide > 0 ? limits.roomWide : limits.monitorWidth - 2 * metrics::kScreenMargin;
+    if (width > screen) width = screen;
     return width < metrics::kMinWidth ? metrics::kMinWidth : width;
 }
 
-inline float HeightLimit(const Limits& limits) {
-    const float around = metrics::kHeader + Footer(limits) + metrics::kCalloutHeight;
-    const float least = around + metrics::kCellHeight;
-    const float height = limits.maxRows > 0 ? around + limits.maxRows * metrics::kCellHeight
-                                            : limits.monitorHeight * limits.heightShare;
-    return Between(height, least, limits.roomAbove > least ? limits.roomAbove : least);
+inline float HeightLimit(const Limits& limits, float cellHeight) {
+    const float around = metrics::kHeader + Footer(limits) + CalloutTall(limits);
+    const float least = around + cellHeight;
+    const float height =
+        limits.maxRows > 0 ? around + limits.maxRows * cellHeight : limits.monitorHeight * limits.heightShare;
+    return Between(height, least, limits.roomTall > least ? limits.roomTall : least);
 }
 
 // A roughly square grid, four wide at least when there are four items (or the folder's own column
 // count), kept within its limits. It widens before it scrolls or takes a second page.
-inline Layout LayoutFor(int items, int fixedColumns, const Limits& limits) {
+inline Layout LayoutFor(int items, int fixedColumns, const Limits& limits, const Cells& cells = Cells()) {
     using namespace metrics;
     int fitColumns = static_cast<int>(Between((WidthLimit(limits) - 2 * kPadding) / kCellWidth, 1.0f, 1000.0f));
     // The panel has a least width of its own, wider than one column: that is no licence for more.
     if (limits.maxColumns > 0 && fitColumns > limits.maxColumns) fitColumns = limits.maxColumns;
     const int fitRows = static_cast<int>(
-        Between((HeightLimit(limits) - kHeader - Footer(limits) - kCalloutHeight) / kCellHeight, 1.0f, 1000.0f));
+        Between((HeightLimit(limits, cells.height) - kHeader - Footer(limits) - CalloutTall(limits)) / cells.height, 1.0f, 1000.0f));
 
     Layout layout;
+    layout.cellHeight = cells.height;
+    layout.icon = cells.icon;
     layout.items = items;
     int columns = fixedColumns;
     if (columns <= 0) {
@@ -212,7 +266,67 @@ inline Layout LayoutFor(int items, int fixedColumns, const Limits& limits) {
     layout.gridLeft = (layout.width - grid) / 2;
     layout.gridTop = kHeader;
     layout.bodyHeight = layout.gridTop + layout.GridHeight() + (layout.Pages() ? kPager : kFooter);
-    layout.height = layout.bodyHeight + kCalloutHeight;
+    return layout;
+}
+
+// Where in a page something being moved would go: into the item under the point, or between two.
+struct Landing {
+    int before = -1;  // in front of this one; as many as there are items: at the end
+    int into = -1;
+    bool operator==(const Landing& other) const { return before == other.before && into == other.into; }
+};
+
+// `isFolder` says whether an item takes others in.
+template <class IsFolder>
+Landing LandingAt(const Layout& layout, float x, float y, float scroll, int moving, IsFolder isFolder) {
+    Landing landing;
+    const int over = layout.ItemAt(x, y, scroll);
+    if (over >= 0) {
+        const Box cell = layout.Cell(over, scroll);
+        const float along = (x - cell.left) / metrics::kCellWidth;
+        if (over != moving && along > 0.26f && along < 0.74f && isFolder(over)) landing.into = over;
+        else landing.before = along < 0.5f ? over : over + 1;
+        return landing;
+    }
+    // Past the last one, in the grid: the end.
+    if (y >= layout.gridTop && y < layout.gridTop + layout.GridHeight() && x >= 0 && x < layout.width) {
+        const Box last = layout.Cell(layout.items - 1, scroll);
+        if (layout.items && (y >= last.bottom || (y >= last.top && x >= last.right))) landing.before = layout.items;
+    }
+    return landing;
+}
+
+// The question before everything in a folder is opened: its pictures, the words, a box to tick, two buttons.
+struct Asking {
+    static constexpr float kWidth = 336.0f, kButton = 32.0f, kRow = 26.0f;
+    Box icons, question, check, open, cancel;
+    float height;
+};
+
+inline Asking AskingFor() {
+    using namespace metrics;
+    Asking ask;
+    const float left = 16.0f, right = Asking::kWidth - 16.0f, middle = Asking::kWidth / 2;
+    float top = kHeader + 6.0f;
+    ask.icons = {left, top, right, top + kIcon};
+    top = ask.icons.bottom + 10.0f;
+    ask.question = {left, top, right, top + 36.0f};
+    top = ask.question.bottom + 6.0f;
+    ask.check = {left, top, right, top + Asking::kRow};
+    top = ask.check.bottom + 12.0f;
+    ask.open = {left, top, middle - 4.0f, top + Asking::kButton};
+    ask.cancel = {middle + 4.0f, top, right, top + Asking::kButton};
+    ask.height = ask.open.bottom + 16.0f;
+    return ask;
+}
+
+inline Layout LayoutToAsk() {
+    Layout layout;
+    layout.width = Asking::kWidth;
+    layout.bodyHeight = AskingFor().height;
+    layout.gridTop = metrics::kHeader;
+    layout.items = 0;
+    layout.visibleRows = 1;
     return layout;
 }
 

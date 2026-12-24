@@ -15,6 +15,7 @@ struct Options {
     std::wstring moduleDirectory;  // the editor sits beside the DLL
     bool takeFocus = true;         // the tests pass false: no focus taken, no owner set
     bool dryLaunch = false;        // log instead of starting anything; build menus without showing them
+    bool markPins = false;         // bars under the folders' buttons on the taskbar
 };
 
 bool Start(HINSTANCE instance, const Options& options);
@@ -36,6 +37,14 @@ struct Picture {
     float scrolledRows = 0;
     int selected = -1;
     int hover = -1;
+    std::wstring side;      // of the taskbar: "top", "left", "right"; else at the bottom
+    std::wstring language;  // instead of the configuration's
+    std::wstring search;    // what is typed
+    std::wstring rename;    // the selected item's new name, as it is typed
+    bool ask = false;       // before opening everything
+    bool notice = false;    // that something was removed
+    int moving = -1, before = -1, inside = -1;  // an item being dragged, and where it would go
+    std::vector<int> running;
     Theme colours;  // dark unless the test says otherwise
 };
 // Draws a folder as it would look on such a monitor into a PNG file. No window is shown.

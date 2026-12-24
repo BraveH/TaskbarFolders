@@ -186,6 +186,7 @@ void Start() {
     tbf::panel::Options options;
     options.dataDirectory = data;
     options.moduleDirectory = tbf::ModuleDirectory(g_self);
+    options.markPins = true;
     if (!tbf::panel::Start(g_self, options)) {
         tbf::state::SetFailedLoads(data, failed);
         CloseHandle(g_unload);  // else every later load would find its name taken

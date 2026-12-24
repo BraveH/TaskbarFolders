@@ -66,6 +66,17 @@ $config.folders += [ordered]@{ id = 'windows'; name = 'Windows'; items = @(
         [ordered]@{ kind = 'app'; name = 'By shortcut'; target = $shortcutPath; args = ''; icon = 'test1.png' }
         [ordered]@{ kind = 'app'; name = 'Not open'; target = 'shell:AppsFolder\TbfTest.Nothing'; args = ''; icon = 'test2.png' }) }
 [IO.File]::WriteAllText((Join-Path $out 'targets.tsv'), "$shortcutPath`t`t$preview`n", (New-Object Text.UnicodeEncoding $false, $false))
+# For the runs with files: a live folder, with a list as TbfOpen.exe would have left it (shell\live.h). The
+# directories the lists go into are named after their paths, which files.txt has worked out for the test.
+function Get-LiveDirectory([string]$live) {
+    $hash = [bigint]::Parse('1469598103934665603')
+    foreach ($c in $live.ToLowerInvariant().ToCharArray()) { $hash = (($hash -bxor [bigint][int]$c) * 1099511628211) % [bigint]::Pow(2, 64) }
+    Join-Path $out "live\$(([uint64]$hash).ToString('x16'))"
+}
+$config.folders += [ordered]@{ id = 'files'; kind = 'folder'; name = 'Files'; live = 'C:\TbfTest'; liveCount = 14 }
+$lists = 'C:\TbfTest', 'C:\TbfTest\Inside' | ForEach-Object { Get-LiveDirectory $_ }
+New-Item -ItemType Directory -Force $lists | Out-Null
+[IO.File]::WriteAllLines((Join-Path $out 'files.txt'), [string[]]$lists)
 if ($Program) {  # for the launch runs: the program directly, and through a shortcut
     $link = Join-Path $out 'program.lnk'
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
@@ -75,5 +86,6 @@ if ($Program) {  # for the launch runs: the program directly, and through a shor
         [ordered]@{ kind = 'app'; name = 'Shortcut'; target = $link; args = ''; icon = 'test1.png' })
     $config.folders += [ordered]@{ id = 'launch'; name = 'Launch'; items = $items }
 }
+if ($env:TBF_TEST_LANGUAGE) { $config.settings = [ordered]@{ language = $env:TBF_TEST_LANGUAGE } }
 [IO.File]::WriteAllText((Join-Path $out 'config.json'), ($config | ConvertTo-Json -Depth 12))
 "test data: $out"

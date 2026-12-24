@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Data;
 using System.Windows.Media;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -36,6 +37,13 @@ public sealed class Node : INotifyPropertyChanged
     [JsonPropertyName("sizing")] public string? Sizing { get; set; }  // "grid"; null: the screen's share
     [JsonPropertyName("maxColumns")] public int? MaxColumns { get; set; }  // with "grid"
     [JsonPropertyName("maxRows")] public int? MaxRows { get; set; }
+    // A live folder shows what is in this directory at the moment (src\shell\live.h): a path, or
+    // shell:Downloads and the like. What was in it before stays in Items, unseen.
+    [JsonPropertyName("live")] public string? Live { get; set; }
+    [JsonPropertyName("liveCount")] public int? LiveCount { get; set; }
+    [JsonPropertyName("liveOrder")] public string? LiveOrder { get; set; }  // "name"; null: the newest first
+    // Everything in it opens at once without the question whether it should.
+    [JsonPropertyName("openAllUnasked")] public bool? OpenAllUnasked { get; set; }
     // Folders: what their picture is (FolderArt); null is the usual one, made from what is inside.
     [JsonPropertyName("iconStyle")] public string? IconStyle { get; set; }
     [JsonPropertyName("picture")] public string? Picture { get; set; }  // the user's own, a file in icons\
@@ -50,6 +58,8 @@ public sealed class Node : INotifyPropertyChanged
     [JsonPropertyName("items")] public ObservableCollection<Node>? Items { get; set; }
 
     [JsonIgnore] public bool IsFolder => Kind == "folder";
+    [JsonIgnore] public bool IsLive => IsFolder && !string.IsNullOrEmpty(Live);
+    [JsonIgnore] public bool TakesItems => IsFolder && !IsLive;
     [JsonIgnore] public bool Off => Disabled == true;
     [JsonIgnore] public ImageSource? Image { get => _image; set { _image = value; Changed(); } }
     [JsonIgnore] public string? Problem { get => _problem; set { _problem = value; Changed(); Changed(nameof(Broken)); } }
@@ -83,6 +93,8 @@ public sealed class Settings
     [JsonPropertyName("maxWidthPercent")] public int MaxWidthPercent { get; set; } = 40;
     [JsonPropertyName("maxHeightPercent")] public int MaxHeightPercent { get; set; } = 50;
     [JsonPropertyName("keepTaskbarShown")] public bool KeepTaskbarShown { get; set; } = true;
+    [JsonPropertyName("markFolders")] public bool MarkFolders { get; set; } = true;
+    [JsonPropertyName("language")] public string? Language { get; set; }  // null: as Windows
     [JsonPropertyName("checkForUpdates")] public bool CheckForUpdates { get; set; } = true;  // the editor's
 }
 
@@ -90,6 +102,13 @@ public sealed class Config
 {
     [JsonPropertyName("version")] public int Version { get; set; } = 1;
     [JsonPropertyName("settings")] public Settings Settings { get; set; } = new();
+    // Takes over what another reading of the file has found, in the same lists the window shows.
+    public void Become(Config other)
+    {
+        Settings = other.Settings;
+        Folders.Clear();
+        foreach (var folder in other.Folders) Folders.Add(folder);
+    }
     [JsonPropertyName("folders")] public ObservableCollection<Node> Folders { get; set; } = new();
 
     public const string AppIdPrefix = "TaskbarFolders.Folder.";
@@ -142,6 +161,7 @@ public sealed class Store
     // be overwritten then.
     public Config Load()
     {
+        using var turn = new Turn();
         Recovered = null;
         Exception? problem = null;
         var there = File.Exists(ConfigPath);
@@ -167,14 +187,52 @@ public sealed class Store
                 if (there) File.Move(ConfigPath, Path.Combine(Directory, aside), overwrite: true);
                 Files.Write(ConfigPath, bytes);  // the panel reads it too
                 known = SHA256.HashData(bytes);
-                Recovered = $"Your folders were read from a copy of {when:g}, because config.json was " +
-                            (there ? $"damaged. It is kept as {aside}." : "missing.");
+                Recovered = there
+                    ? T("Your folders were read from a copy of {0}, because config.json was damaged. It is kept as {1}.", when.ToString("g"), aside)
+                    : T("Your folders were read from a copy of {0}, because config.json was missing.", when.ToString("g"));
                 return config;
             }
             catch (Exception e) when (CannotRead(e) || Files.IsTrouble(e)) { problem ??= e; }
         }
         if (there) throw new InvalidDataException(problem!.Message, problem);
         return new Config();
+    }
+
+    // The panel's changes are written by TbfOpen.exe (src\open\change.cpp): one at a time, and not in the
+    // middle of one of ours. Should the other never let go, it is done all the same.
+    sealed class Turn : IDisposable
+    {
+        readonly Mutex mutex = new(false, @"Local\TaskbarFolders.Config");
+        readonly bool mine;
+        public Turn()
+        {
+            try { mine = mutex.WaitOne(5000); }
+            catch (AbandonedMutexException) { mine = true; }
+        }
+        public void Dispose()
+        {
+            if (mine) mutex.ReleaseMutex();
+            mutex.Dispose();
+        }
+    }
+
+    // What the user has chosen, without reading the folders. Null if nothing has been, or it cannot be told.
+    public string? Language()
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(File.ReadAllBytes(ConfigPath), new JsonDocumentOptions { AllowTrailingCommas = true });
+            return json.RootElement.TryGetProperty("settings", out var settings) && settings.TryGetProperty("language", out var language)
+                ? language.GetString() : null;
+        }
+        catch (Exception e) when (CannotRead(e) || Files.IsTrouble(e)) { return null; }
+    }
+
+    // Whether the file is another than this program last read or wrote: the panel has changed something.
+    public bool ChangedElsewhere()
+    {
+        try { return known != null && File.Exists(ConfigPath) && !SHA256.HashData(File.ReadAllBytes(ConfigPath)).AsSpan().SequenceEqual(known); }
+        catch (Exception e) when (Files.IsTrouble(e)) { return false; }
     }
 
     static bool CannotRead(Exception e) => e is JsonException or InvalidDataException or NotSupportedException or InvalidOperationException;
@@ -209,6 +267,7 @@ public sealed class Store
     // leaves the one or the other.
     public void Save(Config config)
     {
+        using var turn = new Turn();
         System.IO.Directory.CreateDirectory(Directory);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(config, Options);
         var there = File.Exists(ConfigPath) ? File.ReadAllBytes(ConfigPath) : null;
@@ -244,7 +303,8 @@ public sealed class Store
     }
 
     // The names of the pictures that copies of the configuration still use.
-    public string InCopies() => string.Join('\n', Copies().Select(copy =>
+    // and what was last removed in the panel, which can be put back.
+    public string InCopies() => string.Join('\n', Copies().Append(Path.Combine(Directory, "undo.json")).Where(File.Exists).Select(copy =>
     {
         try { return File.ReadAllText(copy); }
         catch (Exception e) when (Files.IsTrouble(e)) { return ""; }

@@ -27,7 +27,7 @@ public static class FolderArt
         Plain => ShellInterop.FolderIcon(size) ?? Tile(store, folder, size),
         Own => Chosen(store, folder, size) ?? Tile(store, folder, size),
         Initials => Lettered(folder.Name, size),
-        _ => Tile(store, folder, size),
+        _ => (folder.IsLive ? ShellInterop.Picture(folder.Live!, size) : null) ?? Tile(store, folder, size),
     };
 
     // Draws the pictures of a folder and of all inside it, and keeps them where the panel reads them.
@@ -95,7 +95,7 @@ public static class FolderArt
     // holds only folders would otherwise be four blank squares.
     static ImageSource? Face(Store store, Node node) =>
         !node.IsFolder ? node.Image
-        : node.IconStyle is null or FromApps ? node.Items!.Select(n => Face(store, n)).FirstOrDefault(image => image != null)
+        : !node.IsLive && (node.IconStyle is null or FromApps) ? node.Items!.Select(n => Face(store, n)).FirstOrDefault(image => image != null)
         : Draw(store, node, 64);
 
     // A rounded tile showing the first four things in the folder.

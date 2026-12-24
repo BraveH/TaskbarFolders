@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -65,8 +66,8 @@ public partial class MainWindow
                 if (await TaskbarSync.Confirm(awaited)) store.Save(config);
                 UpdatePin();
                 if (awaited.Count > 0 || unasked)
-                    ShowToast(unasked ? "Folders are not running in the taskbar, so nothing could be pinned."
-                        : $"“{awaited.First().Name}” could not be pinned to the taskbar.");
+                    ShowToast(unasked ? T("Folders are not running in the taskbar, so nothing could be pinned.")
+                        : T("“{0}” could not be pinned to the taskbar.", awaited.First().Name));
             } while (syncAgain);
         }
         finally { syncing = false; }

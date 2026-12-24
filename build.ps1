@@ -13,6 +13,7 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $build, (Join-Path $build 'gen') | Out-Null
 
 & (Join-Path $root 'tools\New-Offsets.ps1') -OutFile (Join-Path $build 'gen\offsets.h')
+& (Join-Path $root 'tools\New-Words.ps1') -OutFile (Join-Path $build 'gen\words.gen.h')
 
 # The compiler's environment, imported once.
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -28,29 +29,32 @@ if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
 }
 
 # /EHa: destructors must run when a fault is caught with __except, or resources leak.
-$release = '/nologo', '/std:c++17', '/W4', '/O2', '/MT', '/EHa', '/DUNICODE', '/D_UNICODE', '/guard:cf', '/guard:ehcont', '/sdl', '/MP'
-$debug = '/nologo', '/std:c++17', '/W4', '/Od', '/MTd', '/Zi', '/EHa', '/DUNICODE', '/D_UNICODE', '/D_DEBUG', '/guard:cf', '/guard:ehcont', '/sdl', '/MP', '/FS'
+$release = '/nologo', '/utf-8', '/std:c++17', '/W4', '/O2', '/MT', '/EHa', '/DUNICODE', '/D_UNICODE', '/guard:cf', '/guard:ehcont', '/sdl', '/MP'
+$debug = '/nologo', '/utf-8', '/std:c++17', '/W4', '/Od', '/MTd', '/Zi', '/EHa', '/DUNICODE', '/D_UNICODE', '/D_DEBUG', '/guard:cf', '/guard:ehcont', '/sdl', '/MP', '/FS'
 # For what is released: its DLLs come from System32 only (not from beside the program, where one could
 # be planted), and it takes the processor's shadow stack where there is one.
 $hardened = '/DEPENDENTLOADFLAG:0x800', '/CETCOMPAT'
+# Windows' UI Automation leaves ten blocks behind each time it is loaded and unloaded. So it is not tied to our DLL,
+# to come and go with it: it is loaded when it is first needed, and stays (src\shell\reader.cpp says from where).
+$late = 'delayimp.lib', '/DELAYLOAD:UIAutomationCore.dll'
 $version = (Get-Content (Join-Path $root 'VERSION') -Raw).Trim()
 $libs = 'user32.lib', 'gdi32.lib', 'ole32.lib', 'shell32.lib', 'uuid.lib', 'advapi32.lib', 'd2d1.lib', 'd3d11.lib',
         'dwrite.lib', 'dcomp.lib', 'shcore.lib', 'windowscodecs.lib', 'dxgi.lib', 'ntdll.lib', 'imm32.lib', 'dwmapi.lib',
-        'msi.lib', 'propsys.lib', 'runtimeobject.lib', 'oleaut32.lib'
-$common = 'src\shell\log.cpp', 'src\shell\json.cpp', 'src\shell\config.cpp'
-$panel = $common + @('src\shell\apps.cpp', 'src\shell\chrome.cpp', 'src\shell\draw.cpp', 'src\shell\hold.cpp', 'src\shell\launch.cpp', 'src\shell\panel.cpp', 'src\shell\pins.cpp', 'src\shell\preview.cpp', 'src\shell\theme.cpp', 'src\shell\exports.cpp')
+        'msi.lib', 'propsys.lib', 'shlwapi.lib', 'runtimeobject.lib', 'oleaut32.lib', 'uiautomationcore.lib'
+$common = 'src\shell\log.cpp', 'src\shell\json.cpp', 'src\shell\config.cpp', 'src\shell\edit.cpp', 'src\common\words.cpp'
+$panel = $common + @('src\shell\apps.cpp', 'src\shell\chrome.cpp', 'src\shell\dragout.cpp', 'src\shell\draw.cpp', 'src\shell\hold.cpp', 'src\shell\launch.cpp', 'src\shell\live.cpp', 'src\shell\marks.cpp', 'src\shell\reader.cpp', 'src\shell\search.cpp', 'src\shell\panel.cpp', 'src\shell\panelreader.cpp', 'src\shell\panelwork.cpp', 'src\shell\pins.cpp', 'src\shell\preview.cpp', 'src\shell\theme.cpp', 'src\shell\exports.cpp')
 
 $targets = @(
-    @{ Out = 'TbfShell.dll';         Flags = $release; Sources = $panel + 'src\shell\shell.cpp'; Dll = $true; Link = $hardened; About = 'Taskbar Folders panel' }
+    @{ Out = 'TbfShell.dll';         Flags = $release; Sources = $panel + 'src\shell\shell.cpp'; Dll = $true; Link = $hardened + $late; About = 'Taskbar Folders panel' }
     @{ Out = 'TbfLoader.exe';        Flags = $release; Sources = 'src\loader\loader.cpp', 'src\loader\symbols.cpp', 'src\shell\log.cpp'; Link = @('/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup') + $hardened; About = 'Taskbar Folders loader' }
-    @{ Out = 'TbfOpen.exe';          Flags = $release; Sources = $common + @('src\open\open.cpp', 'src\open\jump.cpp', 'src\open\shortcut.cpp', 'src\shell\apps.cpp'); Link = @('/SUBSYSTEM:WINDOWS') + $hardened; About = 'Taskbar Folders pin' }
-    @{ Out = 'TbfShellTest_d.dll';   Flags = $debug + '/DTBF_TEST'; Sources = $panel; Dll = $true }
+    @{ Out = 'TbfOpen.exe';          Flags = $release; Sources = $common + @('src\open\open.cpp', 'src\open\change.cpp', 'src\open\jump.cpp', 'src\open\list.cpp', 'src\open\shortcut.cpp', 'src\open\spots.cpp', 'src\shell\apps.cpp', 'src\shell\live.cpp'); Link = @('/SUBSYSTEM:WINDOWS') + $hardened; About = 'Taskbar Folders pin' }
+    @{ Out = 'TbfShellTest_d.dll';   Flags = $debug + '/DTBF_TEST'; Sources = $panel; Dll = $true; Link = $late }
     @{ Out = 'TbfControl.dll';       Flags = $release; Sources = , 'tests\controltest_dll.cpp'; Dll = $true }
-    @{ Out = 'leaktest.exe';         Flags = $release; Sources = , 'tests\leaktest.cpp' }
+    @{ Out = 'leaktest.exe';         Flags = $release; Sources = , 'tests\leaktest.cpp'; Link = 'oleacc.lib', '/MANIFEST:EMBED', "/MANIFESTINPUT:$root\tests\explorer.manifest" }
     @{ Out = 'noop.exe';             Flags = $release; Sources = , 'tests\noop.cpp'; Link = , '/SUBSYSTEM:WINDOWS' }
     @{ Out = 'pictures.exe';         Flags = $release; Sources = , 'tests\pictures.cpp' }
     @{ Out = 'render.exe';           Flags = $release + '/DTBF_TEST'; Sources = $panel + 'tests\render.cpp' }
-    @{ Out = 'unit.exe';             Flags = $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\theme.cpp', 'tests\unit.cpp') }
+    @{ Out = 'unit.exe';             Flags = $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp', 'src\shell\theme.cpp', 'src\open\change.cpp', 'tests\folders.cpp', 'tests\unit.cpp') }
     @{ Out = 'listcheck.exe';        Flags = $release; Sources = , 'tests\listcheck.cpp' }
 )
 

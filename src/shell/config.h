@@ -17,6 +17,14 @@ struct Item {
     bool runAsAdmin = false;
     int columns = 0;          // folders only; 0 = choose automatically
     std::vector<Item> items;  // folders only
+    // A live folder shows what is in a directory at the moment (shell\live.h). `live` is its path, or
+    // shell:Downloads and the like; the items here are then none.
+    std::wstring live;
+    int most = 23;            // live folders: so many of the files
+    bool byName = false;      // and in this order; else the newest first
+    bool unasked = false;     // folders: everything in it opens without the question
+    bool ownPicture = false;  // folders: the picture is not made from what is inside
+    std::wstring note;        // a second line under the name, where the panel makes the item itself
 };
 
 // A folder that is pinned to the taskbar. How its panel lays itself out goes for every folder inside.
@@ -31,6 +39,8 @@ struct Settings {
     float maxWidthShare = 0.40f;  // of the monitor
     float maxHeightShare = 0.50f;
     bool keepTaskbarShown = true;
+    bool markFolders = true;  // a bar under folders with an open program somewhere inside
+    std::wstring language;    // "en", "ar"; empty: as Windows
 };
 
 struct Config {
@@ -49,6 +59,8 @@ class ConfigStore {
 public:
     std::shared_ptr<const Config> Load(const std::wstring& dataDirectory);
     void Forget();
+    // What an edit in the panel made of it, until the file that says the same has been written.
+    void Take(std::shared_ptr<const Config> edited) { config_ = std::move(edited); }
     unsigned long long Written() const { return written_; }  // of the file it last read
 
 private:

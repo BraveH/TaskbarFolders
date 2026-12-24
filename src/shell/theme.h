@@ -12,6 +12,7 @@ struct Theme {
     UINT32 accent = 0x0A66DA;    // behind the selected item's name
     UINT32 onAccent = 0xFFFFFF;  // that name
     UINT32 mark = 0xA6A6AE;      // the bar under an open program
+    UINT32 bar = 0x8BFFFFFF;     // the same on the taskbar itself, as Windows has it: 0xAARRGGBB, over what is there
     UINT32 rim = 0x8C8C96;       // the edge of the disc a folder's page comes out in
     float line = 0.17f;          // how strong the line around the bubble is
 };

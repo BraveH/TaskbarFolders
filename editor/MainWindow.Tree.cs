@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -23,7 +24,7 @@ public partial class MainWindow
         {
             var item = new MenuItem
             {
-                Header = label, InputGestureText = keys, IsEnabled = enabled,
+                Header = T(label), InputGestureText = keys, IsEnabled = enabled,
                 Icon = new TextBlock { Text = glyph, Style = (Style)FindResource("Glyph") },
             };
             item.Click += (_, _) => chosen();
@@ -34,19 +35,25 @@ public partial class MainWindow
         if (folder == null)
         {
             Entry("New folder", "\uE710", () => NewFolder_Click(this, new RoutedEventArgs()), "Ctrl+N");
+            Entry("Downloads, live", "\uE896", () => AddLive("shell:Downloads", onTaskbar: true));
+            Entry("Screenshots, live", "\uE722", () => AddLive("shell:Screenshots", onTaskbar: true));
+            Entry("Another directory, live…", "\uE838", () => AddLive(null, onTaskbar: true));
             Entry("Import from App Group…", "\uE8B5", () => Import_Click(this, new RoutedEventArgs()));
             return;
         }
         Entry("Rename", "\uE8AC", () => Rename(folder), "F2");
-        Entry("New subfolder", "\uE8F4", AddSubfolder);
-        Entry("Add installed app…", "\uE71D", AddApp);
-        Entry("Add programs or files…", "\uE8A5", AddFiles);
-        Entry("Add directory on disk…", "\uE838", AddDirectory);
-        Entry("Add web address…", "\uE774", AddAddress);
+        if (!folder.IsLive)
+        {
+            Entry("New subfolder", "\uE8F4", AddSubfolder);
+            Entry("Add installed app…", "\uE71D", AddApp);
+            Entry("Add programs or files…", "\uE8A5", AddFiles);
+            Entry("Add directory on disk…", "\uE838", AddDirectory);
+            Entry("Add web address…", "\uE774", AddAddress);
+        }
         menu.Items.Add(new Separator());
         if (IsRoot(folder))
         {
-            var shown = new MenuItem { Header = "Show on taskbar", IsCheckable = true, IsChecked = Shown(folder) };
+            var shown = new MenuItem { Header = T("Show on taskbar"), IsCheckable = true, IsChecked = Shown(folder) };
             shown.Click += (_, _) => SetShown(folder, shown.IsChecked);
             menu.Items.Add(shown);
         }

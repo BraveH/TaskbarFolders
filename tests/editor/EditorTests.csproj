@@ -11,7 +11,8 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\editor\Model.cs;..\..\editor\Files.cs;..\..\editor\Library.cs;..\..\editor\FolderArt.cs;..\..\editor\ShellInterop.cs;..\..\editor\Incoming.cs;..\..\editor\OnlyOne.cs;..\..\editor\Place.cs;..\..\editor\Pins.cs"
+    <Compile Include="..\..\editor\Model.cs;..\..\editor\Files.cs;..\..\editor\Library.cs;..\..\editor\FolderArt.cs;..\..\editor\ShellInterop.cs;..\..\editor\Incoming.cs;..\..\editor\OnlyOne.cs;..\..\editor\Place.cs;..\..\editor\Pins.cs;..\..\editor\Words.cs"
              Link="editor\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\languages\*.json" LogicalName="languages.%(Filename).json" />
   </ItemGroup>
 </Project>

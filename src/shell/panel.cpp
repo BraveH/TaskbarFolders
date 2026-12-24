@@ -1,78 +1,32 @@
-#include "panel.h"
+#include "panelwindow.h"
 
-#include <d2d1_1.h>
-#include <d3d11.h>
-#include <dcomp.h>
-#include <dwrite.h>
 #include <imm.h>
 #include <shellscalingapi.h>
-#include <wincodec.h>
 #include <windowsx.h>
-#include <wrl/client.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cwctype>
-#include <memory>
 
 #include "../common/util.h"
-#include "../common/run.h"
-#include "apps.h"
-#include "chrome.h"
-#include "config.h"
-#include "draw.h"
+#include "../common/words.h"
+#include "dragout.h"
 #include "hold.h"
-#include "theme.h"
-#include "launch.h"
-#include "layout.h"
 #include "log.h"
-#include "motion.h"
 #include "pins.h"
-#include "preview.h"
+#include "search.h"
+#include "theme.h"
 
-using Microsoft::WRL::ComPtr;
+using tbf::words::Say;
 
 namespace tbf::panel {
+
+#ifdef TBF_TEST
+int g_leakOnPurpose;
+#endif
+
 namespace {
-
-constexpr UINT kToggleMessage = WM_APP + 1;
-constexpr UINT kQuitMessage = WM_APP + 2;
-constexpr UINT kRefocusMessage = WM_APP + 4;  // WM_APP + 3 is kQueryMessage
-constexpr UINT_PTR kOpenTimer = 1;    // the open waits until the taskbar has finished the click
-constexpr UINT_PTR kWatchTimer = 4;   // clicks elsewhere while the panel does not have the focus
-constexpr UINT_PTR kTypeTimer = 5;    // typed letters are forgotten
-constexpr UINT_PTR kProbeTimer = 6;   // records whether an auto-hidden taskbar stayed up
-constexpr UINT_PTR kHoverTimer = 7;   // the pointer has rested on a program: show its windows
-constexpr UINT_PTR kLingerTimer = 8;  // while they are shown: has the pointer left them?
-constexpr UINT_PTR kJumpTimer = 9;    // the right-click list was asked for: did it come?
-constexpr UINT kJumpWaitMs = 2500;    // then the plain menu is shown instead
-constexpr ULONGLONG kListGoneMs = 1000;  // a list that was up, and has not been in front for this long
-constexpr UINT kPinMessage = WM_APP + 11;  // wParam 0: the pins asked for are waiting
-constexpr float kOpenFrom = 0.6f;        // a folder opens from this much of its size
-constexpr double kUnfoldSeconds = 0.18;
-constexpr UINT kFollowAfterMs = 400;     // after the opening animation, and not for a passing look
-constexpr double kFollowSeconds = 0.22;  // the callout's slide after the button
-constexpr size_t kMostPinsWaiting = 64;
-constexpr UINT kMenuMessage = WM_APP + 10;  // the list could not be had: the plain menu
-// The list sits right on the icon it belongs to, as on the taskbar, so the pointer has no way to
-// go. It draws itself this far above the point it is given; in units.
-constexpr float kListMargin = 13.0f;
-constexpr float kListGap = 4.0f;  // between the list and the icon's top
-constexpr UINT kNextPreviewMs = 90;   // moving on to another program while some are shown
-constexpr ULONGLONG kLingerMs = 300;
-constexpr int kNothing = -1;
-constexpr int kBack = -2;
-constexpr int kMostFaults = 3;
-constexpr double kOpenSeconds = 0.60;   // a folder's page growing out of its icon, the bubble with it
-constexpr double kCloseSeconds = 0.50;  // and drawing back in
-constexpr UINT kSettleMs = 700;         // after the longest of a step's animations
-constexpr float kSeed = 20.0f;          // the disc's radius at the icon, in units
-constexpr int kSlideFrames = 18;        // a page's slide: this many steps, 15 ms apart
-constexpr UINT kSwipeQuietMs = 130;     // a sideways swipe is over after this long without more of it
-constexpr ULONGLONG kFlickMs = 300;     // a drag this short turns the page however far it went
-
-enum MenuCommand { kMenuOpen = 1, kMenuRunAsAdmin, kMenuShow, kMenuEdit };
 
 SRWLOCK g_pendingLock = SRWLOCK_INIT;
 OpenRequest g_pending;
@@ -86,34 +40,7 @@ ULONG g_deviceReferences;
 long g_recolours;  // times the graphics were recoloured, or for TBF_TEST_REMAKE made again
 bool g_remakeEveryTime;
 std::atomic<long> g_lose{0}, g_unable{0};  // openings to lose the device in; times it cannot be made
-// TBF_TEST_LEAK: 1 surface, 2 bytes, 3 icon bitmap, 4 handle, 5 pages (each per open), 8 animation (per step),
-// 9 a window picture never given back, 11 a block for every pin asked for
-int g_leakOnPurpose;
 #endif
-
-struct Page {
-    const Item* folder = nullptr;
-    int openedFrom = kNothing;  // the parent's item this page came from
-    float scroll = 0;
-    int hover = kNothing;
-    int selected = kNothing;
-    Layout layout;
-    RECT place = {};     // of the page's picture, in the window
-    float calloutX = 0;  // from the panel's left edge
-    std::vector<std::wstring> labels;
-    std::vector<char> running;  // per item: its program has a window open
-};
-
-struct Slot {  // one of the two page pictures; two, so that one can fade into the other
-    ComPtr<IDCompositionVisual2> visual;  // at the page's place; fades and zooms as one
-    ComPtr<IDCompositionEffectGroup> fade;
-    ComPtr<IDCompositionScaleTransform> zoom;
-    // Only ever replaced by a larger one. Folders differ in size, and making a surface for each
-    // step left freed video memory piling up.
-    ComPtr<IDCompositionSurface> surface;
-    UINT width = 0, height = 0;
-    POINT at = {};  // where the picture is, in the window
-};
 
 // Back to showing the picture plainly.
 void Rest(Slot& slot) {
@@ -163,183 +90,7 @@ HWND TaskbarOn(HMONITOR monitor) {
     return nullptr;
 }
 
-class Panel {
-public:
-    explicit Panel(const Options& options) : options_(options) {}
-
-    bool CreateDevices(HWND window);
-    void ReleaseDevices();
-    LRESULT Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
-    void Fault(DWORD code, UINT message);
-
-private:
-    static bool IsFile(const Item& item);
-    bool CanRunAsAdmin(int index);
-    std::wstring WhereAt(int index);
-    Page& Current() { return pages_.back(); }
-    void OnToggle();
-    void Open(const OpenRequest& request);
-    void Abandon();
-    void StandDown(const wchar_t* why);
-    bool Remake();
-    bool Show(const OpenRequest& request);
-    void Place(Page& page);
-    bool Paint(Slot& slot, Page& page);
-    void Repaint();
-    void SetRegion(const RECT& area);
-    bool Animate(IDCompositionVisual2* visual, float fromScale, float toScale, float fromOpacity, float toOpacity,
-                 POINT centre, double seconds);
-    ComPtr<IDCompositionAnimation> Ease(float from, float to, double seconds);
-    void Close(const wchar_t* reason);
-    void FinishClosing();
-    void Step(int into, bool keyboard);  // into a folder
-    void Back(bool keyboard);
-    // The animation from the page that was on screen, with the bubble at `before`, to the
-    // current one. `centre` is the folder's icon.
-    void Transition(const Bubble& before, const POINT& centre, bool forward);
-    void EndTransition();
-    void Settle();
-    void StartFollowing();
-    LRESULT Follow(WPARAM token, LPARAM where);  // TbfOpen.exe saying where the pin's button is
-    void ApplyFollow();
-    HRESULT CreateSlot(Slot& slot);
-    void Fade(Slot& slot, float from, float to, const motion::Timing& timing);
-    void Zoom(Slot& slot, float from, float to, const POINT& centre, const motion::Timing& timing);
-    Bubble BubbleOf(const Page& page) const;  // the body around a page that has been placed
-    Bubble Shape() const;                     // the bubble as it is right now, mid-step or not
-    void Activate(int item, bool keyboard, launch::Verb verb = launch::Verb::Open);
-    void Menu(int item, POINT screen);
-    // The taskbar's own right-click list, for a program. TbfOpen.exe shows it, and says how it went.
-    bool OpenList(int item);
-    LRESULT List(WPARAM token, run::Jump what);
-    void DropList();
-    void ScrollTo(float scroll);
-    void EndDrag();
-    // A paged folder. The page being slid to counts as the one shown.
-    int PageWanted() const;
-    void SlideTo(int page);
-    void SlideOn();                    // one step of the slide
-    void StopSlide();                  // straight to its end
-    // The pages under the pointer or finger: a page either way of where the drag began, and a
-    // little past the ends.
-    void Drag(float from, float scroll);
-    void LetGo(float from, bool flick);  // to the page a drag that began at `from` has earned
-    void Select(int item);
-    void Key(WPARAM key);
-    void Character(wchar_t character);
-    void SetOwner(HWND owner);
-    void Deactivated();
-    LRESULT Answer(Query question, LPARAM extra);
-    LRESULT TakePin(const COPYDATASTRUCT& data);  // the editor asking for a folder to be pinned
-    void PinWaiting();
-    // The open windows of the folder's programs: found afresh, and marked under the icons.
-    void LookForWindows();
-    bool Mark(Page& page);  // true if the marks changed
-    void Hover(int item);
-    int ShowPreview(int item);  // how many windows it shows
-    void HidePreview();
-    void Switch(HWND chosen);
-
-    // Positions: from a mouse message to panel units of the current page, and back.
-    POINTF PagePoint(LPARAM lParam);
-    POINT ClientPoint(const Page& page, float x, float y);
-    int ItemCount() { return static_cast<int>(Current().folder->items.size()); }
-    Box BackBox() { return painter_.BackButton(pages_[pages_.size() - 2].folder->name.c_str(), Current().layout); }
-
-    const Options options_;
-    HWND window_ = nullptr;
-
-    ComPtr<ID3D11Device> d3d_;
-    ComPtr<ID2D1Factory1> d2dFactory_;
-    ComPtr<ID2D1Device> d2dDevice_;
-    ComPtr<IDWriteFactory> dwrite_;
-    ComPtr<IWICImagingFactory> wic_;
-    ComPtr<IDCompositionDesktopDevice> composition_;
-    ComPtr<IDCompositionTarget> target_;
-    ComPtr<IDCompositionVisual2> root_;
-    Chrome chrome_;
-    Slot slots_[2];
-    Slot* held_ = nullptr;  // the page that is on the disc, not yet back in the bubble
-    struct {
-        Bubble from, to;
-        ULONGLONG started = 0;
-        double seconds = 0;  // 0: at rest at `to`
-    } morph_;
-    RECT region_ = {};  // the part of the window that is there
-    Painter painter_;
-    IconCache icons_;
-
-    ConfigStore store_;
-    std::shared_ptr<const Config> config_;  // held while open, so the items pointed at stay put
-    Item missing_;                          // shown for a pin whose folder no longer exists
-    std::vector<Page> pages_;               // the root folder first
-    std::wstring appId_;
-    bool open_ = false;
-    int presses_ = 0;  // Presses() since the click that opened the folder
-    bool pressedMeanwhile_ = false;  // a button went down while an opening waited for the taskbar
-    bool deviceLost_ = false;
-    int unmade_ = 0;  // how many times in a row the graphics could not be set up
-    bool menuOpen_ = false;
-    bool listOpen_ = false;  // the taskbar's right-click list is up, or asked for
-    unsigned listToken_ = 0;
-    int listItem_ = kNothing;
-    bool listShown_ = false;    // TbfOpen.exe has said the list is up
-    ULONGLONG listGone_ = 0;    // since when something else has been in front of it; 0: nothing has
-    bool deaf_ = false;         // open, but the focus could not be had back after a list
-    bool escapeArmed_ = false;  // Esc has been seen up since
-    ULONGLONG lookedAt_ = 0;    // when targets.tsv was last looked at
-    POINT listClick_ = {};  // where the plain menu goes, should there be no list
-    bool dragging_ = false;
-    struct {
-        float from = 0, to = 0;
-        int frame = 0;
-        bool running = false;
-    } slide_;
-    bool mayPage_ = false;  // a press that becomes a swipe if it moves sideways
-    bool swiping_ = false;
-    float swipeStart_ = 0, swipeFrom_ = 0;
-    ULONGLONG swipeStarted_ = 0;
-    int wheel_ = 0;         // wheel travel that has not yet made a notch
-    bool sweeping_ = false;  // the sideways wheel is moving the pages
-    float sweepFrom_ = 0;
-    bool trackingMouse_ = false;
-    bool overBack_ = false;
-    bool probed_ = false;
-    int active_ = 0;  // the slot showing the current page
-    int pressed_ = kNothing;
-    int refocused_ = 0;
-    unsigned generation_ = 0;  // bumped by every open and step, to notice changes under a menu
-    float dragOffset_ = 0;
-    float scale_ = 1;
-    Limits limits_ = {};
-    RECT monitor_ = {};
-    RECT anchor_ = {};  // the pin's button
-    RECT pin_ = {};  // the button itself; the anchor is elsewhere when there is no room over it
-    RECT bounds_ = {};  // the window, screen pixels
-    ULONGLONG openedAt_ = 0;
-    ULONGLONG closedAt_ = 0;
-    WPARAM followToken_ = 0;      // which opening the answers about the button belong to
-    bool followWaiting_ = false;  // heard of a move that is not yet shown
-    LONG followedBy_ = 0;         // how far the button has gone since the panel opened
-    bool following_ = false;      // TbfOpen.exe has been asked to watch for this opening
-    long follows_ = 0;            // times it has been, since the panel started
-    int followX_ = 0;             // the button's middle, then
-    ULONGLONG waitingSince_ = 0;
-    ULONGLONG ignoreUntil_ = 0;
-    std::wstring ignoreAppId_;
-    OpenRequest waiting_ = {};
-    bool waitingToOpen_ = false;
-    std::wstring typed_;
-    std::vector<PinRequest> pinsWaiting_;  // asked for, not yet done
-    WORD pinsMade_ = 0, pinsNot_ = 0;
-    unsigned long paints_ = 0;
-    apps::Targets targets_;
-    std::vector<apps::Window> windows_;
-    Preview preview_;
-    int previewItem_ = kNothing;  // the item whose windows are wanted or shown
-    ULONGLONG leftAt_ = 0;        // when the pointer left the preview and its icon; 0: it is there
-    unsigned long long resolvedFor_ = 0;  // the config.json whose shortcuts TbfOpen.exe was asked to read
-};
+}  // namespace
 
 bool Panel::CreateDevices(HWND window) {
     window_ = window;
@@ -383,6 +134,15 @@ bool Panel::CreateDevices(HWND window) {
     return SUCCEEDED(hr);
 }
 
+void Panel::Begin() {
+    reader_.Start(window_, this);
+    bool mark = options_.markPins;
+#ifdef TBF_TEST
+    mark = mark || GetEnvironmentVariableW(L"TBF_TEST_MARKS", nullptr, 0) != 0;
+#endif
+    if (mark) marks_.Start(g_instance, window_, options_.dataDirectory);
+}
+
 // Releases in dependency order and makes Direct3D destroy what it had only queued.
 void Panel::ReleaseDevices() {
     preview_.Release();
@@ -421,20 +181,92 @@ HRESULT Panel::CreateSlot(Slot& slot) {
     return hr;
 }
 
-// Sizes a page and puts it above the pin, inside the window.
-void Panel::Place(Page& page) {
+Page Panel::PageOf(const Item& folder, const edit::Address& at) {
+    Page page;
+    page.folder = &folder;
+    page.at = at;
+    if (!folder.live.empty()) {
+        page.own = std::make_shared<Item>();
+        page.own->isFolder = true;
+        page.own->name = folder.name;
+        page.own->live = folder.live;
+        page.own->most = folder.most;
+        page.own->byName = folder.byName;
+        page.own->columns = folder.columns;
+        page.known = live::Read(options_.dataDirectory, *page.own);  // from the last time
+        page.folder = page.own.get();
+    }
+    Lay(page);
+    return page;
+}
+
+void Panel::Lay(Page& page) {
+    if (page.kind == Kind::Question) {
+        page.layout = LayoutToAsk();
+        return;
+    }
+    const std::vector<Item>& items = page.folder->items;
+    const int lines = painter_.Label(items, page.labels), count = static_cast<int>(items.size());
+    const bool results = page.kind == Kind::Results;
+    Limits limits = limits_;
+    if (results) limits.maxColumns = limits.maxRows = 0, limits.paged = false;
+    // While letters are typed the panel keeps at least the width of four.
+    page.layout = LayoutFor(results ? (std::max)(count, 4) : count, results ? 0 : page.folder->columns, limits,
+                            CellsFor(!page.folder->live.empty(), results ? (std::max)(lines, 2) : lines));
+    page.layout.items = count;
+    page.scroll = Between(page.scroll, 0.0f, page.layout.MaxScroll());
+}
+
+const Item* Panel::ItemAt(const Page& page, int index) const {
+    if (index < 0 || index >= static_cast<int>(page.folder->items.size())) return nullptr;
+    if (page.kind == Kind::Results) return edit::At(*config_, page.found[index]);
+    return &page.folder->items[index];
+}
+
+edit::Address Panel::AddressOf(const Page& page, int index) const {
+    if (index < 0 || index >= static_cast<int>(page.folder->items.size())) return {};
+    if (page.kind == Kind::Results) return page.found[index];
+    return page.at.Any() && page.folder->live.empty() ? page.at.Child(index) : edit::Address();
+}
+
+// The body of a page this large, beside the pin and within the monitor.
+RECT Panel::BodyOf(float width, float bodyHeight) const {
     using namespace metrics;
-    const float anchorX = (anchor_.left + anchor_.right) / 2.0f;  // where the callout points
-    const float centre = anchorX - followedBy_;  // where the button was when the panel opened
-    const LONG width = static_cast<LONG>(std::ceil((page.layout.width + 2 * kShadow) * scale_));
-    const LONG height = static_cast<LONG>(std::ceil((page.layout.height + kShadow + kShadowBelow) * scale_));
-    const float reach = (kShadow - kScreenMargin) * scale_;  // only the shadow may hang off the screen
-    float left = centre - width / 2.0f;
-    left = Between(left, monitor_.left - reach, monitor_.right + reach - width);
-    const LONG x = std::lround(left);
-    const LONG y = std::lround(anchor_.top - (kGap + kShadow + page.layout.height) * scale_);
-    page.place = {x - bounds_.left, y - bounds_.top, x - bounds_.left + width, y - bounds_.top + height};
-    page.calloutX = (anchorX - x) / scale_ - kShadow;
+    const float wide = width * scale_, tall = bodyHeight * scale_;
+    const float out = (kGap + kCalloutHeight) * scale_, margin = kScreenMargin * scale_;
+    float left, top;
+    if (Upright(side_)) {
+        const float middle = (anchor_.top + anchor_.bottom) / 2.0f - followedBy_;  // where the button was
+        left = side_ == Side::Left ? anchor_.right + out : anchor_.left - out - wide;
+        top = Between(middle - tall / 2, monitor_.top + margin, monitor_.bottom - margin - tall);
+    } else {
+        const float middle = (anchor_.left + anchor_.right) / 2.0f - followedBy_;
+        left = Between(middle - wide / 2, monitor_.left + margin, monitor_.right - margin - wide);
+        top = side_ == Side::Top ? anchor_.bottom + out : anchor_.top - out - tall;
+    }
+    const LONG x = std::lround(left), y = std::lround(top);
+    return {x, y, x + static_cast<LONG>(std::ceil(wide)), y + static_cast<LONG>(std::ceil(tall))};
+}
+
+// Puts a page beside the pin, inside the window.
+void Panel::Place(Page& page) {
+    const RECT body = BodyOf(page.layout.width, page.layout.bodyHeight);
+    const auto pixels = [this](float units) { return static_cast<LONG>(std::ceil(units * scale_)); };
+    page.place = {body.left - pixels(around_.left) - bounds_.left, body.top - pixels(around_.top) - bounds_.top,
+                  body.right + pixels(around_.right) - bounds_.left, body.bottom + pixels(around_.bottom) - bounds_.top};
+    page.callout = (Upright(side_) ? (anchor_.top + anchor_.bottom) / 2.0f - body.top
+                                   : (anchor_.left + anchor_.right) / 2.0f - body.left) / scale_;
+}
+
+POINT Panel::Tip() const {
+    const LONG gap = std::lround(metrics::kGap * scale_);
+    const LONG x = (anchor_.left + anchor_.right) / 2 - bounds_.left, y = (anchor_.top + anchor_.bottom) / 2 - bounds_.top;
+    switch (side_) {
+        case Side::Top: return {x, anchor_.bottom + gap - bounds_.top};
+        case Side::Left: return {anchor_.right + gap - bounds_.left, y};
+        case Side::Right: return {anchor_.left - gap - bounds_.left, y};
+        default: return {x, anchor_.top - gap - bounds_.top};
+    }
 }
 
 bool Panel::Paint(Slot& slot, Page& page) {
@@ -466,21 +298,50 @@ bool Panel::Paint(Slot& slot, Page& page) {
                                  D2D1_ANTIALIAS_MODE_ALIASED);
     context->Clear(D2D1::ColorF(0, 0.0f));
     context->SetTransform(D2D1::Matrix3x2F::Scale(scale_, scale_) *
-                          D2D1::Matrix3x2F::Translation(left + metrics::kShadow * scale_,
-                                                        top + metrics::kShadow * scale_));
+                          D2D1::Matrix3x2F::Translation(left + std::ceil(around_.left * scale_),
+                                                        top + std::ceil(around_.top * scale_)));
     PageView view;
     view.items = &page.folder->items;
     view.layout = &page.layout;
     view.title = page.folder->name.c_str();
     const bool current = !pages_.empty() && &page == &pages_.back();
-    view.back = current && pages_.size() > 1 ? pages_[pages_.size() - 2].folder->name.c_str() : nullptr;
+    view.back = current && pages_.size() > 1 && page.kind == Kind::Folder ? pages_[pages_.size() - 2].folder->name.c_str() : nullptr;
     view.scroll = page.scroll;
     view.hover = page.hover;
     view.selected = page.selected;
-    view.overBack = overBack_;
-    view.calloutX = page.calloutX;
+    view.callout = page.callout;
+    view.side = side_;
     view.scale = scale_;
+    view.mirrored = mirrored_;
     view.running = &page.running;
+    if (page.kind == Kind::Results)
+        view.empty = search_.text.empty() ? L"" : Say(L"Nothing found");
+    else if (page.own)
+        view.empty = Say(page.known == live::Known::Unreadable ? L"It cannot be read" : L"Looking\x2026");
+    std::wstring question;
+    if (current) {
+        view.over = over_;
+        if (page.kind == Kind::Results) view.search = &search_;
+        if (!notice_.empty()) view.hint = notice_.c_str(), view.action = noticeAction_;
+        else if ((holding_ || lift_.moving) && Editable(page) && page.folder->items.size() > 1) view.hint = Say(L"Drag to rearrange");
+        if (renaming_ >= 0) view.renamed = renaming_, view.name = &name_;
+        if (lift_.moving) {
+            view.moving = lift_.item;
+            view.dragX = lift_.at.x;
+            view.dragY = lift_.at.y;
+            view.landing = lift_.landing;
+            if (lift_.back) view.over = Part::Back;
+        }
+        if (page.kind == Kind::Question) {
+            question = Question();
+            view.asked = page.folder;
+            view.question = question.c_str();
+            for (const Item& item : page.folder->items)
+                if (item.isFolder) view.besides = Say(L"Its subfolders stay closed.");
+            view.ticked = ticked_;
+            view.focus = focus_;
+        }
+    }
     hr = painter_.DrawPage(context.Get(), view, icons_, wic_.Get(), options_.dataDirectory + L"\\icons",
                            page.labels);
     context->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -684,11 +545,15 @@ bool Panel::Show(const OpenRequest& request) {
     wheel_ = 0;
     open_ = false;
 
+    if (launch::EditFailed()) store_.Forget();  // what the panel made of the folders is not what the file says
     config_ = store_.Load(options_.dataDirectory);
     const Folder* folder = config_ ? config_->Find(request.appId) : nullptr;
+    const Settings settings = config_ ? config_->settings : Settings();
+    words::Use(settings.language);
+    mirrored_ = words::RightToLeft();
     appId_ = request.appId;
     missing_.isFolder = true;
-    missing_.name = L"Folder not found";
+    missing_.name = Say(L"Folder not found");
 
     const POINT inside = {request.anchorX + 2, request.anchorY + 2};
     const HMONITOR monitor = MonitorFromPoint(inside, MONITOR_DEFAULTTONEAREST);
@@ -698,57 +563,72 @@ bool Panel::Show(const OpenRequest& request) {
     MONITORINFO info = {sizeof(info)};
     GetMonitorInfoW(monitor, &info);
     monitor_ = info.rcMonitor;
-    POINT button = {request.anchorX, request.anchorY};
+    const LONG buttonWide = std::lround(kButtonWidth * scale_), buttonTall = std::lround(kButtonHeight * scale_);
+    side_ = Side::Bottom;
+    anchor_ = {request.anchorX, request.anchorY, request.anchorX + buttonWide, request.anchorY + buttonTall};
     RECT bar = {};
-    if (const HWND tray = options_.takeFocus ? TaskbarOn(monitor) : nullptr; tray && GetWindowRect(tray, &bar))
-        button = OnBar(button, bar, monitor_, std::lround(kButtonWidth * scale_));
+    if (const HWND tray = options_.takeFocus ? TaskbarOn(monitor) : nullptr; tray && GetWindowRect(tray, &bar)) {
+        side_ = SideOf(bar, monitor_);
+        anchor_ = ButtonOn({request.anchorX, request.anchorY}, bar, monitor_, side_, Upright(side_) ? buttonTall : buttonWide);
+    }
+#ifdef TBF_TEST
+    wchar_t wanted[2] = {};  // for the tests, whose windows have no taskbar beside them
+    if (GetEnvironmentVariableW(L"TBF_TEST_SIDE", wanted, ARRAYSIZE(wanted)))
+        side_ = wanted[0] == L't' ? Side::Top : wanted[0] == L'l' ? Side::Left : wanted[0] == L'r' ? Side::Right : Side::Bottom;
+#endif
+    around_ = Around(side_);
     followedBy_ = 0;  // before anything is placed by it
     following_ = false;
-    anchor_ = {button.x, button.y, button.x + std::lround(kButtonWidth * scale_),
-               button.y + std::lround(kButtonHeight * scale_)};
     pin_ = anchor_;
 
-    const Settings settings = config_ ? config_->settings : Settings();
+    limits_ = {};
+    limits_.side = side_;
     limits_.monitorWidth = (monitor_.right - monitor_.left) / scale_;
     limits_.monitorHeight = (monitor_.bottom - monitor_.top) / scale_;
-    limits_.roomAbove = (anchor_.top - monitor_.top) / scale_ - kGap - kScreenMargin;
+    // From the bar to the other end of the screen; beside an upright one there is all of its height.
+    const LONG room = side_ == Side::Top    ? monitor_.bottom - anchor_.bottom
+                      : side_ == Side::Left ? monitor_.right - anchor_.right
+                      : side_ == Side::Right ? anchor_.left - monitor_.left
+                                             : anchor_.top - monitor_.top;
+    limits_.roomTall = Upright(side_) ? limits_.monitorHeight - 2 * kScreenMargin : room / scale_ - kGap - kScreenMargin;
+    limits_.roomWide = Upright(side_) ? room / scale_ - kGap - kCalloutHeight - kScreenMargin : 0;
     limits_.widthShare = settings.maxWidthShare;
     limits_.heightShare = settings.maxHeightShare;
     limits_.paged = folder && folder->paged;
     limits_.maxColumns = folder ? folder->maxColumns : 0;
     limits_.maxRows = folder ? folder->maxRows : 0;
-    // A taskbar along the top, or a button near the top of one at the side, has no room over it: the
-    // panel then hangs below, at the height it may have, rather than off the screen.
-    if (const float least = HeightLimit({limits_.monitorWidth, limits_.monitorHeight, 0, limits_.widthShare, 0});
-        limits_.roomAbove < least) {
-        limits_.roomAbove = limits_.monitorHeight;
-        const float tall = HeightLimit(limits_) + kGap + kScreenMargin;
-        anchor_.top = (std::min)(anchor_.bottom + std::lround(tall * scale_), monitor_.bottom);
-        anchor_.bottom = anchor_.top + std::lround(kButtonHeight * scale_);
-        limits_.roomAbove = (anchor_.top - monitor_.top) / scale_ - kGap - kScreenMargin;
-    }
 
     // The window is as large as the largest page may be, so that stepping between folders never
     // has to move or resize it; its region keeps it to the page on screen.
-    const LONG width = static_cast<LONG>(std::ceil((WidthLimit(limits_) + 2 * kShadow) * scale_)) + 2;
-    const LONG height = static_cast<LONG>(std::ceil((HeightLimit(limits_) + kShadow + kShadowBelow) * scale_)) + 2;
-    const float anchorX = (anchor_.left + anchor_.right) / 2.0f;
-    const float reach = kShadow * scale_;
-    const LONG left = std::lround(Between(anchorX - width / 2.0f, monitor_.left - reach,
-                                          monitor_.right + reach - width));
-    const LONG bottom = std::lround(anchor_.top - (kGap - kShadowBelow) * scale_) + 1;
-    bounds_ = {left, bottom - height, left + width, bottom};
+    Limits any = limits_;  // of a search
+    any.maxColumns = any.maxRows = 0;
+    const auto largest = [&](const Limits& limits) {
+        return BodyOf(WidthLimit(limits), HeightLimit(limits, kTallestCell) - CalloutTall(limits));
+    };
+    const RECT asking = BodyOf(Asking::kWidth, AskingFor().height);
+    const RECT own = largest(limits_), other = largest(any);
+    UnionRect(&bounds_, &own, &other);
+    UnionRect(&bounds_, &bounds_, &asking);
+    const auto edge = [this](float units) { return static_cast<LONG>(std::ceil(units * scale_)) + 1; };
+    bounds_ = {bounds_.left - edge(around_.left), bounds_.top - edge(around_.top), bounds_.right + edge(around_.right),
+               bounds_.bottom + edge(around_.bottom)};
+    const LONG width = bounds_.right - bounds_.left, height = bounds_.bottom - bounds_.top;
 
     pages_.clear();
     pages_.reserve(8);
-    Page page;
-    page.folder = folder ? static_cast<const Item*>(folder) : &missing_;
-    page.layout = LayoutFor(static_cast<int>(page.folder->items.size()), page.folder->columns, limits_);
-    pages_.push_back(std::move(page));
+    edit::Address at;
+    if (folder) at.root = static_cast<int>(folder - config_->folders.data());
+    pages_.push_back(PageOf(folder ? static_cast<const Item&>(*folder) : missing_, at));
     ++generation_;
-    overBack_ = false;
+    reader_.Renew();
+    over_ = pressedPart_ = Part::None;
     pressed_ = kNothing;
-    typed_.clear();
+    search_ = Typing();
+    renaming_ = kNothing;
+    holding_ = false;
+    lift_ = {};
+    EndNotice();
+    removed_.any = false;
     refocused_ = 0;
     probed_ = false;
     Place(Current());
@@ -765,7 +645,7 @@ bool Panel::Show(const OpenRequest& request) {
     Slot& slot = slots_[active_];
     EndTransition();  // of a step the last close cut short
     if (!Paint(slot, Current())) return false;
-    if (FAILED(chrome_.Prepare(scale_, {width, height}))) {
+    if (FAILED(chrome_.Prepare(scale_, {width, height}, side_))) {
         deviceLost_ = true;
         Log(L"panel: could not draw the bubble");
         return false;
@@ -799,8 +679,7 @@ bool Panel::Show(const OpenRequest& request) {
     SetTimer(window_, kFollowTimer, kFollowAfterMs, nullptr);
 
     // Grow out of the point of the callout, which touches the pin.
-    const POINT tip = {std::lround(anchorX) - bounds_.left,
-                       std::lround(anchor_.top - kGap * scale_) - bounds_.top};
+    const POINT tip = Tip();
     if (!Animate(root_.Get(), kOpenFrom, 1.0f, 0.0f, 1.0f, tip, kUnfoldSeconds) || FAILED(composition_->Commit())) {
         deviceLost_ = true;  // as far as can be told: a new one is tried once
         Log(L"panel: animation failed");
@@ -825,12 +704,11 @@ bool Panel::Show(const OpenRequest& request) {
     }
     SetTimer(window_, kProbeTimer, 1200, nullptr);
     // After the opening has been handed to the compositor, so that it never waits for this.
-    if (store_.Written() != resolvedFor_) {
-        resolvedFor_ = store_.Written();
-        launch::Post({options_.dataDirectory, L"", L"", launch::Verb::Resolve});
-    }
+    FindTargets();
+    AskForFiles(Current());
     LookForWindows();
     if (Mark(Current())) Repaint();
+    reader_.Shown();
     Log(L"panel: opened \"%s\" (%d items), %ldx%ld, dpi %u, focus %s", Current().folder->name.c_str(), ItemCount(),
         Current().place.right - Current().place.left, Current().place.bottom - Current().place.top, dpiX,
         foreground && GetForegroundWindow() == window_ ? L"yes" : L"no");
@@ -843,6 +721,8 @@ void Panel::Close(const wchar_t* reason) {
         KillTimer(window_, kOpenTimer);
     }
     if (!open_) return;
+    EndRename(true);  // as File Explorer: a name typed is a name given
+    EndLift();
     open_ = false;
     HoldTaskbar(nullptr);
     if (menuOpen_) EndMenu();
@@ -852,15 +732,14 @@ void Panel::Close(const wchar_t* reason) {
     EndDrag();
     KillTimer(window_, kWatchTimer);
     KillTimer(window_, kProbeTimer);
-    KillTimer(window_, kTypeTimer);
+    KillTimer(window_, kNoticeTimer);
     KillTimer(window_, kFollowTimer);
     followWaiting_ = false;
-    float anchorX = (anchor_.left + anchor_.right) / 2.0f;
-    if (!pages_.empty())  // the button may have left the panel behind, which the window is cut to
-        anchorX = Between(anchorX, static_cast<float>(bounds_.left + Current().place.left),
-                          static_cast<float>(bounds_.left + Current().place.right));
-    const POINT tip = {std::lround(anchorX) - bounds_.left,
-                       std::lround(anchor_.top - metrics::kGap * scale_) - bounds_.top};
+    POINT tip = Tip();
+    if (!pages_.empty()) {  // the button may have left the panel behind, which the window is cut to
+        const RECT& place = Current().place;
+        tip = {std::clamp(tip.x, place.left, place.right), std::clamp(tip.y, place.top, place.bottom)};
+    }
     // From wherever the opening has got to, not from its end: closed at once, it turns back.
     const double opening = (GetTickCount64() - openedAt_) / 1000.0 / kUnfoldSeconds;
     const double left = opening < 1.0 && motion::Wanted() ? 1.0 - opening : 0.0;
@@ -893,14 +772,21 @@ void Panel::FinishClosing() {
     icons_.Clear();
     windows_.clear();
     windows_.shrink_to_fit();
+    open_programs_ = {};
     config_.reset();
+    removed_ = {};
+    if (edited_) {
+        // The folders' own pictures, and those of the pins, are drawn by Settings.
+        edited_ = false;
+        launch::Post({options_.moduleDirectory + L"\\TbfSettings.exe", L"--after-edit", L"", launch::Verb::Open});
+    }
 }
 
 Bubble Panel::BubbleOf(const Page& page) const {
-    const float left = page.place.left + metrics::kShadow * scale_;
-    const float top = page.place.top + metrics::kShadow * scale_;
+    const float left = page.place.left + std::ceil(around_.left * scale_);
+    const float top = page.place.top + std::ceil(around_.top * scale_);
     return {left, top, left + page.layout.width * scale_, top + page.layout.bodyHeight * scale_,
-            left + page.calloutX * scale_};
+            (Upright(side_) ? top : left) + page.callout * scale_};
 }
 
 Bubble Panel::Shape() const {
@@ -959,11 +845,11 @@ void Panel::Transition(const Bubble& before, const POINT& centre, bool forward) 
     // The disc has to pass the farthest corner the bubble has on the way.
     float reach = 0;
     for (const float x : {(std::min)(before.left, after.left), (std::max)(before.right, after.right)})
-        for (const float y : {(std::min)(before.top, after.top), after.bottom})
+        for (const float y : {(std::min)(before.top, after.top), (std::max)(before.bottom, after.bottom)})
             reach = (std::max)(reach, std::hypot(x - centre.x, y - centre.y));
-    // And the callout's point, which hangs below the body.
-    reach = (std::max)(reach, std::hypot(after.tip - centre.x,
-                                         after.bottom + metrics::kCalloutHeight * scale_ - centre.y));
+    // And the callout's point, which is outside the body.
+    const D2D1_POINT_2F point = chrome_.Point(after);
+    reach = (std::max)(reach, std::hypot(point.x - centre.x, point.y - centre.y));
     const float seed = kSeed * scale_;
     const float x = static_cast<float>(centre.x), y = static_cast<float>(centre.y);
     const motion::Timing bloom = {seconds, motion::kBloom};
@@ -986,6 +872,30 @@ void Panel::Transition(const Bubble& before, const POINT& centre, bool forward) 
 #endif
     composition_->Commit();
     SetTimer(window_, kSettleTimer, kSettleMs, nullptr);
+}
+
+void Panel::Reshape(const Bubble& before) {
+    if (!open_) return;
+    EndTransition();
+    Page& page = Current();
+    Place(page);
+    if (!Paint(slots_[active_], page)) return Close(L"could not draw");
+    const Bubble after = BubbleOf(page);
+    const bool same = std::fabs(before.left - after.left) + std::fabs(before.top - after.top) +
+                          std::fabs(before.right - after.right) + std::fabs(before.bottom - after.bottom) < 1.0f;
+    if (!motion::Wanted() || same) {
+        chrome_.Set(after);
+        morph_ = {after, after, 0, 0};
+        SetRegion(page.place);
+    } else {
+        RECT both;
+        UnionRect(&both, &region_, &page.place);
+        SetRegion(both);
+        chrome_.Morph(before, after, {kReshapeSeconds, motion::kSettle});
+        morph_ = {before, after, GetTickCount64(), kReshapeSeconds};
+        SetTimer(window_, kSettleTimer, static_cast<UINT>(kReshapeSeconds * 1000) + 40, nullptr);
+    }
+    composition_->Commit();
 }
 
 // Leaves only the current page, shown plainly. The bubble is not touched.
@@ -1028,15 +938,19 @@ void Panel::StartFollowing() {
     launch::Post(std::move(request));
 }
 
-// Where the button is now. Only sideways is followed: a button that has gone to another monitor, or
-// well off the bar's line, leaves the panel as it is.
+// Where the middle of the button is now. Only along the bar is followed: a button that has gone to another
+// monitor, or well off the bar's line, leaves the panel as it is.
 LRESULT Panel::Follow(WPARAM token, LPARAM where) {
     if (!open_ || token != followToken_) return 0;
     const int x = GET_X_LPARAM(where), y = GET_Y_LPARAM(where);
-    if (x == run::kNowhere || x < monitor_.left || x >= monitor_.right ||
-        std::abs(y - anchor_.top) > std::lround(metrics::kButtonHeight / 2 * scale_))
+    const bool upright = Upright(side_);
+    const LONG along = upright ? y : x;
+    const LONG across = upright ? x - (anchor_.left + anchor_.right) / 2 : y - (anchor_.top + anchor_.bottom) / 2;
+    // The bar itself may still be on its way up from behind the screen's edge.
+    if (x == run::kNowhere || along < (upright ? monitor_.top : monitor_.left) ||
+        along >= (upright ? monitor_.bottom : monitor_.right) || std::abs(across) > std::lround(metrics::kButtonHeight / 2 * scale_))
         return 1;
-    followX_ = x;
+    followAt_ = along;
     followWaiting_ = true;
     ApplyFollow();
     return 1;
@@ -1046,12 +960,13 @@ LRESULT Panel::Follow(WPARAM token, LPARAM where) {
 void Panel::ApplyFollow() {
     if (!followWaiting_ || !open_ || held_ || pages_.empty()) return;  // after a step, in Settle
     followWaiting_ = false;
-    const LONG by = followX_ - (anchor_.left + anchor_.right) / 2;
+    const bool upright = Upright(side_);
+    const LONG by = followAt_ - (upright ? anchor_.top + anchor_.bottom : anchor_.left + anchor_.right) / 2;
     if (std::abs(by) < 2 * scale_) return;  // the two ways of placing the button may differ by a pixel
     const Bubble before = Shape();
-    OffsetRect(&anchor_, by, 0);
+    OffsetRect(&anchor_, upright ? 0 : by, upright ? by : 0);
     followedBy_ += by;
-    for (Page& page : pages_) page.calloutX += by / scale_;
+    for (Page& page : pages_) page.callout += by / scale_;
     const Bubble after = BubbleOf(Current());
     if (motion::Wanted()) {
         chrome_.Morph(before, after, {kFollowSeconds, motion::kHeavy});
@@ -1067,66 +982,105 @@ void Panel::ApplyFollow() {
     Log(L"panel: the pin's button moved %ld px", by);
 }
 
+// A page is worked out left to right. In a language written the other way it is turned round here, and in
+// the drawing (Painter), and nowhere else.
 POINT Panel::ClientPoint(const Page& page, float x, float y) {
-    return {page.place.left + std::lround((x + metrics::kShadow) * scale_),
-            page.place.top + std::lround((y + metrics::kShadow) * scale_)};
+    if (mirrored_) x = page.layout.width - x;
+    return {page.place.left + static_cast<LONG>(std::ceil(around_.left * scale_)) + std::lround(x * scale_),
+            page.place.top + static_cast<LONG>(std::ceil(around_.top * scale_)) + std::lround(y * scale_)};
 }
 
 POINTF Panel::PagePoint(LPARAM lParam) {
-    const RECT& place = Current().place;
-    return {(GET_X_LPARAM(lParam) - place.left) / scale_ - metrics::kShadow,
-            (GET_Y_LPARAM(lParam) - place.top) / scale_ - metrics::kShadow};
+    const Page& page = Current();
+    const float x = (GET_X_LPARAM(lParam) - page.place.left - std::ceil(around_.left * scale_)) / scale_;
+    const float y = (GET_Y_LPARAM(lParam) - page.place.top - std::ceil(around_.top * scale_)) / scale_;
+    return {mirrored_ ? page.layout.width - x : x, y};
+}
+
+POINT Panel::MiddleOf(const Page& page, int index) {
+    if (index < 0 || index >= static_cast<int>(page.folder->items.size()))
+        return ClientPoint(page, page.layout.width / 2, metrics::kHeader / 2);
+    const Box cell = page.layout.Cell(index, page.scroll);
+    return ClientPoint(page, (cell.left + cell.right) / 2, cell.top + metrics::kIconTop + page.layout.icon / 2);
+}
+
+RECT Panel::OnScreen(const Page& page, const Box& box) {
+    const POINT a = ClientPoint(page, box.left, box.top), b = ClientPoint(page, box.right, box.bottom);
+    return {(std::min)(a.x, b.x) + bounds_.left, a.y + bounds_.top, (std::max)(a.x, b.x) + bounds_.left, b.y + bounds_.top};
 }
 
 void Panel::Step(int into, bool keyboard) {
+    const Item* const item = ItemAt(Current(), into);
+    if (!item) return;
     StopSlide();
     EndDrag();
+    EndNotice();
     wheel_ = 0;
-    const Item& item = Current().folder->items[into];
-    const Box cell = Current().layout.Cell(into, Current().scroll);
-    const POINT centre = ClientPoint(Current(), (cell.left + cell.right) / 2,
-                                     cell.top + metrics::kIconTop + metrics::kIcon / 2);
+    const POINT centre = MiddleOf(Current(), into);
     const Bubble before = Shape();
     Current().hover = kNothing;
-    Page page;
-    page.folder = &item;
+    Page page = PageOf(*item, AddressOf(Current(), into));
     page.openedFrom = into;
-    page.layout = LayoutFor(static_cast<int>(item.items.size()), item.columns, limits_);
-    page.selected = keyboard && !item.items.empty() ? 0 : kNothing;
+    page.selected = keyboard && !page.folder->items.empty() ? 0 : kNothing;
     pages_.push_back(std::move(page));
     ++generation_;
-    overBack_ = false;
-    typed_.clear();
+    reader_.Renew();
+    over_ = Part::None;
     DropList();
     HidePreview();
     Place(Current());
     Mark(Current());
-    Log(L"panel: into \"%s\"", item.name.c_str());
+    Log(L"panel: into \"%s\"", Current().folder->name.c_str());
     Transition(before, centre, true);
+    AskForFiles(Current());
+    Attend();
 }
 
 void Panel::Back(bool keyboard) {
     if (!open_ || pages_.size() < 2) return;
     StopSlide();
     EndDrag();
+    EndLift();
+    EndRename(true);
+    EndNotice();
+    if (!open_) return;
     wheel_ = 0;
-    const int from = Current().openedFrom;
+    int from = Current().openedFrom;
+    const bool searched = Current().kind == Kind::Results;
+    const std::wstring files = Current().own ? Current().own->live : std::wstring();
     const Bubble before = Shape();
     pages_.pop_back();
     ++generation_;
-    overBack_ = false;
-    typed_.clear();
+    reader_.Renew();
+    over_ = Part::None;
     Page& parent = Current();
     DropList();
     HidePreview();
+    // What it showed may have changed meanwhile: the files, or the folders by an edit further in.
+    if (parent.kind == Kind::Results) {
+        FillResults(parent);
+    } else if (parent.own) {
+        ReadFiles(parent);
+        const std::vector<Item>& items = parent.folder->items;
+        for (size_t i = 0; i < items.size(); ++i)
+            if (items[i].isFolder && items[i].live == files) from = static_cast<int>(i);
+    }
+    const float scroll = parent.scroll;
+    Lay(parent);
+    parent.scroll = Between(scroll, 0.0f, parent.layout.MaxScroll());
+    Place(parent);
     Mark(parent);
     parent.hover = kNothing;
-    parent.selected = keyboard ? from : kNothing;
-    const Box cell = parent.layout.Cell(from, parent.scroll);
-    const POINT centre = ClientPoint(parent, (cell.left + cell.right) / 2,
-                                     cell.top + metrics::kIconTop + metrics::kIcon / 2);
     Log(L"panel: back to \"%s\"", parent.folder->name.c_str());
-    Transition(before, centre, false);
+    if (searched) {
+        parent.selected = kNothing;
+        Reshape(before);
+    } else {
+        if (keyboard && from >= 0 && from < static_cast<int>(parent.folder->items.size())) parent.selected = from;
+        else if (parent.kind != Kind::Results) parent.selected = kNothing;
+        Transition(before, MiddleOf(parent, from), false);
+    }
+    Attend();
 }
 
 void Panel::Activate(int index, bool keyboard, launch::Verb verb) {
@@ -1141,9 +1095,9 @@ void Panel::Activate(int index, bool keyboard, launch::Verb verb) {
     Close(L"item chosen");
 }
 
-// Shift with the click asks for the plain menu, which has what the list leaves out.
+// Shift or Ctrl with the click asks for the plain menu, which has what the list leaves out.
 bool Panel::OpenList(int index) {
-    if (index < 0 || index >= ItemCount() || GetKeyState(VK_SHIFT) < 0) return false;
+    if (index < 0 || index >= ItemCount() || GetKeyState(VK_SHIFT) < 0 || GetKeyState(VK_CONTROL) < 0) return false;
     const Page& page = Current();
     const Item& item = page.folder->items[index];
     const auto ends = [&](const wchar_t* end) {
@@ -1236,15 +1190,17 @@ bool Panel::CanRunAsAdmin(int index) {
 std::wstring Panel::WhereAt(int index) {
     std::wstring line;
     run::Append(line, run::kAtFolder);
-    run::Append(line, appId_);
-    const auto step = [&line](const wchar_t* what, const Item& owner, const Item& item) {
-        run::Append(line, what);
-        run::Append(line, std::to_wstring(&item - owner.items.data()) + L"|" + item.name);
-    };
-    for (size_t i = 1; i < pages_.size(); ++i) step(run::kAtStep, *pages_[i - 1].folder, *pages_[i].folder);
-    if (index >= 0 && index < ItemCount()) {
-        const Item& item = Current().folder->items[index];
-        step(item.isFolder ? run::kAtStep : run::kAtItem, *Current().folder, item);
+    edit::Address at = Current().kind == Kind::Question ? edit::Address() : AddressOf(Current(), index);
+    const Item* const item = at.Any() ? edit::At(*config_, at) : nullptr;
+    // Among files, or with nothing under the pointer: the nearest folder that Settings has.
+    for (size_t i = pages_.size(); !at.Any() && i-- > 0;) at = pages_[i].at;
+    run::Append(line, at.Any() ? config_->folders[at.root].appId : appId_);
+    const Item* folder = at.Any() ? &config_->folders[at.root] : nullptr;
+    for (size_t i = 0; i < at.steps.size(); ++i) {
+        const Item& next = folder->items[at.steps[i]];
+        run::Append(line, i + 1 < at.steps.size() || !item || item->isFolder ? run::kAtStep : run::kAtItem);
+        run::Append(line, std::to_wstring(at.steps[i]) + L"|" + next.name);
+        folder = &next;
     }
     return line.size() < 16000 ? line : std::wstring();  // a command line has an end
 }
@@ -1253,14 +1209,24 @@ void Panel::Menu(int index, POINT screen) {
     if (!open_) return;
     DropList();
     HidePreview();
+    EndRename(true);
+    if (!open_ || Current().kind == Kind::Question) return;
     Item item;  // a copy: the pages can change while the menu is up
-    if (index >= 0 && index < ItemCount()) {
-        const Item& source = Current().folder->items[index];
-        item.isFolder = source.isFolder;
-        item.name = source.name;
-        item.target = source.target;
+    const Item* const source = ItemAt(Current(), index);
+    const edit::Address at = source ? AddressOf(Current(), index) : Current().at;
+    if (source) {
+        item.isFolder = source->isFolder;
+        item.name = source->name;
+        item.target = source->target;
+        item.live = source->live;
         Select(index);
     }
+    // What is asked of the folder: the one under the pointer, or the one shown.
+    const Item* const folder = !source ? Current().folder : source->isFolder ? source : nullptr;
+    const int all = folder && at.Any() && folder->live.empty() && (source || Current().kind == Kind::Folder) ? Startable(*folder) : 0;
+    const bool unasked = folder && folder->unasked;
+    const std::wstring directory = folder ? folder->live : std::wstring();
+    const bool editable = source && Editable(Current());
     struct MenuOwner {
         HMENU menu = CreatePopupMenu();
         ~MenuOwner() {
@@ -1268,24 +1234,41 @@ void Panel::Menu(int index, POINT screen) {
         }
     } owner;
     if (!owner.menu) return;
-    if (!item.name.empty()) {
-        AppendMenuW(owner.menu, MF_STRING, kMenuOpen, L"Open");
+    const auto entry = [&](MenuCommand command, const wchar_t* words) { AppendMenuW(owner.menu, MF_STRING, command, Say(words)); };
+    const auto line = [&] {
+        if (GetMenuItemCount(owner.menu) > 0) AppendMenuW(owner.menu, MF_SEPARATOR, 0, nullptr);
+    };
+    if (source) {
+        entry(kMenuOpen, L"Open");
         if (IsFile(item)) {
-            AppendMenuW(owner.menu, MF_STRING, kMenuRunAsAdmin, L"Run as administrator");
-            AppendMenuW(owner.menu, MF_STRING, kMenuShow, L"Open file location");
+            entry(kMenuRunAsAdmin, L"Run as administrator");
+            entry(kMenuShow, L"Open file location");
         }
-        AppendMenuW(owner.menu, MF_SEPARATOR, 0, nullptr);
     }
-    AppendMenuW(owner.menu, MF_STRING, kMenuEdit, L"Edit folder\x2026");
+    if (all) entry(kMenuOpenAll, unasked ? L"Open everything in it" : L"Open everything in it\x2026");
+    if (!directory.empty()) entry(kMenuExplore, L"Open in File Explorer");
+    if (editable) {
+        line();
+        entry(kMenuRename, L"Rename");
+        entry(kMenuRemove, L"Remove from the folder");
+    }
+    line();
+    entry(kMenuEdit, L"Edit folder\x2026");
     launch::Request edit = {options_.moduleDirectory + L"\\TbfSettings.exe", WhereAt(index), L"", launch::Verb::Open};
     if (options_.dryLaunch) return launch::Post(std::move(edit));  // the tests stop short of showing it, and pick the last
 
     const unsigned generation = generation_;
     menuOpen_ = true;
-    const int command = TrackPopupMenuEx(owner.menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, screen.x,
+    const UINT way = mirrored_ ? TPM_LAYOUTRTL | TPM_RIGHTALIGN : 0;
+    const int command = TrackPopupMenuEx(owner.menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | way, screen.x,
                                          screen.y, window_, nullptr);
     menuOpen_ = false;
-    if (!open_ || generation != generation_) return;
+    if (!open_) return;
+    if (holding_ && GetKeyState(VK_CONTROL) >= 0) {  // let go of while the menu had the keyboard
+        holding_ = false;
+        Repaint();
+    }
+    if (generation != generation_) return;
     switch (command) {
         case kMenuOpen: Activate(index, false); break;
         case kMenuRunAsAdmin: Activate(index, false, launch::Verb::RunAsAdmin); break;
@@ -1299,6 +1282,14 @@ void Panel::Menu(int index, POINT screen) {
             launch::Post(std::move(edit));
             Close(L"editing");
             break;
+        case kMenuOpenAll: OpenAll(at, source ? index : kNothing); break;
+        case kMenuExplore:
+            AllowSetForegroundWindow(ASFW_ANY);
+            launch::Post({directory, L"", L"", launch::Verb::Open});
+            Close(L"opened in File Explorer");
+            break;
+        case kMenuRename: StartRename(index); break;
+        case kMenuRemove: Remove(index); break;
     }
 }
 
@@ -1405,24 +1396,75 @@ void Panel::Select(int item) {
     if (page.layout.paged) {
         const int at = item / page.layout.PerPage();
         if (at != PageWanted()) SlideTo(at);
-        Repaint();
-        return;
+    } else {
+        page.scroll = Between(page.layout.Reveal(item, page.scroll), 0.0f, page.layout.MaxScroll());
     }
-    page.scroll = Between(page.layout.Reveal(item, page.scroll), 0.0f, page.layout.MaxScroll());
     Repaint();
+    Attend();
 }
 
 void Panel::Key(WPARAM key) {
     if (!open_) return;
     Page& page = Current();
+    const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    if (renaming_ >= 0) {
+        if (key == VK_RETURN || key == VK_TAB) return EndRename(true);
+        if (key == VK_ESCAPE) return EndRename(false);
+        if (key == VK_UP || key == VK_DOWN) return EndRename(true);
+        if (MoveIn(name_, key)) Repaint();
+        return;  // the letters come as such
+    }
+    if (lift_.moving) {
+        if (key == VK_ESCAPE) EndLift(), Repaint();
+        return;
+    }
+    if (page.kind == Kind::Question) {
+        constexpr Part kOrder[] = {Part::Check, Part::Open, Part::Cancel};
+        const int at = focus_ == Part::Check ? 0 : focus_ == Part::Open ? 1 : 2;
+        switch (key) {
+            case VK_ESCAPE:
+            case VK_BACK:
+            case VK_BROWSER_BACK: return Back(true);
+            case VK_RETURN: return Press(focus_ == Part::Check ? Part::Open : focus_);
+            case VK_SPACE: return Press(focus_);
+            case VK_TAB:
+            case VK_LEFT:
+            case VK_RIGHT:
+            case VK_UP:
+            case VK_DOWN: {
+                const bool on = key == VK_TAB ? !shift : key == VK_DOWN || key == (mirrored_ ? VK_LEFT : VK_RIGHT);
+                focus_ = kOrder[(at + (on ? 1 : 2)) % 3];
+                Repaint();
+                return Attend();
+            }
+        }
+        return;
+    }
+    if (mirrored_ && (key == VK_LEFT || key == VK_RIGHT)) key = key == VK_LEFT ? VK_RIGHT : VK_LEFT;
     const int selected = page.selected, columns = page.layout.columns, count = ItemCount();
+    const bool searching = page.kind == Kind::Results;
+    if (control && Editable(page)) {
+        switch (key) {
+            case VK_LEFT: return MoveBy(-1);
+            case VK_RIGHT: return MoveBy(1);
+            case VK_UP: return MoveBy(-columns);
+            case VK_DOWN: return MoveBy(columns);
+            case VK_DELETE: return Remove(selected);
+            case 'Z': return PutBack();
+        }
+    }
+    if (control && key == 'F' && !searching) return StartSearch(0);
+    if (key == VK_F2) return StartRename(selected);
     // With nothing chosen, the arrows start on the page in view.
     const int top = page.layout.paged ? PageWanted() * page.layout.PerPage() : 0;
     const int from = selected >= 0 ? selected : (page.hover >= 0 ? page.hover : top);
     const bool fresh = selected < 0;  // the first arrow only shows where we are
     switch (key) {
         case VK_ESCAPE: return pages_.size() > 1 ? Back(true) : Close(L"Esc");
-        case VK_BACK:
+        case VK_BACK:  // while searching it takes a letter away
+            if (searching) return;
+            erased_ = true;
+            return Back(true);
         case VK_BROWSER_BACK: return Back(true);
         case VK_LEFT: return Select(fresh ? from : from - 1);
         case VK_RIGHT: return Select(fresh ? from : from + 1);
@@ -1433,13 +1475,15 @@ void Panel::Key(WPARAM key) {
         case VK_PRIOR: return Select(from - columns * page.layout.visibleRows);
         case VK_NEXT: return Select(from + columns * page.layout.visibleRows);
         case VK_TAB:
-            if (count) Select(fresh ? 0 : (from + (GetKeyState(VK_SHIFT) < 0 ? count - 1 : 1)) % count);
+            if (count) Select(fresh ? 0 : (from + (shift ? count - 1 : 1)) % count);
             return;
-        case VK_RETURN:
-            if (GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0 && CanRunAsAdmin(selected))
-                return Activate(selected, true, launch::Verb::RunAsAdmin);
+        case VK_RETURN: {
+            const Item* const item = ItemAt(page, selected);
+            if (control && !shift && item && item->isFolder) return OpenAll(AddressOf(page, selected), selected);
+            if (control && shift && CanRunAsAdmin(selected)) return Activate(selected, true, launch::Verb::RunAsAdmin);
             return Activate(selected, true);
-        case VK_SPACE: return Activate(selected, true);
+        }
+        case VK_SPACE: return searching ? void() : Activate(selected, true);
         case VK_APPS: {
             if (selected < 0) return;
             const Box cell = page.layout.Cell(selected, page.scroll);
@@ -1452,22 +1496,8 @@ void Panel::Key(WPARAM key) {
     }
 }
 
-// Typing the start of a name selects it.
-void Panel::Character(wchar_t character) {
-    if (!open_ || character <= L' ' || ItemCount() == 0) return;
-    if (typed_.size() < 40) typed_.push_back(character);
-    SetTimer(window_, kTypeTimer, 900, nullptr);
-    const int length = static_cast<int>(typed_.size());
-    for (int i = 0; i < ItemCount(); ++i) {
-        const std::wstring& name = Current().folder->items[i].name;
-        if (static_cast<int>(name.size()) >= length &&
-            CompareStringOrdinal(name.c_str(), length, typed_.c_str(), length, TRUE) == CSTR_EQUAL)
-            return Select(i);
-    }
-}
-
 void Panel::Deactivated() {
-    if (!open_ || menuOpen_ || listOpen_) return;
+    if (!open_ || menuOpen_ || listOpen_ || draggingOut_) return;
     presses_ |= Presses();
     // Pressing our own pin takes the focus first; its Launch must not reopen us.
     POINT cursor = {};
@@ -1490,18 +1520,57 @@ void Panel::Deactivated() {
 void Panel::LookForWindows() {
     targets_.Load(options_.dataDirectory);
     windows_ = apps::OpenWindows();
+    open_programs_ = apps::Running(windows_);
+}
+
+// Has TbfOpen.exe find out what the programs and shortcuts of these folders are filed under, once for each
+// state of the folders.
+void Panel::FindTargets() {
+    if (store_.Written() == resolvedFor_) return;
+    resolvedFor_ = store_.Written();
+    launch::Post({options_.dataDirectory, L"", L"", launch::Verb::Resolve});
+}
+
+bool Panel::IsOpen(const Item& item) const {
+    if (!item.isFolder) return open_programs_.Has(targets_.Of(item));
+    if (config_ && !config_->settings.markFolders) return false;
+    return std::any_of(item.items.begin(), item.items.end(), [this](const Item& inside) { return IsOpen(inside); });
 }
 
 bool Panel::Mark(Page& page) {
     std::vector<char> running;
-    running.reserve(page.folder->items.size());
-    for (const Item& item : page.folder->items) {
-        const apps::Identity identity = targets_.Of(item);
-        running.push_back(identity.Any() && !apps::WindowsOf(identity, windows_).empty());
+    const int count = page.kind == Kind::Question ? 0 : static_cast<int>(page.folder->items.size());
+    running.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        const Item* const item = ItemAt(page, i);
+        running.push_back(item && IsOpen(*item));
     }
     if (running == page.running) return false;
     page.running = std::move(running);
     return true;
+}
+
+// The same for the folders on the taskbar, open or not: a change of the windows there, of the folders or
+// of the taskbar has been heard of (marks.h).
+void Panel::MarkPins() {
+    const std::shared_ptr<const Config> config = store_.Load(options_.dataDirectory);
+    if (!config || !config->settings.markFolders) return marks_.Clear();
+    FindTargets();
+    LookForWindows();
+    const auto open = [this](const auto& self, const Item& item) -> bool {
+        if (!item.isFolder) return open_programs_.Has(targets_.Of(item));
+        return std::any_of(item.items.begin(), item.items.end(), [&](const Item& inside) { return self(self, inside); });
+    };
+    std::vector<std::wstring> folders;
+    for (const Folder& folder : config->folders)
+        if (open(open, folder)) folders.push_back(folder.id.empty() ? folder.appId : folder.id);
+    marks_.Set(std::move(folders), SystemTheme().bar);  // the panel takes Windows' colours only as it opens
+    if (open_) {
+        if (Mark(Current())) Repaint();
+    } else {
+        windows_.clear();
+        open_programs_ = {};
+    }
 }
 
 // Like the taskbar: a moment's rest on a program's icon shows its windows. Moving away does not
@@ -1509,7 +1578,7 @@ bool Panel::Mark(Page& page) {
 void Panel::Hover(int item) {
     KillTimer(window_, kHoverTimer);
     previewItem_ = item;
-    if (item < 0 || listOpen_ || Current().folder->items[item].isFolder) return;
+    if (item < 0 || listOpen_ || lift_.moving || renaming_ >= 0 || Current().folder->items[item].isFolder) return;
     UINT wait = 0;
     if (!SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &wait, 0) || !wait) wait = 400;
     SetTimer(window_, kHoverTimer, preview_.Shown() ? kNextPreviewMs : wait, nullptr);
@@ -1524,12 +1593,9 @@ int Panel::ShowPreview(int index) {
     const apps::Identity identity = targets_.Of(item);
     const std::vector<HWND> windows = identity.Any() ? apps::WindowsOf(identity, windows_) : std::vector<HWND>();
 
-    const Box box = page.layout.Cell(index, page.scroll);
-    const POINT topLeft = ClientPoint(page, box.left, box.top);
-    const POINT bottomRight = ClientPoint(page, box.right, box.bottom);
-    const RECT cell = {topLeft.x + bounds_.left, topLeft.y + bounds_.top, bottomRight.x + bounds_.left,
-                       bottomRight.y + bounds_.top};
-    const std::wstring icon = item.icon.empty() ? std::wstring() : options_.dataDirectory + L"\\icons\\" + item.icon;
+    const RECT cell = OnScreen(page, page.layout.Cell(index, page.scroll));
+    const bool path = item.icon.find(L'\\') != std::wstring::npos;  // a file's picture, which is not among the icons
+    const std::wstring icon = item.icon.empty() || path ? item.icon : options_.dataDirectory + L"\\icons\\" + item.icon;
     previewItem_ = index;
     leftAt_ = 0;
     if (!preview_.Show(g_instance, window_, {composition_.Get(), dwrite_.Get(), wic_.Get()}, windows, icon, cell,
@@ -1569,6 +1635,8 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
     if (question == Query::Sliding) return slide_.running || sweeping_ ? 1 : 0;
     if (question == Query::Pins) return MAKELONG(pinsMade_, pinsNot_);
     if (question == Query::Follows) return follows_;
+    if (question == Query::Marks) return MAKELONG(marks_.Shown(), marks_.Token());
+    if (question == Query::Readers) return reader::Reader::Handed();
     if (question == Query::Moving) return held_ || slide_.running || preview_.Fading() ? 1 : 0;
     if (!open_) return -1;
     Page& page = Current();
@@ -1576,7 +1644,9 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
         case Query::Follow: return static_cast<LRESULT>(followToken_);
         case Query::Callout: {
             const Bubble bubble = BubbleOf(page);
-            return MAKELONG(std::lround(chrome_.TipX(bubble) - bubble.left), std::lround(bubble.right - bubble.left));
+            const bool upright = Upright(side_);
+            const float from = upright ? bubble.top : bubble.left, to = upright ? bubble.bottom : bubble.right;
+            return MAKELONG(std::lround(chrome_.TipAt(bubble) - from), std::lround(to - from));
         }
         case Query::Depth: return static_cast<LRESULT>(pages_.size()) - 1;
         case Query::Scroll: return static_cast<LRESULT>(std::lround(page.scroll * scale_));
@@ -1595,7 +1665,7 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
             const int item = static_cast<int>(extra);
             if (item < 0 || item >= ItemCount()) return -1;
             const Box cell = page.layout.Cell(item, page.scroll);
-            const float x = (cell.left + cell.right) / 2, y = cell.top + metrics::kIconTop + metrics::kIcon / 2;
+            const float x = (cell.left + cell.right) / 2, y = cell.top + metrics::kIconTop + page.layout.icon / 2;
             if (y < page.layout.gridTop || y >= page.layout.gridTop + page.layout.GridHeight() || x < 0 ||
                 x >= page.layout.width)
                 return -1;
@@ -1616,6 +1686,24 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
             const POINT at = ClientPoint(page, (button.left + button.right) / 2, (button.top + button.bottom) / 2);
             return MAKELONG(at.x, at.y);
         }
+        case Query::Kind: return static_cast<LRESULT>(page.kind);
+        case Query::Part: {
+            const Asking ask = AskingFor();
+            const Part part = static_cast<Part>(extra);
+            const Box box = part == Part::Check    ? ask.check
+                            : part == Part::Open   ? ask.open
+                            : part == Part::Cancel ? ask.cancel
+                            : part == Part::Action && noticeAction_ ? painter_.ActionButton(noticeAction_, page.layout)
+                            : part == Part::Search ? Painter::SearchButton(page.layout)
+                                                   : Box{};
+            if (box.right <= box.left) return -1;
+            const POINT at = ClientPoint(page, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+            return MAKELONG(at.x, at.y);
+        }
+        case Query::Renaming: return renaming_;
+        case Query::Lifted: return lift_.moving ? lift_.item : -1;
+        case Query::Running: return extra >= 0 && extra < static_cast<LPARAM>(page.running.size()) ? page.running[extra] : -1;
+        case Query::Look: return static_cast<LRESULT>(page.look);
         default: return -1;
     }
 }
@@ -1627,13 +1715,34 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case kPreviewChose: Switch(reinterpret_cast<HWND>(wParam)); return 0;
         case run::kJumpMessage: return List(wParam, static_cast<run::Jump>(lParam));
         case run::kFollowMessage: return Follow(wParam, lParam);
+        case run::kListMessage: return Files(wParam);
+        case WM_GETOBJECT:
+            if (static_cast<LONG>(lParam) == reader::kAsked) {
+#ifdef TBF_TEST
+                if (g_leakOnPurpose == 16) CoTaskMemAlloc(64);
+#endif
+                return reader_.Answer(window, wParam, lParam);
+            }
+            break;
         case kMenuMessage:  // not for another page than the one that asked
             if (open_ && wParam == generation_) Menu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
             return 0;
         case kPinMessage: PinWaiting(); return 0;
+        case reader::kAskMessage: return reader_.Told(wParam);
+        case kUseMessage:
+            if (!open_ || static_cast<unsigned>(lParam) != generation_) return 0;
+            if (const int id = static_cast<int>(wParam); id >= kParts) Press(static_cast<Part>(id - kParts));
+            else Activate(id, true);
+            return 0;
         case WM_COPYDATA: {  // another program asking us to open a folder, or to pin one
             const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
             if (data && data->dwData == kPinRequest) return TakePin(*data);
+            if (data && data->dwData == kSpots) {
+#ifdef TBF_TEST
+                if (g_leakOnPurpose == 15) CoTaskMemAlloc(64);
+#endif
+                return marks_.Take(*data);
+            }
             if (!data || data->dwData != kOpenRequest || data->cbData != sizeof(OpenRequest) || !data->lpData ||
                 g_faults >= kMostFaults)  // refused: the stub then shows its menu instead
                 return FALSE;
@@ -1660,16 +1769,31 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             SetForegroundWindow(window);
             return 0;
         }
-        case WM_KEYDOWN: Key(wParam); return 0;
+        case WM_KEYDOWN:
+            if (wParam == VK_CONTROL && !holding_ && open_) {
+                holding_ = true;
+                Repaint();
+            }
+            erased_ = false;
+            // A key still held down from what brought the question up does not answer it.
+            if (open_ && Current().kind == Kind::Question && (lParam & (1 << 30))) return 0;
+            Key(wParam);
+            return 0;
+        case WM_KEYUP:
+            if (wParam == VK_CONTROL && holding_) {
+                holding_ = false;
+                if (open_) Repaint();
+            }
+            return 0;
         case WM_SYSKEYDOWN:
-            if (wParam == VK_LEFT) return Back(true), 0;
+            if (wParam == static_cast<WPARAM>(mirrored_ ? VK_RIGHT : VK_LEFT)) return Back(true), 0;
             if (wParam == VK_F10 && GetKeyState(VK_SHIFT) < 0) return Key(VK_APPS), 0;  // as the menu key
             break;  // Alt+F4 and the like
         case WM_CHAR: Character(static_cast<wchar_t>(wParam)); return 0;
         case WM_MOUSEWHEEL:  // a row or a page a notch; touchpads send fractions of one
             if (!open_) return 0;
             if (!Current().layout.paged) {
-                ScrollTo(Current().scroll - GET_WHEEL_DELTA_WPARAM(wParam) * metrics::kCellHeight / WHEEL_DELTA);
+                ScrollTo(Current().scroll - GET_WHEEL_DELTA_WPARAM(wParam) * Current().layout.cellHeight / WHEEL_DELTA);
                 return 0;
             }
             for (wheel_ += GET_WHEEL_DELTA_WPARAM(wParam); wheel_ <= -WHEEL_DELTA; wheel_ += WHEEL_DELTA)
@@ -1685,7 +1809,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 HidePreview();
                 Current().hover = kNothing;
             }
-            Drag(sweepFrom_, Current().scroll + GET_WHEEL_DELTA_WPARAM(wParam) * metrics::kCellWidth / WHEEL_DELTA);
+            Drag(sweepFrom_, Current().scroll + (mirrored_ ? -1 : 1) * GET_WHEEL_DELTA_WPARAM(wParam) * metrics::kCellWidth / WHEEL_DELTA);
             SetTimer(window, kSnapTimer, kSwipeQuietMs, nullptr);
             return 0;
         case WM_MOUSEMOVE: {
@@ -1699,6 +1823,24 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (dragging_) {
                 const float travel = page.layout.GridHeight() - page.layout.ThumbHeight();
                 if (travel > 0) ScrollTo((point.y - dragOffset_ - page.layout.gridTop) / travel * page.layout.MaxScroll());
+                return 0;
+            }
+            if (lift_.item >= 0 && (wParam & MK_LBUTTON)) {
+                const float moved = std::hypot(point.x - lift_.from.x, point.y - lift_.from.y) * scale_;
+                if (!lift_.moving && moved >= (std::max)(GetSystemMetrics(SM_CXDRAG), 5)) {
+                    lift_.moving = true;
+                    pressed_ = kNothing;
+                    page.hover = page.selected = kNothing;
+                    HidePreview();
+                    EndNotice();
+                    SetCapture(window);
+                    SetTimer(window, kLiftTimer, 40, nullptr);
+                }
+                if (lift_.moving) Lift(point);
+                return 0;
+            }
+            if (!carried_.empty() && (wParam & MK_LBUTTON)) {
+                if (std::hypot(point.x - lift_.from.x, point.y - lift_.from.y) * scale_ >= (std::max)(GetSystemMetrics(SM_CXDRAG), 5)) DragOut();
                 return 0;
             }
             if (mayPage_ && (wParam & MK_LBUTTON)) {
@@ -1717,12 +1859,12 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             if (slide_.running) return 0;  // nothing under the pointer is staying there
             const int hover = page.layout.ItemAt(point.x, point.y, page.scroll);
-            const bool over = pages_.size() > 1 && BackBox().Has(point.x, point.y);
-            if (hover != page.hover || over != overBack_) {
+            const Part over = PartAt(point);
+            if (hover != page.hover || over != over_) {
                 page.hover = hover;
-                if (hover >= 0) page.selected = kNothing;
+                if (hover >= 0 && page.kind != Kind::Results) page.selected = kNothing;
                 if (hover != previewItem_) Hover(hover);
-                overBack_ = over;
+                over_ = over;
                 Repaint();
             }
             return 0;
@@ -1730,9 +1872,9 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSELEAVE:
             trackingMouse_ = false;
             KillTimer(window_, kHoverTimer);
-            if (open_ && (Current().hover != kNothing || overBack_)) {
+            if (open_ && (Current().hover != kNothing || over_ != Part::None)) {
                 Current().hover = kNothing;
-                overBack_ = false;
+                over_ = Part::None;
                 Repaint();
             }
             return 0;
@@ -1741,9 +1883,16 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (!open_) return 0;
             Page& page = Current();
             const POINTF point = PagePoint(lParam);
-            const Box body = {0, 0, page.layout.width, page.layout.height};
-            if (!body.Has(point.x, point.y)) {  // in the shadow: as good as outside
+            const float out = metrics::kCalloutHeight;  // it has the callout beside it
+            const Box body = {-(side_ == Side::Left ? out : 0), -(side_ == Side::Top ? out : 0),
+                              page.layout.width + (side_ == Side::Right ? out : 0),
+                              page.layout.bodyHeight + (side_ == Side::Bottom ? out : 0)};
+            if (!body.Has(mirrored_ ? page.layout.width - point.x : point.x, point.y)) {  // in the shadow: as good as outside
                 Close(L"clicked outside");
+                return 0;
+            }
+            if (renaming_ >= 0) {  // done with the name; the press does nothing more
+                EndRename(true);
                 return 0;
             }
             pressed_ = kNothing;
@@ -1773,9 +1922,22 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 }
                 return 0;
             }
-            pressed_ = pages_.size() > 1 && BackBox().Has(point.x, point.y)
-                           ? kBack
-                           : page.layout.ItemAt(point.x, point.y, page.scroll);
+            pressedPart_ = PartAt(point);
+            pressed_ = pressedPart_ == Part::None ? page.layout.ItemAt(point.x, point.y, page.scroll) : kNothing;
+            if (pressed_ >= 0 && (wParam & MK_CONTROL) && Editable(page)) {  // to be moved, not opened
+                lift_ = {};
+                lift_.item = pressed_;
+                lift_.from = point;
+                mayPage_ = false;
+            }
+            carried_.clear();
+            // The last one is not a file but the way to all of them.
+            if (page.own && pressed_ >= 0 && pressed_ + 1 < ItemCount()) {
+                const Item& file = page.own->items[pressed_];
+                carried_ = file.isFolder ? file.live : file.target;
+                lift_.from = point;
+                mayPage_ = false;  // a file is dragged out; the pages turn by the wheel and the dots
+            }
             return 0;
         }
         case WM_LBUTTONUP: {
@@ -1791,11 +1953,21 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
             const int pressed = pressed_;
+            const Part part = pressedPart_;
+            carried_.clear();
             pressed_ = kNothing;
+            pressedPart_ = Part::None;
+            if (lift_.item >= 0) {
+                const int item = lift_.item;
+                const bool moving = lift_.moving;
+                Drop();
+                if (open_ && !moving) Select(item);
+                return 0;
+            }
             if (!open_) return 0;
             const POINTF point = PagePoint(lParam);
-            if (pressed == kBack) {
-                if (pages_.size() > 1 && BackBox().Has(point.x, point.y)) Back(false);
+            if (part != Part::None) {
+                if (PartAt(point) == part) Press(part);
                 return 0;
             }
             if (pressed >= 0 && pressed == Current().layout.ItemAt(point.x, point.y, Current().scroll))
@@ -1812,10 +1984,22 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (!OpenList(item)) Menu(item, screen);
             return 0;
         }
+        case WM_MBUTTONUP: {  // as on a folder of a browser's bookmarks
+            if (!open_) return 0;
+            const POINTF point = PagePoint(lParam);
+            const int item = Current().layout.ItemAt(point.x, point.y, Current().scroll);
+            if (const Item* const folder = ItemAt(Current(), item); folder && folder->isFolder) OpenAll(AddressOf(Current(), item), item);
+            return 0;
+        }
         case WM_XBUTTONUP:
             if (GET_XBUTTON_WPARAM(wParam) == XBUTTON1) Back(false);
             return TRUE;
         case WM_CAPTURECHANGED:
+            if (lift_.moving) {  // taken from us: it stays where it was
+                lift_ = {};
+                KillTimer(window, kLiftTimer);
+                if (open_) Repaint();
+            }
             dragging_ = false;
             if (swiping_) {  // taken from us: the pages settle where they are
                 swiping_ = false;
@@ -1825,7 +2009,11 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_DISPLAYCHANGE:
             Close(L"the display changed");
+            marks_.Moved();
             return 0;
+        case WM_SETTINGCHANGE:
+            marks_.Told(wParam, reinterpret_cast<const wchar_t*>(lParam));
+            break;
         case WM_CLOSE:  // Alt+F4. The default destroys the window, which would end the panel thread.
             Close(L"asked to close");
             return 0;
@@ -1862,7 +2050,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     }
                 }
                 if (open_) presses_ |= Presses();
-                if (open_ && !menuOpen_ && !listOpen_ && GetForegroundWindow() != window && AnyButtonDown()) {
+                if (open_ && !menuOpen_ && !listOpen_ && !draggingOut_ && GetForegroundWindow() != window && AnyButtonDown()) {
                     POINT cursor = {};
                     GetCursorPos(&cursor);
                     RECT page = Current().place;
@@ -1885,6 +2073,14 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             if (wParam == kSlideTimer) {  // runs until the slide is over
                 SlideOn();
+                return 0;
+            }
+            if (wParam == kLiftTimer) {
+                LiftOn();
+                return 0;
+            }
+            if (wParam == Marks::kTimer) {
+                if (marks_.Tick()) MarkPins();
                 return 0;
             }
             KillTimer(window, wParam);
@@ -1918,7 +2114,10 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (wParam == kJumpTimer && open_ && listOpen_) Menu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
             if (wParam == kHideTimer) FinishClosing();
             if (wParam == kSettleTimer) Settle();
-            if (wParam == kTypeTimer) typed_.clear();
+            if (wParam == kNoticeTimer) {
+                EndNotice();
+                if (open_) Repaint();
+            }
             if (wParam == kProbeTimer && open_ && !probed_) {
                 probed_ = true;
                 if (const HWND tray = TaskbarOn(MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST))) {
@@ -1931,13 +2130,15 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         case kQuitMessage:
-            if (menuOpen_) {  // leave the menu's loop first
-                EndMenu();
+            if (menuOpen_ || draggingOut_) {  // leave the menu's loop, or the drag's, first
+                menuOpen_ ? static_cast<void>(EndMenu()) : dragout::Cancel();
                 PostMessageW(window, kQuitMessage, 0, 0);
                 return 0;
             }
             open_ = false;
             HoldTaskbar(nullptr);
+            marks_.Stop();
+            reader_.Stop();
             preview_.Release();  // while its window, which ours owns, is still there
             StopSlide();
             EndDrag();
@@ -1948,6 +2149,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             PostQuitMessage(0);
             return 0;
     }
+    if (marks_.Heard(message, wParam)) return 0;
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
@@ -1964,13 +2166,17 @@ void Panel::Fault(DWORD code, UINT message) {
     HidePreview();
     EndDrag();
     slide_.running = sweeping_ = false;  // without touching the pages: this may be why we are here
-    for (const UINT_PTR timer : {kSlideTimer, kSnapTimer, kWatchTimer, kProbeTimer, kFollowTimer, kTypeTimer, kOpenTimer,
+    renaming_ = kNothing;
+    lift_ = {};
+    for (const UINT_PTR timer : {kSlideTimer, kSnapTimer, kWatchTimer, kProbeTimer, kFollowTimer, kNoticeTimer, kLiftTimer, kOpenTimer,
                                  kHoverTimer, kLingerTimer, kJumpTimer})
         KillTimer(window_, timer);
     SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
     if (faults >= kMostFaults) StandDown(L"too many faults");
 }
+
+namespace {
 
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_NCCREATE)
@@ -1996,6 +2202,7 @@ void RunPanel() {
     if (window) SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) & ~WS_EX_LAYOUTRTL);
     // The pin stub runs at our integrity level; nothing lower may ask for a folder.
     if (window && panel.CreateDevices(window)) {
+        panel.Begin();
         g_window = window;
         Log(L"panel: ready");
         MSG message;
@@ -2033,6 +2240,7 @@ DWORD WINAPI ThreadMain(void*) {
     } else {
         Log(L"panel: could not register its window class (%lu)", GetLastError());
     }
+    dragout::End();
     if (SUCCEEDED(com)) CoUninitialize();
     return 0;
 }
@@ -2119,49 +2327,80 @@ bool RenderPng(const std::wstring& path, const std::wstring& dataDirectory, cons
     const std::shared_ptr<const Config> config = store.Load(dataDirectory);
     const Folder* folder = config ? config->Find(appId.c_str()) : nullptr;
     if (!folder) return false;
+    words::Use(picture.language.empty() ? config->settings.language : picture.language);
 
     const float scale = picture.scale;
-    Limits limits;
+    const Side side = picture.side == L"top"    ? Side::Top
+                      : picture.side == L"left"  ? Side::Left
+                      : picture.side == L"right" ? Side::Right
+                                                 : Side::Bottom;
+    Limits limits = {};
+    limits.side = side;
     limits.monitorWidth = picture.monitor.cx / scale;
     limits.monitorHeight = picture.monitor.cy / scale;
-    limits.roomAbove = limits.monitorHeight - kButtonHeight - kGap - kScreenMargin;
+    limits.roomTall = limits.monitorHeight - kButtonHeight - kGap - kScreenMargin;
     limits.widthShare = config->settings.maxWidthShare;
     limits.heightShare = config->settings.maxHeightShare;
     limits.paged = folder->paged;
     limits.maxColumns = folder->maxColumns;
     limits.maxRows = folder->maxRows;
 
+    Item files;
     const Item* current = folder;
     const Item* parent = nullptr;
+    edit::Address at;
+    at.root = static_cast<int>(folder - config->folders.data());
     for (const int index : picture.into) {
         if (index < 0 || index >= static_cast<int>(current->items.size())) return false;
         parent = current;
         current = &current->items[index];
+        at = at.Child(index);
     }
-    const Layout layout = LayoutFor(static_cast<int>(current->items.size()), current->columns, limits);
+    Typing search, name;
+    if (!picture.search.empty()) {
+        search.text = picture.search;
+        search.caret = search.text.size();
+        for (const edit::Address& found : search::Find(*config, picture.search, at.root, kMostFound)) {
+            files.items.push_back(*edit::At(*config, found));
+            files.items.back().note = edit::Way(*config, found, words::RightToLeft() ? L" \x2039 " : L" \x203A ");
+        }
+        current = &files;
+    } else if (!current->live.empty()) {
+        files.live = current->live;
+        files.name = current->name;
+        live::Read(dataDirectory, files);
+        current = &files;
+    }
 
     ComPtr<ID2D1Factory> d2d;
     ComPtr<IDWriteFactory> dwrite;
     ComPtr<IWICImagingFactory> wic;
     ComPtr<IWICBitmap> bitmap;
     ComPtr<ID2D1RenderTarget> target;
-    const UINT width = static_cast<UINT>(std::ceil((layout.width + 2 * kShadow) * scale));
-    const UINT height = static_cast<UINT>(std::ceil((layout.height + kShadow + kShadowBelow) * scale));
     HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf());
     if (SUCCEEDED(hr))
         hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory),
                                  reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()));
     if (SUCCEEDED(hr))
         hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
-    if (SUCCEEDED(hr))
-        hr = wic->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &bitmap);
-    if (SUCCEEDED(hr))
-        hr = d2d->CreateWicBitmapRenderTarget(bitmap.Get(), D2D1::RenderTargetProperties(), &target);
     Painter painter;
     if (FAILED(hr) || !painter.Create(dwrite.Get())) return false;
 
-    IconCache icons;
     std::vector<std::wstring> labels;
+    const int count = static_cast<int>(current->items.size()), lines = painter.Label(current->items, labels);
+    Layout layout = picture.ask ? LayoutToAsk()
+                                : LayoutFor(picture.search.empty() ? count : (std::max)(count, 4), current->columns, limits,
+                                            CellsFor(!current->live.empty(), lines));
+    if (!picture.ask) layout.items = count;
+    const Box around = Around(side);
+    const UINT width = static_cast<UINT>(std::ceil((layout.width + around.left + around.right) * scale));
+    const UINT height = static_cast<UINT>(std::ceil((layout.bodyHeight + around.top + around.bottom) * scale));
+    hr = wic->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &bitmap);
+    if (SUCCEEDED(hr))
+        hr = d2d->CreateWicBitmapRenderTarget(bitmap.Get(), D2D1::RenderTargetProperties(), &target);
+    if (FAILED(hr)) return false;
+
+    IconCache icons;
     PageView view;
     view.items = &current->items;
     view.layout = &layout;
@@ -2169,18 +2408,57 @@ bool RenderPng(const std::wstring& path, const std::wstring& dataDirectory, cons
     view.back = parent ? parent->name.c_str() : nullptr;
     // In a paged folder the number is a page rather than rows.
     view.scroll = layout.paged ? layout.ScrollOf(static_cast<int>(picture.scrolledRows))
-                               : Between(picture.scrolledRows * kCellHeight, 0.0f, layout.MaxScroll());
+                               : Between(picture.scrolledRows * layout.cellHeight, 0.0f, layout.MaxScroll());
     view.hover = picture.hover;
     view.selected = picture.selected;
-    view.calloutX = layout.width / 2;
+    view.side = side;
+    view.callout = (Upright(side) ? layout.bodyHeight : layout.width) / 2;
     view.scale = scale;
+    view.mirrored = words::RightToLeft();
+    std::vector<char> running(current->items.size());
+    for (const int index : picture.running)
+        if (index >= 0 && index < static_cast<int>(running.size())) running[index] = 1;
+    view.running = &running;
+    if (!picture.search.empty()) view.search = &search;
+    if (count == 0 && !picture.search.empty()) view.empty = Say(L"Nothing found");
+    std::wstring question, notice;
+    if (picture.ask) {
+        const auto starts = std::count_if(current->items.begin(), current->items.end(), [](const Item& item) { return !item.isFolder; });
+        question = words::Count(L"Open the one item in it?|Open all {0} items in it?", static_cast<int>(starts));
+        view.asked = current;
+        view.question = question.c_str();
+        if (starts < count) view.besides = Say(L"Its subfolders stay closed.");
+        view.focus = Part::Open;
+        view.ticked = true;
+    }
+    if (picture.notice) {
+        notice = Say(L"Removed \x201C{0}\x201D", {count ? current->items[0].name : L""});
+        view.hint = notice.c_str();
+        view.action = Say(L"Undo");
+    }
+    if (!picture.rename.empty()) {
+        name.text = picture.rename;
+        name.caret = name.text.size();
+        name.all = picture.rename == current->items[picture.selected].name;
+        view.renamed = picture.selected;
+        view.name = &name;
+    }
+    if (picture.moving >= 0) {
+        view.hint = Say(L"Drag to rearrange");
+        view.moving = picture.moving;
+        view.landing.before = picture.before;
+        view.landing.into = picture.inside;
+        const Box over = layout.Cell(picture.inside >= 0 ? picture.inside : (std::max)(picture.before, 0), view.scroll);
+        view.dragX = picture.inside >= 0 ? (over.left + over.right) / 2 + 12 : over.left + 10;
+        view.dragY = over.top + 30;
+    }
 
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0x7A8796));  // stands in for the wallpaper behind the panel
     target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) *
-                         D2D1::Matrix3x2F::Translation(kShadow * scale, kShadow * scale));
-    hr = painter.DrawBubble(target.Get(), layout, view.calloutX);
+                         D2D1::Matrix3x2F::Translation(around.left * scale, around.top * scale));
+    hr = painter.DrawBubble(target.Get(), layout, view.callout, side);
     if (SUCCEEDED(hr)) hr = painter.DrawPage(target.Get(), view, icons, wic.Get(), dataDirectory + L"\\icons", labels);
     const HRESULT ended = target->EndDraw();
     if (FAILED(hr) || FAILED(ended)) return false;

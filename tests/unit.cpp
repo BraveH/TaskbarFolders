@@ -8,6 +8,8 @@
 #include <cstring>
 #include <string>
 
+#include "../src/open/patience.h"
+
 #include "../src/common/jumplayout.h"
 #include "../src/common/run.h"
 #include "../src/common/taskbar.h"
@@ -17,15 +19,17 @@
 #include "../src/shell/layout.h"
 #include "../src/shell/theme.h"
 
-namespace {
+void FolderChecks();  // folders.cpp
 
-int g_failed;
+static int g_failed;
 
 void Check(bool ok, const char* what) {
     if (ok) return;
     ++g_failed;
     std::printf("FAIL %s\n", what);
 }
+
+namespace {
 
 bool Parses(const char* text) {
     tbf::json::Value value;
@@ -185,18 +189,35 @@ void Configuration() {
 
 // Where the panel goes for what the taskbar says of a click.
 void Anchors() {
+    using tbf::Side;
     const RECT screen = {0, 0, 1920, 1080}, bar = {0, 1032, 1920, 1080}, tucked = {0, 1078, 1920, 1126};
-    const auto is = [](POINT at, LONG x, LONG y) { return at.x == x && at.y == y; };
-    Check(is(tbf::OnBar({800, 1032}, bar, screen, 44), 800, 1032), "a button on the bar is taken as it is");
-    Check(is(tbf::OnBar({0, 0}, bar, screen, 44), 0, 1032), "a point off the bar is brought to its top");
-    Check(is(tbf::OnBar({-5000, 0}, bar, screen, 44), 938, 1032), "and to its middle if it is not along it either");
-    Check(is(tbf::OnBar({800, 1078}, tucked, screen, 44), 800, 1078), "a tucked-away bar's button is taken as it is");
-    Check(is(tbf::OnBar({800, 0}, tucked, screen, 44), 800, 1032), "one opened from the keyboard goes where it comes up");
-    const RECT left = {0, 0, 48, 1080}, top = {0, 0, 1920, 48};
-    Check(is(tbf::OnBar({0, 300}, left, screen, 44), 0, 300), "a bar at the side is left alone");
-    Check(is(tbf::OnBar({800, 0}, top, screen, 44), 800, 0), "and one along the top");
+    const auto on = [](POINT at, const RECT& bar_, const RECT& screen_, LONG x, LONG y) {
+        const RECT button = tbf::ButtonOn(at, bar_, screen_, tbf::SideOf(bar_, screen_), 44);
+        return button.left == x && button.top == y;
+    };
+    Check(on({800, 1032}, bar, screen, 800, 1032), "a button on the bar is taken as it is");
+    Check(on({0, 0}, bar, screen, 0, 1032), "a point off the bar is brought to its top");
+    Check(on({-5000, 0}, bar, screen, 938, 1032), "and to its middle if it is not along it either");
+    Check(on({800, 1078}, tucked, screen, 800, 1078), "a tucked-away bar's button is taken as it is");
+    Check(on({800, 0}, tucked, screen, 800, 1032), "one opened from the keyboard goes where it comes up");
     const RECT second = {1920, 200, 3200, 920}, its = {1920, 872, 3200, 920};
-    Check(is(tbf::OnBar({2500, 872}, its, second, 44), 2500, 872), "on a second screen too");
+    Check(on({2500, 872}, its, second, 2500, 872), "on a second screen too");
+
+    const RECT left = {0, 0, 48, 1080}, right = {1872, 0, 1920, 1080}, top = {0, 0, 1920, 48};
+    Check(tbf::SideOf(bar, screen) == Side::Bottom && tbf::SideOf(tucked, screen) == Side::Bottom && tbf::SideOf(top, screen) == Side::Top &&
+              tbf::SideOf(left, screen) == Side::Left && tbf::SideOf(right, screen) == Side::Right,
+          "each side of the screen");
+    Check(tbf::SideOf({0, -46, 1920, 2}, screen) == Side::Top && tbf::SideOf({-46, 0, 2, 1080}, screen) == Side::Left &&
+              tbf::SideOf({1918, 0, 1966, 1080}, screen) == Side::Right,
+          "also when it is tucked away");
+    Check(on({800, 0}, top, screen, 800, 0) && on({0, 300}, left, screen, 0, 300) && on({1872, 300}, right, screen, 1872, 300),
+          "a button on any of them is taken as it is");
+    Check(on({0, 9000}, left, screen, 0, 518) && on({5, 300}, right, screen, 1872, 518), "or the bar's middle");
+    Check(tbf::ButtonOn({0, 300}, left, screen, Side::Left, 44).right == 48, "as wide as an upright bar");
+}
+
+float Tall(const tbf::Layout& layout) {  // with the callout under it
+    return layout.bodyHeight + tbf::metrics::kCalloutHeight;
 }
 
 void Layouts() {
@@ -207,7 +228,7 @@ void Layouts() {
         for (int items : {0, 1, 2, 4, 5, 9, 16, 30, 100, 1000}) {
             const tbf::Layout layout = tbf::LayoutFor(items, 0, limits);
             Check(layout.width <= tbf::WidthLimit(limits), "no wider than the limit");
-            Check(layout.height <= tbf::HeightLimit(limits), "no taller than the limit");
+            Check(Tall(layout) <= tbf::HeightLimit(limits, kCellHeight), "no taller than the limit");
             Check(layout.columns * layout.visibleRows >= items || layout.Scrolls(), "everything shown or scrollable");
             if (items) {
                 const float last = layout.MaxScroll();
@@ -220,6 +241,25 @@ void Layouts() {
             }
         }
     }
+    // Taller cells, for names on two lines and for files.
+    for (const bool files : {false, true})
+        for (const int lines : {1, 2, 3}) {
+            const tbf::Cells cells = tbf::CellsFor(files, lines);
+            const tbf::Layout tall = tbf::LayoutFor(200, 0, hd, cells);
+            Check(cells.height <= tbf::kTallestCell && Tall(tall) <= tbf::HeightLimit(hd, cells.height) && tall.cellHeight == cells.height,
+                  "taller cells, within the same limit");
+            Check(tall.LabelTop() + kLabelHeight + (lines - 1) * kSecondLine <= cells.height, "with room for every line");
+            const tbf::Box cell = tall.Cell(tall.columns, 0);
+            Check(tall.ItemAt(cell.left + 1, cell.top + 1, 0) == tall.columns, "and found where they are");
+        }
+    // Beside an upright taskbar the callout takes no height, and the width ends at the screen.
+    tbf::Limits beside = hd;
+    beside.side = tbf::Side::Left;
+    beside.roomTall = 1064;
+    beside.roomWide = 500;
+    beside.widthShare = 0.9f;
+    Check(tbf::LayoutFor(200, 0, beside).width <= 500 && tbf::LayoutFor(200, 0, beside).bodyHeight <= tbf::HeightLimit(beside, kCellHeight),
+          "beside an upright taskbar");
     Check(tbf::LayoutFor(7, 3, hd).columns == 3, "a folder's own column count");
     Check(tbf::LayoutFor(2, 3, hd).columns == 2, "but no empty columns");
     Check(tbf::LayoutFor(8, 0, hd).columns == 4 && tbf::LayoutFor(8, 0, hd).rows == 2, "eight items are 4 x 2");
@@ -237,7 +277,7 @@ void Layouts() {
     Check(layout.columns == 1 && layout.visibleRows == 1 && layout.width == kMinWidth, "as small as one by one");
     capped.maxColumns = capped.maxRows = 1000;
     layout = tbf::LayoutFor(10000, 0, capped);
-    Check(layout.width <= 1920 - 2 * kScreenMargin && layout.height <= capped.roomAbove,
+    Check(layout.width <= 1920 - 2 * kScreenMargin && Tall(layout) <= capped.roomTall,
           "limits beyond the screen stop at the screen");
 
     // The same, cut into pages.
@@ -246,7 +286,7 @@ void Layouts() {
     capped.paged = true;
     layout = tbf::LayoutFor(30, 0, capped);
     Check(layout.pages == 4 && layout.PerPage() == 8 && !layout.Scrolls(), "30 items are four pages of 8");
-    Check(layout.height <= tbf::HeightLimit(capped), "with room for the dots");
+    Check(Tall(layout) <= tbf::HeightLimit(capped, kCellHeight), "with room for the dots");
     Check(layout.MaxScroll() == 3 * layout.width, "a page is as wide as the panel");
     const tbf::Box ninth = layout.Cell(8, layout.ScrollOf(1));
     Check(ninth.left == layout.gridLeft && ninth.top == layout.gridTop, "the ninth item starts the second page");
@@ -270,7 +310,7 @@ void Layouts() {
     tbf::Limits shared = hd;
     shared.paged = true;
     layout = tbf::LayoutFor(200, 0, shared);
-    Check(layout.pages > 1 && layout.width <= tbf::WidthLimit(shared) && layout.height <= tbf::HeightLimit(shared),
+    Check(layout.pages > 1 && layout.width <= tbf::WidthLimit(shared) && Tall(layout) <= tbf::HeightLimit(shared, kCellHeight),
           "pages within the screen's share");
     Check(layout.PerPage() == layout.columns * layout.visibleRows && layout.pages * layout.PerPage() >= 200,
           "holding everything");
@@ -378,7 +418,33 @@ void BusyPoolThread() {
     CoUninitialize();
 }
 
+// A helper that gets no answer ends; one that goes on does not. In processes of their own, being about ending.
+void Patience() {
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+    for (const bool stuck : {true, false}) {
+        std::wstring line = L"\"" + std::wstring(self) + (stuck ? L"\" --stuck" : L"\" --slow");
+        STARTUPINFOW startup = {sizeof(startup)};
+        PROCESS_INFORMATION process = {};
+        if (!CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) return Check(false, "start itself");
+        DWORD code = 0;
+        Check(WaitForSingleObject(process.hProcess, 20000) == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &code) && code == (stuck ? 9u : 0u),
+              stuck ? "a stuck helper ends itself" : "a slow one is let finish");
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && (std::strcmp(argv[1], "--stuck") == 0 || std::strcmp(argv[1], "--slow") == 0)) {
+        tbf::patience::Watch(700);
+        for (int i = 0; i < (argv[1][3] == 'l' ? 12 : 200); ++i) {
+            Sleep(150);
+            if (argv[1][3] == 'l') tbf::patience::Beat();
+        }
+        return 0;
+    }
+    Patience();
     Matching();
     // Wants windows of other programs to look at, which a build server has none of.
     if (argc < 2 || std::strcmp(argv[1], "--no-desktop") != 0) BusyPoolThread();
@@ -390,6 +456,7 @@ int main(int argc, char** argv) {
     JumpPlaces();
     Anchors();
     Layouts();
+    FolderChecks();
     std::printf(g_failed ? "%d check(s) failed\n" : "all checks passed\n", g_failed);
     return g_failed != 0;
 }

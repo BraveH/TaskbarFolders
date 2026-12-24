@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cwchar>
 
+#include "../common/words.h"
 #include "theme.h"
 
 using Microsoft::WRL::ComPtr;
@@ -20,8 +21,8 @@ void Fill(ID2D1RenderTarget* target, const Box& box, float radius, ID2D1Brush* b
     target->FillRoundedRectangle(D2D1::RoundedRect(Rect(box), radius, radius), brush);
 }
 
-// One outline: a rounded body with a callout pointing down at the pin.
-HRESULT Outline(ID2D1RenderTarget* target, const Layout& layout, float calloutX,
+// One outline: a rounded body with a callout on the taskbar's side.
+HRESULT Outline(ID2D1RenderTarget* target, const Layout& layout, float callout, Side side,
                 ComPtr<ID2D1PathGeometry>& geometry) {
     using namespace metrics;
     ComPtr<ID2D1Factory> factory;
@@ -31,32 +32,56 @@ HRESULT Outline(ID2D1RenderTarget* target, const Layout& layout, float calloutX,
     if (SUCCEEDED(hr)) hr = geometry->Open(&sink);
     if (FAILED(hr)) return hr;
 
-    const float limit = kRadius + kCalloutHalfWidth + 2.0f;
-    const float x = Between(calloutX, limit, layout.width - limit);
-    const float r = kRadius, left = 0.5f, top = 0.5f, right = layout.width - 0.5f, bottom = layout.bodyHeight;
-    const auto corner = [&](float px, float py) {
-        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(px, py), D2D1::SizeF(r, r), 0.0f,
-                                      D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    const float r = kRadius, half = kCalloutHalfWidth, out = kCalloutHeight, limit = r + half + 2.0f;
+    const float at = Between(callout, limit, (Upright(side) ? layout.bodyHeight : layout.width) - limit);
+    // Clockwise from the top left. Each side runs along `d`, with the outside to its left at `n`.
+    struct Edge {
+        Side side;
+        D2D1_POINT_2F from, d, n;
+        float length;
     };
-    sink->BeginFigure(D2D1::Point2F(left + r, top), D2D1_FIGURE_BEGIN_FILLED);
-    sink->AddLine(D2D1::Point2F(right - r, top));
-    corner(right, top + r);
-    sink->AddLine(D2D1::Point2F(right, bottom - r));
-    corner(right - r, bottom);
-    sink->AddLine(D2D1::Point2F(x + kCalloutHalfWidth, bottom));
-    sink->AddLine(D2D1::Point2F(x + 2.0f, bottom + kCalloutHeight - 2.0f));
-    sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(D2D1::Point2F(x, bottom + kCalloutHeight),
-                                                          D2D1::Point2F(x - 2.0f, bottom + kCalloutHeight - 2.0f)));
-    sink->AddLine(D2D1::Point2F(x - kCalloutHalfWidth, bottom));
-    sink->AddLine(D2D1::Point2F(left + r, bottom));
-    corner(left, bottom - r);
-    sink->AddLine(D2D1::Point2F(left, top + r));
-    corner(left + r, top);
+    const float w = layout.width - 0.5f, h = layout.bodyHeight, o = 0.5f;
+    const Edge edges[] = {{Side::Top, {o, o}, {1, 0}, {0, -1}, w - o},
+                          {Side::Right, {w, o}, {0, 1}, {1, 0}, h - o},
+                          {Side::Bottom, {w, h}, {-1, 0}, {0, 1}, w - o},
+                          {Side::Left, {o, h}, {0, -1}, {-1, 0}, h - o}};
+    const auto on = [](const Edge& edge, float along, float away) {
+        return D2D1::Point2F(edge.from.x + edge.d.x * along + edge.n.x * away, edge.from.y + edge.d.y * along + edge.n.y * away);
+    };
+    sink->BeginFigure(on(edges[0], r, 0), D2D1_FIGURE_BEGIN_FILLED);
+    for (int i = 0; i < 4; ++i) {
+        const Edge& edge = edges[i];
+        if (edge.side == side) {
+            // The callout, on the way along this side; two of the sides are gone along backwards.
+            const float tip = side == Side::Top || side == Side::Right ? at - o : edge.length + o - at;
+            sink->AddLine(on(edge, tip - half, 0));
+            sink->AddLine(on(edge, tip - 2.0f, out - 2.0f));
+            sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(on(edge, tip, out), on(edge, tip + 2.0f, out - 2.0f)));
+            sink->AddLine(on(edge, tip + half, 0));
+        }
+        sink->AddLine(on(edge, edge.length - r, 0));
+        sink->AddArc(D2D1::ArcSegment(on(edges[(i + 1) % 4], r, 0), D2D1::SizeF(r, r), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                      D2D1_ARC_SIZE_SMALL));
+    }
     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     return sink->Close();
 }
 
+bool Breaks(wchar_t c) {  // a line may end after it
+    return c == L'-' || c == L'_' || c == L'.' || c == L',' || (c >= 0x2E80 && c < 0xD800) || (c >= 0xF900 && c < 0xFB00);
+}
+
 }  // namespace
+
+bool WrittenRightToLeft(const std::wstring& text) {
+    for (const wchar_t c : text) {
+        WORD type = 0;
+        if (!GetStringTypeW(CT_CTYPE2, &c, 1, &type)) return false;
+        if (type == C2_RIGHTTOLEFT) return true;
+        if (type == C2_LEFTTORIGHT) return false;
+    }
+    return false;
+}
 
 // Nearly opaque: there is no blur behind the panel, so anything letting more through makes the text
 // behind compete with the labels.
@@ -130,12 +155,14 @@ bool Painter::Create(IDWriteFactory* dwrite) {
         return true;
     };
     return make(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, title_) && make(12.0f, DWRITE_FONT_WEIGHT_NORMAL, label_) &&
-           make(12.0f, DWRITE_FONT_WEIGHT_NORMAL, back_) && make(11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, initial_);
+           make(11.0f, DWRITE_FONT_WEIGHT_NORMAL, note_) && make(12.0f, DWRITE_FONT_WEIGHT_NORMAL, back_) &&
+           make(11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, initial_);
 }
 
 void Painter::Release() {
     title_.Reset();
     label_.Reset();
+    note_.Reset();
     back_.Reset();
     initial_.Reset();
     dwrite_ = nullptr;
@@ -175,10 +202,49 @@ std::wstring Painter::Shorten(const std::wstring& text, IDWriteTextFormat* forma
     return shortened(low);
 }
 
+ComPtr<IDWriteTextLayout> Painter::Line(const std::wstring& text, IDWriteTextFormat* format, float width, float height) {
+    ComPtr<IDWriteTextLayout> layout;
+    if (SUCCEEDED(dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, width, height, &layout)) &&
+        WrittenRightToLeft(text))
+        layout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+    return layout;
+}
+
 void Painter::Text(ID2D1RenderTarget* target, const std::wstring& text, IDWriteTextFormat* format, const Box& box,
                    ID2D1Brush* brush) {
-    target->DrawText(text.c_str(), static_cast<UINT32>(text.size()), format, Rect(box), brush,
-                     D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    if (const auto layout = Line(text, format, box.right - box.left, box.bottom - box.top))
+        target->DrawTextLayout(D2D1::Point2F(box.left, box.top), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+// A long name goes on two lines, broken between words where it can be; the second loses its middle if it is
+// still too long.
+std::wstring Painter::Wrap(const std::wstring& name, float width) {
+    if (Measure(name, label_.Get()) <= width) return name;
+    size_t cut = 0;  // where the second line starts
+    for (size_t i = 1; i < name.size(); ++i) {
+        const bool space = name[i] == L' ';
+        if (!space && !Breaks(name[i - 1])) continue;
+        const std::wstring first = name.substr(0, i);
+        const bool fits = Measure(first, label_.Get()) <= width;
+        if (fits || !cut) cut = i;
+        if (!fits) break;
+    }
+    while (cut && cut < name.size() && name[cut] == L' ') ++cut;
+    if (!cut || cut >= name.size()) return Shorten(name, label_.Get(), width);  // one long word
+    std::wstring first = name.substr(0, cut);
+    while (!first.empty() && first.back() == L' ') first.pop_back();
+    return Shorten(first, label_.Get(), width) + L"\n" + Shorten(name.substr(cut), label_.Get(), width);
+}
+
+int Painter::Label(const std::vector<Item>& items, std::vector<std::wstring>& labels) {
+    constexpr size_t kMeasured = 400;  // a folder that large is not looked through by eye
+    labels.assign(items.size(), std::wstring());
+    int lines = 1;
+    for (size_t i = 0; i < items.size() && i < kMeasured; ++i) {
+        labels[i] = Wrap(items[i].name, metrics::kCellWidth - 12.0f);
+        lines = (std::max)(lines, 1 + (labels[i].find(L'\n') != std::wstring::npos) + !items[i].note.empty());
+    }
+    return lines;
 }
 
 Box Painter::BackButton(const wchar_t* parent, const Layout& layout) {
@@ -187,8 +253,12 @@ Box Painter::BackButton(const wchar_t* parent, const Layout& layout) {
     return {8.0f, 8.0f, 8.0f + text + 26.0f, 30.0f};
 }
 
+Box Painter::ActionButton(const wchar_t* text, const Layout& layout) {
+    return {layout.width - 8.0f - Measure(text, back_.Get()) - 18.0f, 8.0f, layout.width - 8.0f, 30.0f};
+}
+
 void Painter::Icon(ID2D1RenderTarget* target, const Item& item, const Box& box, float scale, IconCache& icons,
-                   IWICImagingFactory* wic, const std::wstring& iconDirectory, ID2D1SolidColorBrush* brush) {
+                   IWICImagingFactory* wic, const std::wstring& iconDirectory, ID2D1SolidColorBrush* brush, float strength) {
     // Snap to whole pixels, so a picture decoded at exactly that size stays sharp.
     const float side = box.right - box.left;
     const UINT pixels = static_cast<UINT>(std::lround(side * scale));
@@ -199,13 +269,15 @@ void Painter::Icon(ID2D1RenderTarget* target, const Item& item, const Box& box, 
     const Box at = {left, top, left + pixels / scale, top + pixels / scale};
 
     if (!item.icon.empty()) {
-        if (ID2D1Bitmap* bitmap = icons.Get(target, wic, iconDirectory + L"\\" + item.icon, pixels)) {
-            target->DrawBitmap(bitmap, Rect(at), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        // A file's picture is not among the icons and comes with its path (live.cpp).
+        const bool path = item.icon.find(L'\\') != std::wstring::npos;
+        if (ID2D1Bitmap* bitmap = icons.Get(target, wic, path ? item.icon : iconDirectory + L"\\" + item.icon, pixels)) {
+            target->DrawBitmap(bitmap, Rect(at), strength, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             return;
         }
     }
     if (item.isFolder) {  // a tile showing the first four things inside
-        brush->SetColor(D2D1::ColorF(Colours().ink, 0.14f));
+        brush->SetColor(D2D1::ColorF(Colours().ink, 0.14f * strength));
         Fill(target, at, side * 0.22f, brush);
         // ("small" is a macro in the Windows headers.)
         const float pad = side * 0.11f, gap = side * 0.07f, tile = (side - 2 * pad - gap) / 2;
@@ -218,7 +290,7 @@ void Painter::Icon(ID2D1RenderTarget* target, const Item& item, const Box& box, 
                 brush->SetColor(D2D1::ColorF(Colours().ink, 0.35f));
                 Fill(target, mini, tile * 0.25f, brush);
             } else {
-                Icon(target, child, mini, scale, icons, wic, iconDirectory, brush);
+                Icon(target, child, mini, scale, icons, wic, iconDirectory, brush, strength);
             }
         }
         return;
@@ -226,7 +298,7 @@ void Painter::Icon(ID2D1RenderTarget* target, const Item& item, const Box& box, 
     // No picture: the first letter on a colour taken from the name.
     unsigned hash = 0;
     for (const wchar_t c : item.name) hash = hash * 31 + c;
-    brush->SetColor(D2D1::ColorF(kColors[hash % ARRAYSIZE(kColors)], 1.0f));
+    brush->SetColor(D2D1::ColorF(kColors[hash % ARRAYSIZE(kColors)], strength));
     Fill(target, at, side * 0.25f, brush);
     if (side >= 16.0f && !item.name.empty()) {
         brush->SetColor(D2D1::ColorF(0xFFFFFF, 0.95f));
@@ -234,9 +306,9 @@ void Painter::Icon(ID2D1RenderTarget* target, const Item& item, const Box& box, 
     }
 }
 
-HRESULT Painter::DrawBubble(ID2D1RenderTarget* target, const Layout& layout, float calloutX) {
+HRESULT Painter::DrawBubble(ID2D1RenderTarget* target, const Layout& layout, float callout, Side side) {
     ComPtr<ID2D1PathGeometry> outline;
-    HRESULT hr = Outline(target, layout, calloutX, outline);
+    HRESULT hr = Outline(target, layout, callout, side, outline);
     ComPtr<ID2D1SolidColorBrush> brush;
     if (SUCCEEDED(hr)) hr = target->CreateSolidColorBrush(D2D1::ColorF(0), &brush);
     if (FAILED(hr)) return hr;
@@ -248,6 +320,181 @@ HRESULT Painter::DrawBubble(ID2D1RenderTarget* target, const Layout& layout, flo
     return S_OK;
 }
 
+void Painter::DrawTyping(ID2D1RenderTarget* target, const Typing& typing, IDWriteTextFormat* format, const Box& box,
+                         float scale, ID2D1SolidColorBrush* brush) {
+    const Theme& theme = Colours();
+    const float width = box.right - box.left, height = box.bottom - box.top;
+    const auto layout = Line(typing.text, format, 4096.0f, height);
+    if (!layout) return;
+    layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    DWRITE_TEXT_METRICS metrics = {};
+    layout->GetMetrics(&metrics);
+    DWRITE_HIT_TEST_METRICS hit = {};
+    float caret = 0, unused = 0;
+    layout->HitTestTextPosition(static_cast<UINT32>(typing.caret), FALSE, &caret, &unused, &hit);
+    // In the middle while there is room; else moved along to where the caret is.
+    const float ink = metrics.widthIncludingTrailingWhitespace;
+    float left = box.left + (width - ink) / 2 - metrics.left;
+    if (ink > width) left = box.left + Between(width / 2 - caret, width - ink - metrics.left, -metrics.left);
+    target->PushAxisAlignedClip(Rect({box.left - 1.0f, box.top, box.right + 1.0f, box.bottom}), D2D1_ANTIALIAS_MODE_ALIASED);
+    if (typing.all && !typing.text.empty()) {
+        brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
+        Fill(target, {left + metrics.left - 1.0f, box.top + 2.0f, left + metrics.left + ink + 1.0f, box.bottom - 2.0f}, 3.0f, brush);
+    }
+    brush->SetColor(D2D1::ColorF(typing.all ? theme.onAccent : theme.ink, 0.96f));
+    target->DrawTextLayout(D2D1::Point2F(left, box.top), layout.Get(), brush);
+    if (!typing.all) {
+        const float x = (std::round((left + caret) * scale) + 0.5f) / scale;
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.9f));
+        target->DrawLine(D2D1::Point2F(x, box.top + 3.0f), D2D1::Point2F(x, box.bottom - 3.0f), brush, 1.0f / scale + 0.2f);
+    }
+    target->PopAxisAlignedClip();
+}
+
+// The way back, the folder's name or what is being looked for, and what else there is to press.
+void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1SolidColorBrush* brush) {
+    const Layout& layout = *view.layout;
+    const Theme& theme = Colours();
+    const auto across = [&](float x) { return view.mirrored ? layout.width - x : x; };
+    const auto flip = [&](const Box& box) {
+        return view.mirrored ? Box{layout.width - box.right, box.top, layout.width - box.left, box.bottom} : box;
+    };
+    const auto glass = [&](float x, float y, float strength) {
+        brush->SetColor(D2D1::ColorF(theme.ink, strength));
+        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(across(x - 1.5f), y - 1.5f), 4.5f, 4.5f), brush, 1.4f);
+        target->DrawLine(D2D1::Point2F(across(x + 1.8f), y + 1.8f), D2D1::Point2F(across(x + 5.5f), y + 5.5f), brush, 1.6f);
+    };
+    if (view.search) {
+        const Box field = {10.0f, 6.0f, layout.width - 10.0f, 32.0f};
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.10f));
+        Fill(target, flip(field), 6.0f, brush);
+        brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
+        target->FillRectangle(Rect(flip({field.left + 4.0f, field.bottom - 1.5f, field.right - 4.0f, field.bottom})), brush);
+        glass(field.left + 14.0f, 19.0f, 0.75f);
+        const Box text = flip({field.left + 28.0f, 8.0f, field.right - 28.0f, 30.0f});
+        if (view.search->text.empty()) {
+            brush->SetColor(D2D1::ColorF(theme.ink, 0.55f));
+            Text(target, words::Say(L"Search every folder"), label_.Get(), text, brush);
+        } else {
+            DrawTyping(target, *view.search, title_.Get(), text, view.scale, brush);
+        }
+        return;
+    }
+
+    float inset = 10.0f;
+    const auto wash = [&](const Box& box) {
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.12f));
+        Fill(target, flip(box), 6.0f, brush);
+    };
+    if (view.back) {
+        const Box button = BackButton(view.back, layout);
+        inset = button.right + 4.0f;
+        if (view.over == Part::Back) wash(button);
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.85f));
+        const float x = button.left + 9.0f, y = (button.top + button.bottom) / 2;
+        target->DrawLine(D2D1::Point2F(across(x + 3.0f), y - 5.0f), D2D1::Point2F(across(x - 2.0f), y), brush, 1.6f);
+        target->DrawLine(D2D1::Point2F(across(x - 2.0f), y), D2D1::Point2F(across(x + 3.0f), y + 5.0f), brush, 1.6f);
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.7f));
+        Text(target, Shorten(view.back, back_.Get(), layout.width * 0.32f), back_.Get(),
+             flip({button.left + 18.0f, button.top, button.right - 4.0f, button.bottom}), brush);
+    }
+    if (view.action) {
+        const Box button = ActionButton(view.action, layout);
+        inset = (std::max)(inset, layout.width - button.left + 4.0f);
+        brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Action ? 0.20f : 0.12f));
+        Fill(target, flip(button), 6.0f, brush);
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.95f));
+        Text(target, view.action, back_.Get(), flip(button), brush);
+    } else if (!view.asked && !view.hint) {
+        const Box button = SearchButton(layout);
+        inset = (std::max)(inset, layout.width - button.left + 2.0f);
+        if (view.over == Part::Search) wash(button);
+        glass((button.left + button.right) / 2, (button.top + button.bottom) / 2, view.over == Part::Search ? 0.9f : 0.42f);
+    }
+    // In the middle of the panel, and so as far from one side as from the other.
+    const float room = layout.width - 2 * inset;
+    if (room <= 24.0f) return;
+    const wchar_t* const said = view.hint ? view.hint : view.title;
+    IDWriteTextFormat* const format = view.hint ? label_.Get() : title_.Get();
+    brush->SetColor(D2D1::ColorF(theme.ink, view.hint ? 0.75f : 0.96f));
+    Text(target, Shorten(said, format, room), format, {inset, 8.0f, layout.width - inset, 30.0f}, brush);
+}
+
+void Painter::DrawQuestion(ID2D1RenderTarget* target, const PageView& view, IconCache& icons, IWICImagingFactory* wic,
+                           const std::wstring& iconDirectory, ID2D1SolidColorBrush* brush) {
+    const Theme& theme = Colours();
+    const Asking ask = AskingFor();
+    const auto flip = [&](const Box& box) {
+        return view.mirrored ? Box{Asking::kWidth - box.right, box.top, Asking::kWidth - box.left, box.bottom} : box;
+    };
+    const auto ring = [&](const Box& box, float radius) {  // what the keyboard is on
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.9f));
+        const Box at = flip({box.left - 2.5f, box.top - 2.5f, box.right + 2.5f, box.bottom + 2.5f});
+        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(at), radius, radius), brush, 1.5f);
+    };
+
+    // What would start, as far as there is room.
+    std::vector<const Item*> starts;
+    for (const Item& item : view.asked->items)
+        if (!item.isFolder && !item.target.empty()) starts.push_back(&item);
+    constexpr float kStride = metrics::kIcon + 10.0f;
+    const int most = static_cast<int>((ask.icons.right - ask.icons.left + 10.0f) / kStride);
+    const int count = static_cast<int>(starts.size()), shown = count > most ? most - 1 : count;
+    const int places = shown + (count > shown ? 1 : 0);
+    float x = (Asking::kWidth - (places * kStride - 10.0f)) / 2;
+    for (int i = 0; i < shown; ++i, x += kStride)
+        Icon(target, *starts[i], flip({x, ask.icons.top, x + metrics::kIcon, ask.icons.bottom}), view.scale, icons, wic,
+             iconDirectory, brush);
+    if (count > shown) {
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.7f));
+        Text(target, L"+" + std::to_wstring(count - shown), back_.Get(), flip({x - 4.0f, ask.icons.top, x + 30.0f, ask.icons.bottom}), brush);
+    }
+
+    const float middle = view.besides ? ask.question.top + 20.0f : ask.question.bottom;
+    brush->SetColor(D2D1::ColorF(theme.ink, 0.96f));
+    Text(target, view.question, title_.Get(), {ask.question.left, ask.question.top, ask.question.right, middle}, brush);
+    if (view.besides) {
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.65f));
+        Text(target, view.besides, note_.Get(), {ask.question.left, middle, ask.question.right, ask.question.bottom}, brush);
+    }
+
+    // The box to tick, with its words.
+    const std::wstring words = words::Say(L"Don't ask again for this folder");
+    const float text = (std::min)(Measure(words, label_.Get()), ask.check.right - ask.check.left - 26.0f);
+    const float from = (Asking::kWidth - text - 26.0f) / 2, line = (ask.check.top + ask.check.bottom) / 2;
+    const Box box = {from, line - 8.0f, from + 16.0f, line + 8.0f};
+    if (view.over == Part::Check) {
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.08f));
+        Fill(target, flip({from - 6.0f, ask.check.top, from + 26.0f + text + 6.0f, ask.check.bottom}), 6.0f, brush);
+    }
+    if (view.ticked) {
+        brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
+        Fill(target, flip(box), 4.0f, brush);
+        brush->SetColor(D2D1::ColorF(theme.onAccent, 1.0f));
+        const float left = flip(box).left;  // a tick is a tick in either direction
+        target->DrawLine(D2D1::Point2F(left + 4.0f, line + 0.5f), D2D1::Point2F(left + 7.0f, line + 3.5f), brush, 1.7f);
+        target->DrawLine(D2D1::Point2F(left + 7.0f, line + 3.5f), D2D1::Point2F(left + 12.2f, line - 3.2f), brush, 1.7f);
+    } else {
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.6f));
+        const Box edge = flip({box.left + 0.5f, box.top + 0.5f, box.right - 0.5f, box.bottom - 0.5f});
+        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(edge), 4.0f, 4.0f), brush, 1.2f);
+    }
+    brush->SetColor(D2D1::ColorF(theme.ink, 0.92f));
+    Text(target, words, label_.Get(), flip({from + 24.0f, ask.check.top, from + 30.0f + text, ask.check.bottom}), brush);
+    if (view.focus == Part::Check) ring({from - 4.0f, ask.check.top + 2.0f, from + 28.0f + text + 4.0f, ask.check.bottom - 2.0f}, 6.0f);
+
+    brush->SetColor(D2D1::ColorF(theme.accent, view.over == Part::Open ? 0.88f : 1.0f));
+    Fill(target, flip(ask.open), 6.0f, brush);
+    brush->SetColor(D2D1::ColorF(theme.onAccent, 1.0f));
+    Text(target, words::Say(L"Open all"), title_.Get(), flip(ask.open), brush);
+    brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Cancel ? 0.18f : 0.11f));
+    Fill(target, flip(ask.cancel), 6.0f, brush);
+    brush->SetColor(D2D1::ColorF(theme.ink, 0.95f));
+    Text(target, words::Say(L"Cancel"), title_.Get(), flip(ask.cancel), brush);
+    if (view.focus == Part::Open) ring(ask.open, 8.0f);
+    if (view.focus == Part::Cancel) ring(ask.cancel, 8.0f);
+}
+
 HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconCache& icons, IWICImagingFactory* wic,
                           const std::wstring& iconDirectory, std::vector<std::wstring>& labels) {
     using namespace metrics;
@@ -256,33 +503,21 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
     ComPtr<ID2D1SolidColorBrush> brush;
     const HRESULT hr = target->CreateSolidColorBrush(D2D1::ColorF(0), &brush);
     if (FAILED(hr)) return hr;
-    float headerInset = 10.0f;
-    if (view.back) {
-        const Box button = BackButton(view.back, layout);
-        headerInset = button.right + 4.0f;
-        if (view.overBack) {
-            brush->SetColor(D2D1::ColorF(theme.ink, 0.12f));
-            Fill(target, button, 6.0f, brush.Get());
-        }
-        brush->SetColor(D2D1::ColorF(theme.ink, 0.85f));
-        const float x = button.left + 9.0f, y = (button.top + button.bottom) / 2;
-        target->DrawLine(D2D1::Point2F(x + 3.0f, y - 5.0f), D2D1::Point2F(x - 2.0f, y), brush.Get(), 1.6f);
-        target->DrawLine(D2D1::Point2F(x - 2.0f, y), D2D1::Point2F(x + 3.0f, y + 5.0f), brush.Get(), 1.6f);
-        brush->SetColor(D2D1::ColorF(theme.ink, 0.7f));
-        Text(target, Shorten(view.back, back_.Get(), layout.width * 0.32f), back_.Get(),
-             {button.left + 18.0f, button.top, button.right - 4.0f, button.bottom}, brush.Get());
+    // All of this is worked out left to right, and turned round only as it is drawn.
+    const auto flip = [&](const Box& box) {
+        return view.mirrored ? Box{layout.width - box.right, box.top, layout.width - box.left, box.bottom} : box;
+    };
+    DrawHead(target, view, brush.Get());
+    if (view.asked) {
+        DrawQuestion(target, view, icons, wic, iconDirectory, brush.Get());
+        return S_OK;
     }
-    brush->SetColor(D2D1::ColorF(theme.ink, 0.96f));
-    const float room = layout.width - 2 * headerInset;
-    if (room > 24.0f)
-        Text(target, Shorten(view.title, title_.Get(), room), title_.Get(),
-             {headerInset, 8.0f, layout.width - headerInset, 30.0f}, brush.Get());
 
     const float gridBottom = layout.gridTop + layout.GridHeight();
     if (!view.items || view.items->empty()) {
         brush->SetColor(D2D1::ColorF(theme.ink, 0.55f));
-        Text(target, L"This folder is empty", label_.Get(), {0.0f, layout.gridTop, layout.width, gridBottom},
-             brush.Get());
+        Text(target, view.empty ? view.empty : words::Say(L"This folder is empty"), label_.Get(),
+             {0.0f, layout.gridTop, layout.width, gridBottom}, brush.Get());
         return S_OK;
     }
 
@@ -295,50 +530,104 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
     layout.InView(view.scroll, first, last);
     for (int i = first; i < last && i < static_cast<int>(items.size()); ++i) {
         const Item& item = items[i];
-        const Box cell = layout.Cell(i, view.scroll);
-        const bool selected = i == view.selected;
-        if (selected || i == view.hover) {
+        const Box cell = flip(layout.Cell(i, view.scroll));
+        const bool moving = i == view.moving, renamed = i == view.renamed && view.name;
+        const bool selected = i == view.selected && !moving && !renamed;
+        const float strength = moving ? 0.3f : 1.0f;
+        if ((selected || i == view.hover) && !moving) {
             brush->SetColor(D2D1::ColorF(theme.ink, selected ? 0.15f : 0.09f));
             Fill(target, {cell.left + 3.0f, cell.top + 2.0f, cell.right - 3.0f, cell.bottom - 2.0f}, 9.0f, brush.Get());
         }
-        const float iconLeft = cell.left + (kCellWidth - kIcon) / 2;
-        Icon(target, item, {iconLeft, cell.top + kIconTop, iconLeft + kIcon, cell.top + kIconTop + kIcon}, view.scale,
-             icons, wic, iconDirectory, brush.Get());
-        // The taskbar's mark for an open program: a short bar under its icon.
+        const float iconLeft = cell.left + (kCellWidth - layout.icon) / 2, iconTop = cell.top + kIconTop;
+        Icon(target, item, {iconLeft, iconTop, iconLeft + layout.icon, iconTop + layout.icon}, view.scale, icons, wic,
+             iconDirectory, brush.Get(), strength);
+        // The taskbar's mark for an open program: a short bar under its icon. A folder has it for any of those in it.
         if (view.running && i < static_cast<int>(view.running->size()) && (*view.running)[i]) {
-            const float middle = (cell.left + cell.right) / 2, top = cell.top + kIconTop + kIcon + 2.5f;
-            brush->SetColor(D2D1::ColorF(theme.mark, 1.0f));
+            const float middle = (cell.left + cell.right) / 2, top = iconTop + layout.icon + 2.5f;
+            brush->SetColor(D2D1::ColorF(theme.mark, strength));
             Fill(target, {middle - 3.5f, top, middle + 3.5f, top + 3.0f}, 1.5f, brush.Get());
         }
+        if (i == view.landing.into) {
+            brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
+            const D2D1_RECT_F ring = D2D1::RectF(cell.left + 4.0f, cell.top + 3.0f, cell.right - 4.0f, cell.bottom - 3.0f);
+            target->DrawRoundedRectangle(D2D1::RoundedRect(ring, 9.0f, 9.0f), brush.Get(), 2.0f);
+        }
+        if (renamed) continue;  // on top of its neighbours, below
 
         std::wstring& label = labels[i];
-        if (label.empty()) label = Shorten(item.name, label_.Get(), kCellWidth - 14.0f);
-        const Box text = {cell.left + 4.0f, cell.top + kLabelTop, cell.right - 4.0f,
-                          cell.top + kLabelTop + kLabelHeight};
+        if (label.empty()) label = Wrap(item.name, kCellWidth - 12.0f);
+        const size_t cut = label.find(L'\n');
+        const std::wstring lines[2] = {label.substr(0, cut), cut == std::wstring::npos ? L"" : label.substr(cut + 1)};
+        const float top = cell.top + layout.LabelTop(), bottom = top + kLabelHeight + (lines[1].empty() ? 0.0f : kSecondLine);
         if (selected) {
-            const float half = (Measure(label, label_.Get()) + 10.0f) / 2, middle = (cell.left + cell.right) / 2;
+            const float wide = (std::max)(Measure(lines[0], label_.Get()), Measure(lines[1], label_.Get()));
+            const float half = (std::min)((wide + 10.0f) / 2, kCellWidth / 2), middle = (cell.left + cell.right) / 2;
             brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
-            Fill(target, {middle - half, text.top + 1.0f, middle + half, text.bottom - 1.0f}, 5.0f, brush.Get());
+            Fill(target, {middle - half, top + 1.0f, middle + half, bottom - 1.0f}, 5.0f, brush.Get());
         }
-        brush->SetColor(D2D1::ColorF(selected ? theme.onAccent : theme.ink, 0.94f));
-        Text(target, label, label_.Get(), text, brush.Get());
+        brush->SetColor(D2D1::ColorF(selected ? theme.onAccent : theme.ink, 0.94f * strength));
+        for (int line = 0; line < 2 && !lines[line].empty(); ++line)
+            Text(target, lines[line], label_.Get(),
+                 {cell.left + 2.0f, top + line * kSecondLine, cell.right - 2.0f, top + line * kSecondLine + kLabelHeight}, brush.Get());
+        if (!item.note.empty()) {
+            // Of the folders on the way to it, the nearest are what tells it apart.
+            std::wstring note = item.note;
+            for (size_t step; Measure(note, note_.Get()) > kCellWidth - 10.0f &&
+                              (step = note.find_first_of(L"\x203A\x2039")) != std::wstring::npos && step + 2 < note.size();)
+                note.erase(0, step + 2);
+            brush->SetColor(D2D1::ColorF(theme.ink, 0.6f * strength));
+            Text(target, Shorten(note, note_.Get(), kCellWidth - 10.0f), note_.Get(),
+                 {cell.left + 2.0f, bottom - 3.0f, cell.right - 2.0f, bottom - 3.0f + kSecondLine}, brush.Get());
+        }
+    }
+
+    // Where something being moved would go: a bar between two, or after the last.
+    if (view.landing.before >= 0) {
+        const bool end = view.landing.before >= static_cast<int>(items.size());
+        const Box beside = layout.Cell(end ? static_cast<int>(items.size()) - 1 : view.landing.before, view.scroll);
+        const float x = end ? beside.right : beside.left;
+        brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
+        Fill(target, flip({x - 1.5f, beside.top + 6.0f, x + 1.5f, beside.bottom - 6.0f}), 1.5f, brush.Get());
+    }
+    if (view.renamed >= 0 && view.name && view.renamed < static_cast<int>(items.size())) {
+        const Box cell = layout.Cell(view.renamed, view.scroll);
+        const float half = Between((Measure(view.name->text, label_.Get()) + 26.0f) / 2, kCellWidth / 2 - 2.0f, 96.0f);
+        const float middle = Between((cell.left + cell.right) / 2, half + 6.0f, layout.width - half - 6.0f);
+        const float top = cell.top + layout.LabelTop() - 2.0f;
+        const Box field = flip({middle - half, top, middle + half, top + 23.0f});
+        brush->SetColor(D2D1::ColorF(theme.body, 1.0f));
+        Fill(target, field, 4.0f, brush.Get());
+        brush->SetColor(D2D1::ColorF(theme.ink, 0.12f));
+        Fill(target, field, 4.0f, brush.Get());
+        brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
+        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(field), 4.0f, 4.0f), brush.Get(), 1.4f);
+        DrawTyping(target, *view.name, label_.Get(), {field.left + 7.0f, field.top + 1.0f, field.right - 7.0f, field.bottom - 1.0f},
+                   view.scale, brush.Get());
     }
     target->PopAxisAlignedClip();
 
     for (int page = 0; layout.Pages() && page < layout.pages; ++page) {
         brush->SetColor(D2D1::ColorF(theme.ink, page == layout.PageAt(view.scroll) ? 0.85f : 0.28f));
         const float radius = (std::min)(3.0f, layout.DotStride() * 0.35f);
-        target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(layout.DotX(page), layout.DotY()), radius, radius), brush.Get());
+        const float x = view.mirrored ? layout.width - layout.DotX(page) : layout.DotX(page);
+        target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, layout.DotY()), radius, radius), brush.Get());
     }
 
     if (layout.Scrolls()) {
         const float left = layout.width - kScrollbarWidth - 4.0f;
         const auto bar = [&](float top, float height, float opacity) {
             brush->SetColor(D2D1::ColorF(theme.ink, opacity));
-            Fill(target, {left, top, left + kScrollbarWidth, top + height}, kScrollbarWidth / 2, brush.Get());
+            Fill(target, flip({left, top, left + kScrollbarWidth, top + height}), kScrollbarWidth / 2, brush.Get());
         };
         bar(layout.gridTop, layout.GridHeight(), 0.08f);
         bar(layout.ThumbTop(view.scroll), layout.ThumbHeight(), 0.42f);
+    }
+
+    // What is being moved, under the pointer and over everything.
+    if (view.moving >= 0 && view.moving < static_cast<int>(items.size())) {
+        const float side = layout.icon * 1.15f;
+        const Box at = flip({view.dragX - side / 2, view.dragY - side / 2, view.dragX + side / 2, view.dragY + side / 2});
+        Icon(target, items[view.moving], at, view.scale, icons, wic, iconDirectory, brush.Get(), 0.92f);
     }
     return S_OK;
 }

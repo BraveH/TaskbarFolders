@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -36,6 +37,9 @@ public partial class MainWindow : Window
         this.store = store;
         this.config = config;
         InitializeComponent();
+        FlowDirection = Direction;
+        // A sign is not turned round with the rest: the one for what is further in points the way that is read.
+        Application.Current.Resources["Onward"] = Direction == FlowDirection.RightToLeft ? "\uE76B" : "\uE76C";
         // A laptop's screen can be smaller than the window likes to be: its title bar stays on it.
         var room = SystemParameters.WorkArea;
         MinWidth = Math.Min(MinWidth, room.Width);
@@ -51,13 +55,14 @@ public partial class MainWindow : Window
         {
             for (var tries = 0; !Save() && tries < 3; tries++) System.Threading.Thread.Sleep(300);
             if (dirty && !Unattended && MessageBox.Show(this,
-                    $"Your last changes could not be saved: {unsaved}\n\nClose anyway, and lose them?",
+                    T("Your last changes could not be saved: {0}\n\nClose anyway, and lose them?", unsaved),
                     "Taskbar Folders", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
                 e.Cancel = true;
                 return;
             }
             closing.Cancel();  // a download under way stops
+            fileWatcher?.Dispose();
             LeaveTaskbar();
             // Only now: a picture of something removed is wanted back if the removal is undone.
             Library.Tidy(store, config);
@@ -67,6 +72,7 @@ public partial class MainWindow : Window
             if (StartAt is { } place) GoTo(place);
             if (Unattended) return;
             WatchPins();
+            WatchFile();
             if (store.Recovered is { } recovered) new Notice("Your folders", recovered) { Owner = this }.ShowDialog();
             async Task Start()
             {
@@ -134,8 +140,8 @@ public partial class MainWindow : Window
             var first = unsaved == null;
             unsaved = trouble.Message;
             if (first)
-                ShowToast(written ? $"Saved, but a picture or shortcut could not be written: {unsaved} Trying again."
-                                  : $"Not saved yet: {unsaved} Trying again.");
+                ShowToast(written ? T("Saved, but a picture or shortcut could not be written: {0} Trying again.", unsaved)
+                                  : T("Not saved yet: {0} Trying again.", unsaved));
             saveTimer.Interval = Again;
             saveTimer.Start();
             return written;
@@ -148,6 +154,71 @@ public partial class MainWindow : Window
         }
         ScheduleSync();
         return true;
+    }
+
+    // ---- changes made in the panel ----------------------------------------------------------
+
+    FileSystemWatcher? fileWatcher;
+    readonly DispatcherTimer fileTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+
+    void WatchFile()
+    {
+        fileTimer.Tick += (_, _) =>
+        {
+            fileTimer.Stop();
+            ReadAgain();
+        };
+        if (!Directory.Exists(store.Directory)) return;
+        fileWatcher = new FileSystemWatcher(store.Directory, "config.json");
+        FileSystemEventHandler changed = (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            fileTimer.Stop();
+            fileTimer.Start();
+        });
+        fileWatcher.Changed += changed;
+        fileWatcher.Created += changed;
+        fileWatcher.Renamed += (sender, e) => changed(sender, e);
+        fileWatcher.EnableRaisingEvents = true;
+    }
+
+    // What was moved, renamed or removed in the panel is shown here too, and the pictures made of what is in
+    // the folders are drawn again. A change of one's own that is just being saved goes first.
+    public void ReadAgain()
+    {
+        if (dirty || !store.ChangedElsewhere()) return;
+        Config fresh;
+        try { fresh = store.Load(); }
+        catch (Exception e) when (e is InvalidDataException || Files.IsTrouble(e)) { return; }
+        var way = current == null ? new() : PathTo(current).Select(step => step.Name).ToList();
+        var root = current == null ? null : RootOf(current).Id;
+        var picked = Selected?.Name;
+        var open = config.Everything().Where(node => node.Expanded).Select(node => node.Name).ToHashSet();
+        var settings = settingsShown;
+        undoRemove = null;  // it would go back into a list that is no longer there
+        foreach (var folder in fresh.Folders) Library.Show(store, folder);
+        foreach (var node in fresh.Everything()) node.Expanded = open.Contains(node.Name);
+        config.Become(fresh);
+        var at = config.Folders.FirstOrDefault(folder => folder.Id == root) ?? config.Folders.FirstOrDefault();
+        foreach (var name in way.Skip(1))
+        {
+            if (at?.Items!.FirstOrDefault(node => node.IsFolder && node.Name == name) is not { } next) break;
+            at = next;
+        }
+        OpenFolder(at, at?.Items!.FirstOrDefault(node => node.Name == picked));
+        if (settings) ShowSettings();
+        Changed();
+    }
+
+    // In another language the window is another one: what it says is put in as it is made.
+    void SpeakAnew()
+    {
+        Save();
+        Words.Use(config.Settings.Language);
+        var window = new MainWindow(store, config) { Left = Left, Top = Top, Width = Width, Height = Height, WindowStartupLocation = WindowStartupLocation.Manual };
+        Application.Current.MainWindow = window;
+        window.Loaded += (_, _) => window.ShowSettings();
+        window.Show();
+        Close();
     }
 
     public Place? StartAt { get; init; }
@@ -207,8 +278,9 @@ public partial class MainWindow : Window
         watched = folder?.Items;
         if (watched != null) watched.CollectionChanged += ItemsChanged;
 
-        Items.ItemsSource = folder?.Items;
+        Items.ItemsSource = folder is { IsLive: true } ? null : folder?.Items;
         Items.SelectedItem = select;
+        AddButton.IsEnabled = folder is not { IsLive: true };
         if (folder != null)
         {
             SelectInTree(folder);
@@ -268,7 +340,7 @@ public partial class MainWindow : Window
             link.SetResourceReference(ForegroundProperty, "MutedBrush");
             link.Click += (_, _) => OpenFolder(step);
             Crumbs.Children.Add(link);
-            var chevron = new TextBlock { Text = "\uE76C", FontSize = 9, Style = (Style)FindResource("Glyph") };
+            var chevron = new TextBlock { Text = (string)Application.Current.Resources["Onward"], FontSize = 9, Style = (Style)FindResource("Glyph") };
             chevron.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             Crumbs.Children.Add(chevron);
         }
@@ -277,21 +349,28 @@ public partial class MainWindow : Window
     void UpdateCount()
     {
         if (current == null) return;
+        if (current.IsLive)
+        {
+            FolderCount.Text = T("Live: {0}", ShownPath(current.Live!));
+            return;
+        }
         int apps = current.Items!.Count(n => !n.IsFolder), folders = current.Items!.Count - apps;
         var parts = new List<string>();
-        if (apps > 0) parts.Add(apps == 1 ? "1 item" : $"{apps} items");
-        if (folders > 0) parts.Add(folders == 1 ? "1 folder" : $"{folders} folders");
-        FolderCount.Text = parts.Count > 0 ? string.Join(" · ", parts) : "Empty";
+        if (apps > 0) parts.Add(Count("{0} item|{0} items", apps));
+        if (folders > 0) parts.Add(Count("{0} folder|{0} folders", folders));
+        FolderCount.Text = parts.Count > 0 ? string.Join(" · ", parts) : T("Empty");
     }
 
     void UpdateEmpty()
     {
         var none = current == null;
-        Empty.Visibility = none || current!.Items!.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyTitle.Text = none ? "Make your first folder" : "Drag apps, files or folders here";
-        EmptyNote.Text = none
-            ? "Choose “New folder”, drop apps here, or import your App Group groups."
-            : "From File Explorer, the desktop or a browser, or use Add.";
+        var live = current is { IsLive: true };
+        Empty.Visibility = none || live || current!.Items!.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyGlyph.Text = live ? "\uE838" : "\uE896";
+        EmptyTitle.Text = none ? T("Make your first folder") : live ? T("This folder shows a directory") : T("Drag apps, files or folders here");
+        EmptyNote.Text = none ? T("Choose “New folder”, drop apps here, or import your App Group groups.")
+            : live ? T("What is in {0} is read each time the folder opens on the taskbar. Nothing of it is kept here.", ShownPath(current!.Live!))
+            : T("From File Explorer, the desktop or a browser, or use Add.");
     }
 
     void FolderName_TextChanged(object sender, TextChangedEventArgs e)
@@ -356,7 +435,7 @@ public partial class MainWindow : Window
     {
         if (settingsShown && current != null) OpenFolder(current);  // so that what is added is seen
         if (current != null) return current;
-        var folder = AddRootFolder("Apps");
+        var folder = AddRootFolder(T("Apps"));
         OpenFolder(folder);
         return folder;
     }
@@ -372,9 +451,24 @@ public partial class MainWindow : Window
         return folder;
     }
 
+    // A folder that shows a directory has nothing added to it: the directory decides.
+    bool Refuses(Node folder)
+    {
+        if (!folder.IsLive) return false;
+        ShowToast(T("“{0}” shows a directory, so nothing can be added to it here.", folder.Name));
+        return true;
+    }
+
+    static string ShownPath(string live) => live switch
+    {
+        "shell:Downloads" => T("Downloads"),
+        "shell:Screenshots" => T("Screenshots"),
+        _ => live,
+    };
+
     void Add(Node folder, IReadOnlyList<Node> nodes, int at = -1)
     {
-        if (nodes.Count == 0) return;
+        if (nodes.Count == 0 || Refuses(folder)) return;
         foreach (var node in nodes)
         {
             if (at < 0 || at > folder.Items!.Count) folder.Items!.Add(node);
@@ -389,7 +483,7 @@ public partial class MainWindow : Window
 
     void NewFolder_Click(object sender, RoutedEventArgs e)
     {
-        OpenFolder(AddRootFolder("New folder"));
+        OpenFolder(AddRootFolder(T("New folder")));
         FolderName.Focus();
         FolderName.SelectAll();
     }
@@ -404,7 +498,7 @@ public partial class MainWindow : Window
         var node = Target;
         UndoMenu.IsEnabled = undoRemove != null;
         RemoveMenu.IsEnabled = node != null;
-        RemoveMenu.Header = node == null ? "Remove" : $"Remove {(node.IsFolder ? "folder " : "")}“{node.Name.Replace("_", "__")}”";
+        RemoveMenu.Header = node == null ? T("Remove") : T(node.IsFolder ? "Remove folder “{0}”" : "Remove “{0}”", node.Name.Replace("_", "__"));
         var list = node == null ? null : HolderOf(node).list;
         EarlierMenu.IsEnabled = node != null && list!.IndexOf(node) > 0;
         LaterMenu.IsEnabled = node != null && list!.IndexOf(node) < list.Count - 1;
@@ -471,15 +565,15 @@ public partial class MainWindow : Window
     }
 
     void About_Click(object sender, RoutedEventArgs e) => new Notice("About",
-        $"Taskbar Folders {Updates.Current}\n\nFolders on the Windows 11 taskbar open a panel of their contents, " +
-        "and folders can hold folders.") { Owner = this }.ShowDialog();
+        $"Taskbar Folders {Updates.Current}\n\n" + T("Folders on the Windows 11 taskbar open a panel of their contents, and folders can hold folders."))
+        { Owner = this }.ShowDialog();
 
     void Add_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = AddButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
         void Entry(string id, string glyph, string label, Action chosen)
         {
-            var item = new MenuItem { Header = label, Icon = new TextBlock { Text = glyph, Style = (Style)FindResource("Glyph") } };
+            var item = new MenuItem { Header = T(label), Icon = new TextBlock { Text = glyph, Style = (Style)FindResource("Glyph") } };
             System.Windows.Automation.AutomationProperties.SetAutomationId(item, id);
             item.Click += (_, _) => chosen();
             menu.Items.Add(item);
@@ -490,13 +584,41 @@ public partial class MainWindow : Window
         Entry("AddAddressButton", "\uE774", "Web address…", AddAddress);
         menu.Items.Add(new Separator());
         Entry("AddSubfolderButton", "\uE8F4", "New subfolder", AddSubfolder);
+        Entry("AddDownloadsButton", "\uE896", "Downloads, live", () => AddLive("shell:Downloads", onTaskbar: false));
+        Entry("AddScreenshotsButton", "\uE722", "Screenshots, live", () => AddLive("shell:Screenshots", onTaskbar: false));
+        Entry("AddLiveButton", "\uE838", "Another directory, live…", () => AddLive(null, onTaskbar: false));
         menu.IsOpen = true;
     }
+
+    // A folder of what is in a directory: inside the one shown, or on the taskbar.
+    void AddLive(string? live, bool onTaskbar)
+    {
+        if (live == null)
+        {
+            var dialog = new OpenFolderDialog();
+            if (dialog.ShowDialog(this) != true) return;
+            live = dialog.FolderName;
+        }
+        var name = live.StartsWith("shell:") ? ShownPath(live) : Path.GetFileName(live.TrimEnd('\\')) is { Length: > 0 } last ? last : live;
+        var owner = onTaskbar ? null : RequireFolder();
+        if (owner != null && Refuses(owner)) return;
+        var folder = owner == null ? AddRootFolder(name) : Node.NewFolder(AppGroupImport.Unique(name, owner.Items!));
+        folder.Live = live;
+        Library.Show(store, folder);
+        Changed();
+        if (owner == null) OpenFolder(folder);
+        else Add(owner, new[] { folder });
+    }
+
+    void NewLive_Click(object sender, RoutedEventArgs e) => AddLive(null, onTaskbar: true);
+    void NewDownloads_Click(object sender, RoutedEventArgs e) => AddLive("shell:Downloads", onTaskbar: true);
+    void NewScreenshots_Click(object sender, RoutedEventArgs e) => AddLive("shell:Screenshots", onTaskbar: true);
 
     void AddSubfolder()
     {
         var owner = RequireFolder();
-        var folder = Node.NewFolder(AppGroupImport.Unique("New folder", owner.Items!));
+        if (Refuses(owner)) return;
+        var folder = Node.NewFolder(AppGroupImport.Unique(T("New folder"), owner.Items!));
         Library.Show(store, folder);
         Add(owner, new[] { folder });
     }
@@ -507,7 +629,7 @@ public partial class MainWindow : Window
         {
             Multiselect = true,
             DereferenceLinks = false,  // a shortcut keeps its arguments and identity
-            Filter = "Programs and shortcuts|*.exe;*.lnk;*.url;*.bat;*.cmd|All files|*.*",
+            Filter = T("Programs and shortcuts") + "|*.exe;*.lnk;*.url;*.bat;*.cmd|" + T("All files") + "|*.*",
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -531,7 +653,7 @@ public partial class MainWindow : Window
     void AddAddress()
     {
         var prompt = new Prompt("Add a web address", "Address", "https://",
-            typed => Library.AddressFrom(typed) == null ? "That is not a web address. One looks like https://example.com." : null) { Owner = this };
+            typed => Library.AddressFrom(typed) == null ? T("That is not a web address. One looks like https://example.com.") : null) { Owner = this };
         if (prompt.ShowDialog() != true || Library.AddressFrom(prompt.Value) is not { } address) return;
         var host = new Uri(address).Host;
         Add(RequireFolder(), new[] { Library.FromThing(store, new Incoming.Thing(address, host.Length > 0 ? host : address)) });
@@ -542,7 +664,7 @@ public partial class MainWindow : Window
         var groups = AppGroupImport.Read();
         if (groups.Count == 0)
         {
-            new Notice("Import", "No App Group groups were found in " + AppGroupImport.DataFile) { Owner = this }.ShowDialog();
+            new Notice(T("Import"), T("No App Group groups were found in {0}", AppGroupImport.DataFile)) { Owner = this }.ShowDialog();
             return;
         }
         var dialog = new ImportDialog(groups, config.Folders) { Owner = this };
@@ -561,10 +683,10 @@ public partial class MainWindow : Window
         Changed();
         Save();
         OpenFolder(parent ?? (config.Folders.Count > before ? config.Folders[before] : current));
-        var summary = $"Imported {dialog.Chosen.Count} group(s).";
-        if (parent == null) summary += " Each new folder is added to the taskbar; switch off those you do not want there.";
+        var summary = Count("Imported {0} group.|Imported {0} groups.", dialog.Chosen.Count);
+        if (parent == null) summary += " " + T("Each new folder is added to the taskbar; switch off those you do not want there.");
         if (notes.Count > 0) summary += "\n\n" + string.Join("\n", notes);
-        new Notice("Import", summary) { Owner = this }.ShowDialog();
+        new Notice(T("Import"), summary) { Owner = this }.ShowDialog();
     }
 
     // ---- moving and removing --------------------------------------------------------------
@@ -594,8 +716,8 @@ public partial class MainWindow : Window
         Changed();
         if (shown) OpenFolder(owner ?? config.Folders.FirstOrDefault());
         else ShowInspector();
-        var said = $"Removed “{node.Name}”" + (inside > 0 ? $" and the {inside} item(s) in it" : "") + ".";
-        if (pinned) said += " It comes off the taskbar too.";
+        var said = inside > 0 ? Count("Removed “{1}” and the {0} item in it.|Removed “{1}” and the {0} items in it.", inside, node.Name) : T("Removed “{0}”.", node.Name);
+        if (pinned) said += " " + T("It comes off the taskbar too.");
         undoRemove = () =>
         {
             list.Insert(Math.Min(at, list.Count), node);
@@ -608,9 +730,9 @@ public partial class MainWindow : Window
 
     void ShowToast(string text, string? action = null, Action? clicked = null)
     {
-        ToastText.Text = text;
+        ToastText.Text = T(text);
         toastAction = clicked;
-        ToastButton.Content = action;
+        ToastButton.Content = action == null ? null : T(action);
         ToastButton.Visibility = action == null ? Visibility.Collapsed : Visibility.Visible;
         Toast.Visibility = Visibility.Visible;
         toastTimer.Stop();
@@ -641,11 +763,11 @@ public partial class MainWindow : Window
         if (!root) return;
         var shown = Shown(current!);
         PinGlyph.Text = shown ? "\uE73E" : "\uE718";
-        PinLabel.Text = shown ? "On taskbar" : "Show on taskbar";
+        PinLabel.Text = shown ? T("On taskbar") : T("Show on taskbar");
         System.Windows.Automation.AutomationProperties.SetName(PinButton, PinLabel.Text);  // also when only its sign shows
         PinButton.ToolTip = shown
-            ? "Click to take it off the taskbar. The folder is kept here."
-            : "Pins this folder to the taskbar.";
+            ? T("Click to take it off the taskbar. The folder is kept here.")
+            : T("Pins this folder to the taskbar.");
     }
 
     // In a narrow window the button keeps its sign and gives its words' room to the folder's name.
@@ -707,17 +829,17 @@ public partial class MainWindow : Window
         }
         updating = true;
         failedUpdate = null;
-        updateStatus = $"Downloading version {found.Version}…";
+        updateStatus = T("Downloading version {0}…", found.Version);
         if (settingsShown) ShowSettings();  // its buttons off while this runs
         else ShowToast(updateStatus);
         try
         {
             var progress = new Progress<double?>(share =>
-                UpdateStatus($"Downloading version {found.Version}…{(share is { } s ? $" {s:P0}" : "")}"));
+                UpdateStatus(T("Downloading version {0}…", found.Version) + (share is { } s ? $" {s:P0}" : "")));
             var installer = await Updates.Download(store.Directory, found, progress, closing.Token);
-            if (!Save()) throw new Updates.Failed($"your folders could not be saved first ({unsaved})");
+            if (!Save()) throw new Updates.Failed(T("your folders could not be saved first ({0})", unsaved));
             Updates.Install(store, installer, found);
-            UpdateStatus($"Installing version {found.Version}. This window closes now and opens again when it is done.");
+            UpdateStatus(T("Installing version {0}. This window closes now and opens again when it is done.", found.Version));
             await Task.Delay(1500);  // long enough to read
             Close();
         }
@@ -727,7 +849,7 @@ public partial class MainWindow : Window
             updating = false;
             updateStatus = null;
             if (settingsShown) ShowSettings();
-            ShowToast($"Could not update: {failure.Message.TrimEnd('.')}.", "Release page", () => OpenPage(found.Page));
+            ShowToast(T("Could not update: {0}.", failure.Message.TrimEnd('.')), T("Release page"), () => OpenPage(found.Page));
         }
     }
 
@@ -784,18 +906,16 @@ public partial class MainWindow : Window
         // The loader's own words (src\loader): why it could not follow a Windows update.
         else if (said.Contains("x64 processor")) Fault("Folders need a PC with an Intel or AMD processor: they cannot work on Windows on Arm.", canRepair: false);
         else if (said.Contains("does not have this build's symbols"))
-            Fault("Windows was updated, and Microsoft has not yet published what folders need to follow it. They come back " +
-                  "at a later sign-in, once it has.", canRepair: true);
+            Fault(T("Windows was updated, and Microsoft has not yet published what folders need to follow it. They come back at a later sign-in, once it has."), canRepair: true);
         else if (said.Contains("symbol server could not be reached") || said.Contains("download did not finish"))
-            Fault("Windows was updated, and what folders need to follow it could not be fetched from Microsoft. It is being " +
-                  "tried again for a few minutes; check the internet connection.", canRepair: true);
+            Fault(T("Windows was updated, and what folders need to follow it could not be fetched from Microsoft. It is being tried again for a few minutes; check the internet connection."), canRepair: true);
         else Fault("Folders are not running in the taskbar.", canRepair: true);
     }
 
     void Fault(string? text, bool canRepair)
     {
         FaultCard.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
-        FaultText.Text = text ?? "";
+        FaultText.Text = T(text ?? "");
         RepairButton.Visibility = canRepair ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -843,7 +963,9 @@ public partial class MainWindow : Window
                     drawing.DrawRectangle(new VisualBrush(list), null, new Rect(at, new Size(list.ActualWidth, list.ActualHeight)));
                 picture.Render(over);
             }
-            ShellInterop.SavePng(picture, path);
+            // The window turns a right-to-left language's contents round, and only the contents were drawn.
+            BitmapSource seen = Direction == FlowDirection.RightToLeft ? new TransformedBitmap(picture, new ScaleTransform(-1, 1)) : picture;
+            ShellInterop.SavePng(seen, path);
             Application.Current.Shutdown();
         });
     }

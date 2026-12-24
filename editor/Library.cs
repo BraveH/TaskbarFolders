@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -18,7 +19,7 @@ public static class Library
     public static string? ProblemWith(Node node)
     {
         if (node.IsFolder) return null;
-        if (node.Target.Length == 0) return "no target";
+        if (node.Target.Length == 0) return T("has none");
         if (IsAppsFolder(node.Target) || IsAddress(node.Target)) return null;
         var path = Environment.ExpandEnvironmentVariables(node.Target);
         if (!Path.IsPathRooted(path)) return null;  // found on the search path
@@ -27,7 +28,7 @@ public static class Library
             LookLater(node, path);
             return null;
         }
-        return File.Exists(path) || Directory.Exists(path) ? null : "not found";
+        return File.Exists(path) || Directory.Exists(path) ? null : T("not found");
     }
 
     // On another computer, which can take a long time not to answer.
@@ -52,7 +53,7 @@ public static class Library
         bool found;
         try { found = await Task.Run(() => File.Exists(path) || Directory.Exists(path)); }
         finally { Looking.Release(); }
-        if (node.Target == target) node.Problem = found ? null : "cannot be reached now";
+        if (node.Target == target) node.Problem = found ? null : T("cannot be reached now");
     }
 
     // What was typed as a web address, made whole: "example.com" is one too. Null if it is none.

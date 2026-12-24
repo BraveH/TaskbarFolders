@@ -43,7 +43,7 @@ DWORD Setting(const wchar_t* name, DWORD otherwise) {
 
 bool operator==(const Theme& a, const Theme& b) {
     return a.body == b.body && a.edge == b.edge && a.ink == b.ink && a.accent == b.accent &&
-           a.onAccent == b.onAccent && a.mark == b.mark && a.rim == b.rim && a.line == b.line;
+           a.onAccent == b.onAccent && a.mark == b.mark && a.bar == b.bar && a.rim == b.rim && a.line == b.line;
 }
 
 Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette) {
@@ -52,6 +52,7 @@ Theme MakeTheme(bool light, bool accentOnTaskbar, const BYTE* palette) {
         theme.body = 0xF3F3F5;
         theme.ink = 0x121214;
         theme.mark = 0x7A7A82;
+        theme.bar = 0x72000000;
         theme.rim = 0xB0B0B8;
         theme.line = 0.10f;
     }
@@ -72,6 +73,7 @@ Theme ContrastTheme(DWORD window, DWORD text, DWORD highlight, DWORD onHighlight
     Theme theme;
     theme.body = rgb(window);
     theme.ink = theme.edge = theme.rim = theme.mark = rgb(text);
+    theme.bar = 0xFF000000 | theme.mark;
     theme.accent = rgb(highlight);
     theme.onAccent = rgb(onHighlight);
     theme.line = 1.0f;

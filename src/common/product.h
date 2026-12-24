@@ -38,6 +38,20 @@ struct PinRequest {
     wchar_t replaces[MAX_PATH];  // the pinned shortcut this takes the place of; empty for a new pin
 };
 
+// Where the folders' buttons are on the taskbars (open\spots.h): WM_COPYDATA to the panel window with this
+// id and as much of a Spots as there are.
+constexpr ULONG_PTR kSpots = 0x54424603;
+constexpr size_t kMostSpots = 64;
+struct Spot {
+    HWND bar;  // the taskbar it is on
+    RECT at;   // from that window's corner, in pixels
+    wchar_t appId[96];
+};
+struct Spots {
+    DWORD token, count;
+    Spot spots[1];
+};
+
 // The panel's timer that hides it once the closing animation is over. The leak test sends its
 // WM_TIMER at once rather than waiting.
 constexpr UINT_PTR kHideTimer = 2;
@@ -74,7 +88,15 @@ enum class Query : WPARAM {
     Pins,       // MAKELONG(pins made, requests turned down or failed) since the panel started
     Follow,     // the token the answers of this opening's --follow carry
     Follows,    // times --follow has been started since the panel started
-    Callout,    // MAKELONG(where the callout points, from the bubble's left edge; the bubble's width), pixels
+    Callout,    // MAKELONG(where the callout points, from the bubble's corner; the bubble's size that way), pixels
+    Kind,       // 0 a folder, 1 what a search found, 2 the question before everything is opened
+    Part,       // MAKELONG(x, y) of button lParam (shell\draw.h, Part), client pixels; -1 if there is none
+    Renaming,   // the item being renamed, or -1
+    Lifted,     // the item being moved, or -1
+    Running,    // 1 if item lParam has the bar of an open program
+    Look,       // the token TbfOpen.exe answers with for a live folder
+    Marks,      // MAKELONG(bars on the taskbar, the token TbfOpen.exe answers with for where the buttons are)
+    Readers,    // objects handed to screen readers and not given back yet
 };
 
 }  // namespace tbf

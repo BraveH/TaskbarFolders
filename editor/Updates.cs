@@ -24,6 +24,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -45,7 +46,7 @@ public static partial class Updates
     }
 
     // Why an update did not go ahead, in words for the window.
-    public sealed class Failed(string message) : Exception(message);
+    public sealed class Failed(string message) : Exception(T(message));
 
     sealed record Remembered(string? ETag, string? Tag, string? Sha256 = null);
 
@@ -162,7 +163,7 @@ public static partial class Updates
 
     public static string Describe(Result result) => result.Kind switch
     {
-        Kind.Newer => $"Version {result.Version} is available.",
+        Kind.Newer => T("Version {0} is available.", result.Version),
         Kind.UpToDate => "This is the latest version.",
         Kind.NothingPublished => "No release has been published yet.",
         _ => "Could not reach GitHub to check. Try again later.",
@@ -226,8 +227,8 @@ public static partial class Updates
 
             using (var response = await client.GetAsync(ReleaseFile(tag, name), HttpCompletionOption.ResponseHeadersRead, cancel))
             {
-                if (response.StatusCode == HttpStatusCode.NotFound) throw new Failed($"the release has no {name}");
-                if (!response.IsSuccessStatusCode) throw new Failed($"GitHub answered {(int)response.StatusCode} for the installer");
+                if (response.StatusCode == HttpStatusCode.NotFound) throw new Failed(T("the release has no {0}", name));
+                if (!response.IsSuccessStatusCode) throw new Failed(T("GitHub answered {0} for the installer", (int)response.StatusCode));
                 var size = response.Content.Headers.ContentLength;
                 if (size > Largest) throw new Failed("the installer is far larger than it should be");
                 await using var from = await response.Content.ReadAsStreamAsync(cancel);
@@ -256,7 +257,7 @@ public static partial class Updates
         {
             throw new Failed(e is HttpRequestException or TaskCanceledException
                 ? "could not download it from GitHub. Try again later"
-                : $"could not write the download ({e.Message})");
+                : T("could not write the download ({0})", e.Message));
         }
         finally
         {
@@ -283,7 +284,7 @@ public static partial class Updates
         using var response = await client.GetAsync(ReleaseFile(tag, "SHA256SUMS.txt"), cancel);
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new Failed("the release publishes no checksum for its installer, so it cannot be checked");
-        if (!response.IsSuccessStatusCode) throw new Failed($"GitHub answered {(int)response.StatusCode} for the release's checksums");
+        if (!response.IsSuccessStatusCode) throw new Failed(T("GitHub answered {0} for the release's checksums", (int)response.StatusCode));
         var text = await response.Content.ReadAsStringAsync(cancel);
         foreach (var line in text.Split('\n'))
         {
@@ -359,7 +360,7 @@ public static partial class Updates
         catch (System.ComponentModel.Win32Exception e)
         {
             File.Delete(Marker(store.Directory));
-            throw new Failed($"Windows did not start the installer ({e.Message})");
+            throw new Failed(T("Windows did not start the installer ({0})", e.Message));
         }
     }
 
@@ -383,9 +384,9 @@ public static partial class Updates
             // Done with: the installer and its log.
             foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(marker)!, "TaskbarFolders-*.msi*")) TryDelete(file);
             TryDelete(log);
-            return new(true, $"Updated to version {Current.ToString(3)}.", null);
+            return new(true, T("Updated to version {0}.", Current.ToString(3)), null);
         }
-        return new(false, $"Version {pending.To} did not install, and {Current.ToString(3)} is still in place.",
+        return new(false, T("Version {0} did not install, and {1} is still in place.", pending.To, Current.ToString(3)),
                    File.Exists(log) ? log : null);
     }
 
@@ -422,7 +423,7 @@ public static partial class Updates
                 var said = Property(database, "ProductVersion");
                 if (said == null || !System.Version.TryParse(said, out var its) ||
                     new Version(its.Major, its.Minor, Math.Max(0, its.Build)) != version)
-                    throw new Failed($"the installer is for version {said}, not {version}");
+                    throw new Failed(T("the installer is for version {0}, not {1}", said, version));
             }
             finally { MsiCloseHandle(database); }
         }

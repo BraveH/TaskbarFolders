@@ -305,6 +305,30 @@ std::vector<HWND> WindowsOf(const Identity& identity, const std::vector<Window>&
     return found;
 }
 
+size_t Buttons() {
+    std::vector<HWND> handles;
+    EnumWindows(Collect, reinterpret_cast<LPARAM>(&handles));
+    size_t all = handles.size();  // in whatever order: which is in front makes no difference
+    for (const HWND handle : handles) all += reinterpret_cast<size_t>(handle) * 2654435761u;
+    return all;
+}
+
+Running::Running(const std::vector<Window>& windows) {
+    for (const Window& window : windows) {
+        if (!window.appId.empty()) appIds_.insert(window.appId);
+        if (window.exe.empty()) continue;
+        programs_.insert(window.exe);
+        if (window.appId.empty() || Derived(window.appId)) plain_.insert(window.exe);
+    }
+}
+
+bool Running::Has(const Identity& identity) const {
+    if (!identity.appId.empty() && appIds_.count(identity.appId)) return true;
+    if (identity.exe.empty()) return false;
+    const bool any = identity.appId.empty() || Derived(identity.appId);
+    return (any ? programs_ : plain_).count(identity.exe) != 0;
+}
+
 bool Targets::Load(const std::wstring& dataDirectory) {
     const std::wstring path = dataDirectory + L"\\" + run::kTargetsFile;
     WIN32_FILE_ATTRIBUTE_DATA about = {};

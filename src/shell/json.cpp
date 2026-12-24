@@ -168,4 +168,104 @@ bool Parse(const char* utf8, size_t length, Value& out, std::wstring* error) {
     return false;
 }
 
+namespace {
+
+Value& Member(Value& object, const wchar_t* key) {
+    if (Value* const there = object.Get(key)) return *there;
+    object.members.emplace_back(key, Value());
+    return object.members.back().second;
+}
+
+void Quote(std::string& out, const std::wstring& text) {
+    std::wstring escaped;
+    for (const wchar_t c : text) {
+        if (c == L'"' || c == L'\\') {
+            escaped += L'\\';
+            escaped += c;
+        } else if (c < 0x20) {
+            wchar_t code[8];
+            swprintf_s(code, L"\\u%04x", static_cast<unsigned>(c));
+            escaped += code;
+        } else {
+            escaped += c;
+        }
+    }
+    const int from = static_cast<int>(escaped.size());
+    const int length = WideCharToMultiByte(CP_UTF8, 0, escaped.data(), from, nullptr, 0, nullptr, nullptr);
+    std::string bytes(length, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, escaped.data(), from, bytes.data(), length, nullptr, nullptr);
+    out += '"' + bytes + '"';
+}
+
+void WriteTo(std::string& out, const Value& value, int level) {
+    const auto line = [&out](int depth) {
+        out += "\r\n";
+        out.append(2 * depth, ' ');
+    };
+    switch (value.type) {
+        case Type::Null: out += "null"; return;
+        case Type::Bool: out += value.boolean ? "true" : "false"; return;
+        case Type::String: Quote(out, value.text); return;
+        case Type::Number: {
+            char number[40];
+            if (value.number > -1e15 && value.number < 1e15 && value.number == static_cast<double>(static_cast<long long>(value.number)))
+                sprintf_s(number, "%lld", static_cast<long long>(value.number));
+            else
+                sprintf_s(number, "%.17g", value.number);
+            out += number;
+            return;
+        }
+        case Type::Array:
+            out += '[';
+            for (size_t i = 0; i < value.items.size(); ++i) {
+                if (i) out += ',';
+                line(level + 1);
+                WriteTo(out, value.items[i], level + 1);
+            }
+            if (!value.items.empty()) line(level);
+            out += ']';
+            return;
+        case Type::Object:
+            out += '{';
+            for (size_t i = 0; i < value.members.size(); ++i) {
+                if (i) out += ',';
+                line(level + 1);
+                Quote(out, value.members[i].first);
+                out += ": ";
+                WriteTo(out, value.members[i].second, level + 1);
+            }
+            if (!value.members.empty()) line(level);
+            out += '}';
+            return;
+    }
+}
+
+}  // namespace
+
+void Value::Set(const wchar_t* key, const std::wstring& to) {
+    Value& member = Member(*this, key);
+    member = Value();
+    member.type = Type::String;
+    member.text = to;
+}
+
+void Value::Set(const wchar_t* key, bool to) {
+    Value& member = Member(*this, key);
+    member = Value();
+    member.type = Type::Bool;
+    member.boolean = to;
+}
+
+const std::wstring& Value::Text(const wchar_t* key) const {
+    static const std::wstring none;
+    const Value* const member = Get(key);
+    return member && member->type == Type::String ? member->text : none;
+}
+
+std::string Write(const Value& value) {
+    std::string out;
+    WriteTo(out, value, 0);
+    return out;
+}
+
 }  // namespace tbf::json

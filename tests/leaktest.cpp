@@ -24,6 +24,7 @@
 #include <propkey.h>
 #include <propvarutil.h>
 #include <shellapi.h>
+#include <shellscalingapi.h>
 #include <shobjidl.h>
 #include <windowsx.h>
 #include <winternl.h>
@@ -36,9 +37,12 @@
 #include <imm.h>
 #include <psapi.h>
 #include <tlhelp32.h>
+#include <oleacc.h>
+#include <uiautomation.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
@@ -71,6 +75,10 @@ struct Options {
     bool pages;    // turn the pages of a paged folder every way there is
     bool pins;     // ask for folders to be pinned, as the editor does
     bool follow;   // say that the pin's button has moved, as TbfOpen.exe does while a folder is shown
+    bool work;     // search, ask before opening everything, rename, move, remove and put back
+    bool files;    // a live folder, with other files in it every time
+    bool marks;    // the bars under the folders' buttons on the taskbar
+    bool reader;   // another program reads the panel all the while, as Narrator does
 };
 
 struct Snapshot {
@@ -315,6 +323,8 @@ void ListBlocks() {
 }
 
 DWORD g_markedSizes[kMaxBlocks];  // sorted
+long g_oneSize;                   // how many more blocks there are of the size that grew the most, and which size
+DWORD g_oneSizeBytes;
 
 // Remembers the blocks without allocating, so that marking does not change what is measured.
 void MarkBlocks() {
@@ -337,6 +347,8 @@ struct Arrival {
     int opening;
     DWORD thread;  // that loaded it
     bool front;    // a window of ours was in front just then
+    void* callers[40];
+    USHORT callerCount;
     wchar_t name[64];
 };
 DWORD g_panelThread;
@@ -380,6 +392,7 @@ void CALLBACK OnModule(ULONG reason, const void* data, void*) {
     DWORD front = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &front);
     g_arrivals[at].front = front == GetCurrentProcessId();
+    g_arrivals[at].callerCount = RtlCaptureStackBackTrace(1, ARRAYSIZE(g_arrivals[at].callers), g_arrivals[at].callers, nullptr);
     wcsncpy_s(g_arrivals[at].name, module->baseName->Buffer,
               (std::min<size_t>)(module->baseName->Length / sizeof(wchar_t), ARRAYSIZE(g_arrivals[at].name) - 1));
 }
@@ -416,6 +429,22 @@ void PrintArrivals(const std::map<HWND, std::wstring>& before, int warmUp) {
                                                           : L"another",
                 g_arrivals[i].front ? L"our window in front" : L"nothing of ours in front", g_arrivals[i].name);
     RememberModules();
+    // Who asked for them, as modules: what a program from elsewhere does on our thread is told by this alone.
+    for (long i = 0; i < count; ++i) {
+        if (g_arrivals[i].thread != g_panelThread) continue;
+        wprintf(L"  %s came by way of:", g_arrivals[i].name);
+        std::wstring last;
+        for (USHORT c = 0; c < g_arrivals[i].callerCount; ++c) {
+            const auto address = reinterpret_cast<ULONG_PTR>(g_arrivals[i].callers[c]);
+            auto after = g_modules.upper_bound(address);
+            const bool known = after != g_modules.begin() && address < std::prev(after)->second.first;
+            const std::wstring name = known ? std::prev(after)->second.second : L"?";
+            if (name == last && name != L"TbfShell.dll") continue;
+            wprintf(L" %s+0x%llX", name.c_str(), known ? static_cast<unsigned long long>(address - std::prev(after)->first) : 0ull);
+            last = name;
+        }
+        wprintf(L"\n");
+    }
     for (const auto& [window, what] : OwnWindows())
         if (!before.count(window)) wprintf(L"  window made since the fifth opening: %s\n", what.c_str());
 }
@@ -472,6 +501,17 @@ void PrintNewBlocks(long atLeast) {
         const auto marked = std::equal_range(g_markedSizes, g_markedSizes + g_markedCount, size);
         entry.first -= static_cast<long>(marked.second - marked.first);
     }
+    // What is left behind at every opening is of the same size every time, while what Windows puts by for later is
+    // of all sizes. So the size that grew the most tells a leak from noise with far fewer openings than the total does.
+    g_oneSize = 0;
+    for (const auto& [size, entry] : bySize)
+        if (entry.first > g_oneSize) g_oneSize = entry.first, g_oneSizeBytes = size;
+    std::vector<std::pair<long, DWORD>> most;
+    for (const auto& [size, entry] : bySize) most.push_back({-entry.first, size});
+    std::sort(most.begin(), most.end());
+    wprintf(L"    grew most:");
+    for (size_t i = 0; i < most.size() && i < 6; ++i) wprintf(L" %+ld of %lu bytes,", -most[i].first, most[i].second);
+    wprintf(L"\n");
     for (const auto& [size, entry] : bySize) {
         if (entry.first < atLeast || !entry.second) continue;
         BYTE bytes[96] = {};
@@ -794,7 +834,7 @@ struct Floor {
 // `privateByMedian`: compare the halves' median private memory, not their lowest. A load now and then
 // reads about 6 MB low for one sample (a large block handed back to Windows and taken again): one
 // such reading in the first half failed a flat run, and one in the second would hide real growth.
-bool Judge(const Floor& first, const Floor& second, long operations, long ownBlocks, long afterUnload,
+bool Judge(const Floor& first, const Floor& second, long operations, long sinceMarked, long ownBlocks, long afterUnload,
            bool privateByMedian = false) {
     const double privateGrowth = privateByMedian ? second.MedianPrivate() - first.MedianPrivate()
                                                  : second.low.privateMb - first.low.privateMb;
@@ -808,6 +848,7 @@ bool Judge(const Floor& first, const Floor& second, long operations, long ownBlo
     std::vector<Check> checks = {
         // One block leaked per operation would be `operations` blocks: far above this.
         {L"heap blocks", static_cast<double>(b.heapBlocks - a.heapBlocks), 200 + 0.02 * operations},
+        {L"blocks of one size", static_cast<double>(g_oneSize), static_cast<double>((std::max)(25L, sinceMarked / 4))},
         {L"heap MB", b.heapMb - a.heapMb, 1.0},
         {L"private MB", privateGrowth, 3.0},
         {L"GPU MB", b.gpuMb - a.gpuMb, 2.0},
@@ -864,7 +905,7 @@ bool Load(const wchar_t* path, Panel& panel) {
         return false;
     }
     // Other tests may be running beside this one: allow for a busy machine.
-    for (const ULONGLONG since = GetTickCount64(); !panel.ready() && GetTickCount64() - since < 30000;) Sleep(2);
+    for (int i = 0; i < 15000 && !panel.ready(); ++i) Sleep(2);  // counted like Comes, for the same reason
     if (!panel.ready()) {
         wprintf(L"  the panel was not ready after 30 s\n");
         return false;
@@ -929,14 +970,34 @@ void Toggle(HWND window, bool wantOpen, const wchar_t* appId = kFolderAppId, LON
     Expect(false, wantOpen ? L"open" : L"close");
 }
 
+// Whether it is signalled before so many seconds of our own running are over. run-leaktests.ps1 pauses this process
+// while the computer is crowded, and that time does not count.
+bool Comes(HANDLE what, int seconds) {
+    for (int i = 0; i < seconds * 20; ++i)
+        if (WaitForSingleObject(what, 50) == WAIT_OBJECT_0) return true;
+    return false;
+}
+
+// No key is held, as far as the panel's thread can tell. It hears of the real keyboard too, where anything can be down
+// while someone is at work here: with their Ctrl, Enter would open everything in a folder instead of stepping into it.
+void ReleaseKeys(HWND window) {
+    const DWORD thread = GetWindowThreadProcessId(window, nullptr);
+    BYTE keys[256] = {};
+    AttachThreadInput(GetCurrentThreadId(), thread, TRUE);
+    SetKeyboardState(keys);
+    AttachThreadInput(GetCurrentThreadId(), thread, FALSE);
+}
+
 void Click(HWND window, LRESULT at) {
     if (at == -1) return Expect(false, L"nothing to click there");
+    ReleaseKeys(window);
     SendMessageW(window, WM_MOUSEMOVE, 0, at);
     SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, at);
     SendMessageW(window, WM_LBUTTONUP, 0, at);
 }
 
 void Key(HWND window, WPARAM key) {
+    ReleaseKeys(window);
     SendMessageW(window, WM_KEYDOWN, key, 0);
 }
 
@@ -988,6 +1049,7 @@ void Navigate(HWND window, int cycle) {
     ExpectMotion(window, asked, L"a step into a folder moves unless animations are off");
     Click(window, Ask(window, tbf::Query::Cell, 0));  // into "Deeper"
     Expect(Ask(window, tbf::Query::Depth) == 2, L"step into a folder inside it");
+    ReleaseKeys(window);
     SendMessageW(window, WM_RBUTTONUP, 0, Ask(window, tbf::Query::Cell, 0));  // builds the menu
     asked = GetTickCount64();
     Click(window, Ask(window, tbf::Query::Back));
@@ -998,11 +1060,14 @@ void Navigate(HWND window, int cycle) {
 
     SendMessageW(window, WM_CHAR, L'z', 0);
     SendMessageW(window, WM_CHAR, L'e', 0);
-    Expect(Ask(window, tbf::Query::Selected) == 4, L"type the start of a name");
+    Expect(Ask(window, tbf::Query::Kind) == 1 && Ask(window, tbf::Query::Items) == 1 && Ask(window, tbf::Query::Selected) == 0,
+           L"type the start of a name");
     Key(window, VK_RETURN);
-    Expect(Ask(window, tbf::Query::Depth) == 1 && Ask(window, tbf::Query::Items) == 0, L"open the empty folder");
+    Expect(Ask(window, tbf::Query::Depth) == 2 && Ask(window, tbf::Query::Items) == 0, L"open the empty folder");
     Key(window, VK_ESCAPE);
-    Expect(Ask(window, tbf::Query::Depth) == 0 && Ask(window, tbf::Query::Open) == 1, L"Esc goes up first");
+    Expect(Ask(window, tbf::Query::Kind) == 1 && Ask(window, tbf::Query::Items) == 1, L"Esc goes back to what was found");
+    Key(window, VK_ESCAPE);
+    Expect(Ask(window, tbf::Query::Depth) == 0 && Ask(window, tbf::Query::Open) == 1, L"then to the folder");
     Key(window, VK_RIGHT);
     Key(window, VK_DOWN);
     Key(window, VK_TAB);
@@ -1022,7 +1087,7 @@ void OpenAndStart(HWND window, int cycle) {
         g_controlIndex = cycle & 1;
         SetEvent(g_controlWake);
     }
-    Expect(WaitForSingleObject(g_launched, 10000) == WAIT_OBJECT_0, L"the program was started");
+    Expect(Comes(g_launched, 20), L"the program was started");
 }
 
 // Explorer's side of an item's right-click list: asked for (a dry run, so none is shown), then told
@@ -1033,6 +1098,7 @@ bool RightClick(HWND window, int item, int cycle) {
     LRESULT token = 0;
     for (bool held = true; held && token <= 0;) {
         while (GetAsyncKeyState(VK_SHIFT) < 0) Sleep(20);
+        ReleaseKeys(window);
         SendMessageW(window, WM_RBUTTONUP, 0, Ask(window, tbf::Query::Cell, item));
         token = Ask(window, tbf::Query::List);
         held = GetAsyncKeyState(VK_SHIFT) < 0;
@@ -1060,10 +1126,10 @@ bool RightClick(HWND window, int item, int cycle) {
 // back. This runs what the timer would, now: the same code, without the wait.
 void HideNow(HWND window) {
     if (!window) return;
-    for (const ULONGLONG since = GetTickCount64(); IsWindowVisible(window);) {
+    for (int i = 0; IsWindowVisible(window); ++i) {
         SendMessageW(window, WM_TIMER, tbf::kHideTimer, 0);
         if (!IsWindowVisible(window)) return;
-        if (GetTickCount64() - since > 5000) return Expect(false, L"the panel hid");
+        if (i > 330) return Expect(false, L"the panel hid");
         Sleep(15);  // a mouse button is held, so it put itself off
     }
 }
@@ -1116,6 +1182,9 @@ void Wheel(HWND window, UINT message, int delta) {
 void OpenAndFlip(HWND window, int cycle) {
     Toggle(window, true, L"TaskbarFolders.Folder.paged");
     const auto page = [&] { return Ask(window, tbf::Query::Page); };
+    // In a language written right to left the pages go on to the left: the second item is left of the first.
+    const bool mirrored = GET_X_LPARAM(Ask(window, tbf::Query::Cell, 1)) < GET_X_LPARAM(Ask(window, tbf::Query::Cell, 0));
+    const int on = mirrored ? -1 : 1;
     Expect(Ask(window, tbf::Query::Pages) == 4 && page() == 0, L"four pages, starting on the first");
 
     const ULONGLONG turned = GetTickCount64();
@@ -1130,7 +1199,7 @@ void OpenAndFlip(HWND window, int cycle) {
     Expect(page() == 2, L"a dot goes to its page");
 
     const LRESULT from = Ask(window, tbf::Query::Cell, 17);
-    const LPARAM to = MAKELPARAM(GET_X_LPARAM(from) + 300, GET_Y_LPARAM(from));
+    const LPARAM to = MAKELPARAM(GET_X_LPARAM(from) + 300 * on, GET_Y_LPARAM(from));
     SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, from);
     SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, to);
     SendMessageW(window, WM_LBUTTONUP, 0, to);
@@ -1138,11 +1207,11 @@ void OpenAndFlip(HWND window, int cycle) {
     Expect(page() == 1 && Ask(window, tbf::Query::Open) == 1, L"dragging turns back a page and chooses nothing");
 
     // A swipe as a touchpad sends one: many small steps, and more dying away once the fingers leave.
-    for (int i = 0; i < 40; ++i) Wheel(window, WM_MOUSEHWHEEL, i < 20 ? 40 : (i < 30 ? 10 : 3));
+    for (int i = 0; i < 40; ++i) Wheel(window, WM_MOUSEHWHEEL, on * (i < 20 ? 40 : (i < 30 ? 10 : 3)));
     SendMessageW(window, WM_TIMER, tbf::kSnapTimer, 0);
     SlideOver(window);
     Expect(page() == 2, L"a sideways swipe turns one page, however long it goes on");
-    Wheel(window, WM_MOUSEHWHEEL, -WHEEL_DELTA);  // one notch of a tilting wheel
+    Wheel(window, WM_MOUSEHWHEEL, -WHEEL_DELTA * on);  // one notch of a tilting wheel
     SendMessageW(window, WM_TIMER, tbf::kSnapTimer, 0);
     SlideOver(window);
     Expect(page() == 1, L"a sideways notch turns a page");
@@ -1150,7 +1219,7 @@ void OpenAndFlip(HWND window, int cycle) {
     SlideOver(window);
 
     Key(window, VK_HOME);
-    for (int i = 0; i < 9; ++i) Key(window, VK_RIGHT);
+    for (int i = 0; i < 9; ++i) Key(window, mirrored ? VK_LEFT : VK_RIGHT);
     SlideOver(window);
     Expect(page() == 1, L"the arrows cross from one page to the next");
     Key(window, VK_NEXT);
@@ -1247,12 +1316,15 @@ void OpenAndFollow(HWND window, int cycle) {
     MONITORINFO monitor = {sizeof(monitor)};
     GetMonitorInfoW(MonitorFromPoint({GetSystemMetrics(SM_CXSCREEN) / 2, top}, MONITOR_DEFAULTTONEAREST), &monitor);
     const LONG anchorX = (monitor.rcMonitor.left + monitor.rcMonitor.right) / 2;
+    UINT dpiX = 96, dpiY = 96;
+    GetDpiForMonitor(MonitorFromPoint({anchorX, monitor.rcMonitor.bottom - 1}, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
+    const LONG middle = top + MulDiv(24, dpiY, 96);  // of a button 48 tall
     // Counted before opening: on a busy machine the panel's own timer can beat the one sent below.
     const LRESULT watchers = Ask(window, tbf::Query::Follows);
     Toggle(window, true, kFolderAppId, anchorX);
     const WPARAM token = static_cast<WPARAM>(Ask(window, tbf::Query::Follow));
     const auto say = [&](LONG x) {
-        return SendMessageW(window, tbf::run::kFollowMessage, token, MAKELPARAM(x, top));
+        return SendMessageW(window, tbf::run::kFollowMessage, token, MAKELPARAM(x, middle));
     };
     const auto callout = [&] { return static_cast<int>(LOWORD(Ask(window, tbf::Query::Callout))); };
     const auto width = [&] { return static_cast<int>(HIWORD(Ask(window, tbf::Query::Callout))); };
@@ -1300,8 +1372,342 @@ void OpenAndFollow(HWND window, int cycle) {
     Expect(say(anchorX) == 0, L"a report after closing is turned away");
 }
 
+// With the Ctrl key held, and no other.
+void WithControl(HWND window, WPARAM key) {
+    const DWORD thread = GetWindowThreadProcessId(window, nullptr);
+    BYTE keys[256] = {};
+    AttachThreadInput(GetCurrentThreadId(), thread, TRUE);
+    keys[VK_CONTROL] = 0x80;
+    SetKeyboardState(keys);
+    SendMessageW(window, WM_KEYDOWN, VK_CONTROL, 0);
+    SendMessageW(window, WM_KEYDOWN, key, 0);
+    keys[VK_CONTROL] = 0;
+    SetKeyboardState(keys);
+    SendMessageW(window, WM_KEYUP, VK_CONTROL, 0);
+    AttachThreadInput(GetCurrentThreadId(), thread, FALSE);
+}
+
+void Type(HWND window, const wchar_t* text) {
+    for (; *text; ++text) SendMessageW(window, WM_CHAR, *text, 0);
+}
+
+LPARAM Beside(LRESULT cell, int by) {
+    return MAKELPARAM(GET_X_LPARAM(cell) + by, GET_Y_LPARAM(cell));
+}
+
+// Everything that changes, finds or starts things from the panel. What is moved goes back and forth, what is
+// renamed has two names, and what is removed is put back, so that the folder stays as large as it was.
+void OpenAndWork(HWND window, int cycle) {
+    const auto depth = [&] { return Ask(window, tbf::Query::Depth); };
+    const auto kind = [&] { return Ask(window, tbf::Query::Kind); };
+    const auto part = [&](int which) { return Ask(window, tbf::Query::Part, which); };
+    constexpr int kSearch = 2, kAction = 3, kCheck = 4, kOpen = 5, kCancel = 6;  // shell\draw.h, Part
+    // A folder of eight, the fifth a folder: all of it is drawn anew some sixty times in an opening, and the
+    // rows that run beside this one wait for the same compositor.
+    constexpr wchar_t kEight[] = L"TaskbarFolders.Folder.eight";
+    constexpr int kInner = 4;
+    Toggle(window, true, kEight);
+
+    Type(window, L"mo");
+    const LRESULT found = Ask(window, tbf::Query::Items);
+    Expect(kind() == 1 && found > 10, L"typing finds things");
+    Type(window, L"tion");
+    Expect(Ask(window, tbf::Query::Items) > 0 && Ask(window, tbf::Query::Items) < found, L"more letters find fewer");
+    for (int i = 0; i < 4; ++i) SendMessageW(window, WM_CHAR, 8, 0);
+    Expect(Ask(window, tbf::Query::Items) == found, L"and taking them away finds the first again");
+    Key(window, VK_RIGHT);
+    Expect(Ask(window, tbf::Query::Selected) == 1, L"the arrows go through what was found");
+    Type(window, L"qqq");
+    Expect(kind() == 1 && Ask(window, tbf::Query::Items) == 0, L"or nothing is");
+    Key(window, VK_ESCAPE);
+    Expect(depth() == 0 && Ask(window, tbf::Query::Items) == 8, L"Esc ends the search");
+    Type(window, L"sub");
+    Key(window, VK_RETURN);
+    Expect(depth() == 2 && kind() == 0, L"into a folder that was found");
+    Key(window, VK_BACK);
+    SendMessageW(window, WM_CHAR, 8, 0);  // the letter that comes with the key
+    Expect(kind() == 1 && Ask(window, tbf::Query::Selected) == 0, L"Backspace goes back to what was found, and leaves it");
+    Key(window, VK_ESCAPE);
+    Click(window, part(kSearch));
+    Expect(kind() == 1 && Ask(window, tbf::Query::Items) == 0, L"the button starts one too");
+    SendMessageW(window, WM_CHAR, 8, 0);
+    Expect(depth() == 0, L"with nothing typed, Backspace ends it");
+
+    // Moving things over it would put them in, so what is moved stays clear of its middle.
+    SendMessageW(window, WM_MBUTTONUP, 0, Ask(window, tbf::Query::Cell, kInner));
+    Expect(kind() == 2, L"a question before everything is opened");
+    Click(window, part(kCheck));
+    Click(window, part(kCancel));
+    Expect(depth() == 0 && Ask(window, tbf::Query::Open) == 1, L"which can be turned down");
+
+    const LRESULT from = Ask(window, tbf::Query::Cell, cycle % 2 ? 7 : 5), to = Ask(window, tbf::Query::Cell, cycle % 2 ? 5 : 7);
+    const int side = cycle % 2 ? -40 : 40;
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON | MK_CONTROL, from);
+    for (int i = 1; i <= 4; ++i) SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(GET_X_LPARAM(from) + (GET_X_LPARAM(to) + side - GET_X_LPARAM(from)) * i / 4, GET_Y_LPARAM(from) + (GET_Y_LPARAM(to) - GET_Y_LPARAM(from)) * i / 4));
+    Expect(Ask(window, tbf::Query::Lifted) == (cycle % 2 ? 7 : 5), L"with Ctrl an item is moved");
+    SendMessageW(window, WM_LBUTTONUP, 0, Beside(to, side));
+    Expect(Ask(window, tbf::Query::Lifted) == -1 && Ask(window, tbf::Query::Selected) == (cycle % 2 ? 5 : 7), L"to where it is let go");
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON | MK_CONTROL, from);
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, Beside(from, 60));
+    Key(window, VK_ESCAPE);
+    Expect(Ask(window, tbf::Query::Lifted) == -1 && Ask(window, tbf::Query::Open) == 1, L"Esc leaves it where it was");
+    SendMessageW(window, WM_LBUTTONUP, 0, Beside(from, 60));
+    Expect(Ask(window, tbf::Query::Open) == 1, L"and letting go then opens nothing");
+
+    Key(window, VK_HOME);
+    WithControl(window, VK_RIGHT);
+    Expect(Ask(window, tbf::Query::Selected) == 1, L"with Ctrl the arrows move it");
+    WithControl(window, VK_LEFT);
+    Expect(Ask(window, tbf::Query::Selected) == 0, L"and back");
+    Key(window, VK_F2);
+    Expect(Ask(window, tbf::Query::Renaming) == 0, L"F2 renames");
+    Type(window, cycle % 2 ? L"An \x0627\x0633\x0645" : L"A name");
+    Key(window, VK_LEFT);
+    Key(window, VK_DELETE);
+    Key(window, VK_RETURN);
+    Expect(Ask(window, tbf::Query::Renaming) == -1 && Ask(window, tbf::Query::Items) == 8, L"Enter keeps the name");
+    Key(window, VK_F2);
+    Type(window, L"not this");
+    Key(window, VK_ESCAPE);
+    Expect(Ask(window, tbf::Query::Renaming) == -1 && Ask(window, tbf::Query::Open) == 1, L"Esc does not");
+    WithControl(window, VK_DELETE);
+    Expect(Ask(window, tbf::Query::Items) == 7 && part(kAction) != -1, L"removed, and it can be undone");
+    if (cycle % 3) Click(window, part(kAction));
+    else WithControl(window, 'Z');
+    Expect(Ask(window, tbf::Query::Items) == 8 && part(kAction) == -1, L"put back");
+    SendMessageW(window, WM_RBUTTONUP, MK_CONTROL, Ask(window, tbf::Query::Cell, 0));  // builds the menu
+
+    if (cycle % 2) {
+        SendMessageW(window, WM_MBUTTONUP, 0, Ask(window, tbf::Query::Cell, kInner));
+        SendMessageW(window, WM_KEYDOWN, VK_RETURN, 1 << 30);  // still held down from before
+        Expect(kind() == 2, L"a key held down does not answer");
+        if (cycle % 4 == 1) Click(window, part(kOpen));
+        else Key(window, VK_RETURN);
+        Expect(Ask(window, tbf::Query::Open) == 0, L"everything opened, and the panel closes");
+    } else {
+        Toggle(window, false, kEight);
+    }
+}
+
+// The list as TbfOpen.exe writes it (shell\live.h), for the folder make-testdata.ps1 calls "Files".
+void WriteFiles(const std::wstring& directory, int count, int from) {
+    std::wstring text = L"ok\t" + std::to_wstring(count + 12) + L"\tC:\\TbfTest\n";
+    for (int i = 0; i < count; ++i) {
+        const std::wstring name = L"File number " + std::to_wstring(from + i);
+        text += i == 1 ? L"d\tInside\tC:\\TbfTest\\Inside\tTue\t\n"
+                       : L"f\t" + name + L"\tC:\\TbfTest\\" + name + L".txt\t9:4" + std::to_wstring(i % 10) + L"\t" +
+                             (i % 3 ? L"..\\..\\icons\\test" + std::to_wstring(i % 12) + L".png" : L"") + L"\n";
+    }
+    const HANDLE file = CreateFileW((directory + L"\\list.tsv").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                                    CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    if (file == INVALID_HANDLE_VALUE) return Expect(false, L"write the list of files");
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr);
+    CloseHandle(file);
+}
+
+void OpenAndList(HWND window, int cycle) {
+    static std::wstring directory, inside;
+    if (directory.empty()) {  // make-testdata.ps1 leaves their names, which take working out
+        std::wifstream in((g_data + L"\\files.txt").c_str());
+        std::getline(in, directory);
+        std::getline(in, inside);
+        if (inside.empty()) return Expect(false, L"read where the lists go");
+    }
+    WriteFiles(directory, 8, cycle % 7);
+    WriteFiles(inside, 3, 0);
+    Toggle(window, true, L"TaskbarFolders.Folder.files");
+    Expect(Ask(window, tbf::Query::Items) == 9, L"what was there the last time is shown at once");
+    const LRESULT token = Ask(window, tbf::Query::Look);
+    WriteFiles(directory, 14, cycle % 5);
+    Expect(SendMessageW(window, tbf::run::kListMessage, token, 0) == 1 && Ask(window, tbf::Query::Items) == 15, L"then what is there now");
+    Expect(SendMessageW(window, tbf::run::kListMessage, token + 100, 0) == 0, L"an answer to something else is turned away");
+    Key(window, VK_RIGHT);
+    Key(window, VK_RIGHT);
+    Key(window, VK_RETURN);
+    const LRESULT deep = Ask(window, tbf::Query::Depth), here = Ask(window, tbf::Query::Items);
+    if (deep != 1 || here != 4) wprintf(L"  depth %lld, items %lld\n", static_cast<long long>(deep), static_cast<long long>(here));
+    Expect(deep == 1 && here == 4, L"into a directory");
+    WriteFiles(directory, 14, 3 + cycle % 5);
+    SendMessageW(window, tbf::run::kListMessage, token, 0);
+    Key(window, VK_BACK);
+    Expect(Ask(window, tbf::Query::Depth) == 0 && Ask(window, tbf::Query::Selected) == 1, L"back to it, though the files are others");
+    SendMessageW(window, WM_RBUTTONUP, MK_CONTROL, Ask(window, tbf::Query::Cell, 0));
+    WithControl(window, VK_DELETE);
+    Expect(Ask(window, tbf::Query::Items) == 15, L"files are not removed from here");
+    const LRESULT file = Ask(window, tbf::Query::Cell, 2);
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, file);
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, Beside(file, 30));  // dragged out, and let go of at once
+    SendMessageW(window, WM_LBUTTONUP, 0, Beside(file, 30));
+    Expect(Ask(window, tbf::Query::Open) == 1, L"a file dragged and let go of again opens nothing");
+    Click(window, file);
+    Expect(Ask(window, tbf::Query::Open) == 0, L"choosing a file closes the panel");
+}
+
+// The bars on the taskbar: windows of the test's own stand for an open program, a stand-in for the bar.
+void OpenAndMark(HWND window, int cycle) {
+    const HWND bar = FindWindowW(L"Shell_TrayWnd", nullptr);
+    HWND own = nullptr;
+    for (HWND at = nullptr; (at = FindWindowExW(nullptr, at, L"Shell_TrayWnd", nullptr)) != nullptr;) {
+        DWORD process = 0;
+        GetWindowThreadProcessId(at, &process);
+        if (process == GetCurrentProcessId()) own = at;
+    }
+    static_cast<void>(bar);
+    const auto spots = [&](int count, int by) {
+        BYTE bytes[sizeof(tbf::Spots) + 4 * sizeof(tbf::Spot)] = {};
+        auto* const say = reinterpret_cast<tbf::Spots*>(bytes);
+        say->token = HIWORD(Ask(window, tbf::Query::Marks));
+        say->count = count;
+        const wchar_t* const names[] = {L"TaskbarFolders.Folder.windows.0badc0de", L"TaskbarFolders.Folder.eight", L"TaskbarFolders.Folder.empty"};
+        for (int i = 0; i < count; ++i) {
+            say->spots[i].bar = own;
+            say->spots[i].at = {10 + by + i * 44, 0, 54 + by + i * 44, 48};
+            wcscpy_s(say->spots[i].appId, names[i]);
+        }
+        COPYDATASTRUCT data = {tbf::kSpots, static_cast<DWORD>(offsetof(tbf::Spots, spots) + count * sizeof(tbf::Spot)), bytes};
+        return SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
+    };
+    const auto shown = [&] { return LOWORD(Ask(window, tbf::Query::Marks)); };
+    const auto tick = [&] {
+        SendMessageW(window, WM_TIMER, 14, 0);  // Marks::kTimer
+    };
+    // The shell's notice that a window has come or gone, as the panel hears it.
+    static const UINT heard = RegisterWindowMessageW(L"SHELLHOOK");
+    SendMessageW(window, heard, cycle % 2 ? 1 : 2, 0);
+    Sleep(125);
+    tick();
+    Expect(spots(3, cycle % 9) == 1, L"where the buttons are");
+    Expect(shown() == 1, L"a bar under the folder with an open program, and no other");
+    for (int i = 0; i < 12; ++i) tick();
+    Expect(spots(0, 0) == 1 && shown() == 1, L"a taskbar that is away says nothing: the bar stays");
+    const bool other = cycle % 25 == 0;
+    if (other) Expect(spots(1, 400) == 1 && shown() == 1, L"moved a long way");
+    if (cycle % 3 == 0) {
+        BYTE lie[16] = {};
+        COPYDATASTRUCT data = {tbf::kSpots, sizeof(lie), lie};
+        *reinterpret_cast<DWORD*>(lie + 4) = 60;
+        Expect(SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)) == 0, L"a message that is too short is turned away");
+    }
+    if (cycle % 10 == 0) {
+        Toggle(window, true, L"TaskbarFolders.Folder.windows");
+        Expect(Ask(window, tbf::Query::Running, 0) == 1 && Ask(window, tbf::Query::Running, 2) == 0, L"the same in the panel");
+        Toggle(window, false, L"TaskbarFolders.Folder.windows");
+    }
+}
+
+// Programs that change how windows are clicked put a hook into every process and ask, on
+// the thread of the window that was clicked, what is at the pointer. That thread then reads its own window.
+UINT g_askOnThread;
+long g_askedOnThread, g_askedPanel;
+HANDLE g_askedEvent;
+
+LRESULT CALLBACK OnClickedThread(int code, WPARAM wParam, LPARAM lParam) {
+    const auto* const fetched = reinterpret_cast<const MSG*>(lParam);
+    if (code == HC_ACTION && wParam == PM_REMOVE && fetched->message == g_askOnThread) {
+        RECT at = {};
+        GetWindowRect(fetched->hwnd, &at);
+        ComPtr<IAccessible> found;
+        VARIANT child;
+        VariantInit(&child);
+        if (SUCCEEDED(AccessibleObjectFromPoint({(at.left + at.right) / 2, (at.top + at.bottom) / 2}, &found, &child)) && found) {
+            ++g_askedOnThread;
+            HWND whose = nullptr;
+            if (SUCCEEDED(WindowFromAccessibleObject(found.Get(), &whose)) && whose == fetched->hwnd) ++g_askedPanel;
+            VARIANT role;
+            VariantInit(&role);
+            found->get_accRole(child, &role);
+            VariantClear(&role);
+            BSTR name = nullptr;
+            found->get_accName(child, &name);
+            SysFreeString(name);
+            ComPtr<IDispatch> parent;
+            found->get_accParent(&parent);
+        }
+        VariantClear(&child);
+        SetEvent(g_askedEvent);
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+void AskOnClickedThread(HWND window) {
+    if (!g_askOnThread) g_askOnThread = RegisterWindowMessageW(L"TaskbarFolders.Test.AskOnThread");
+    if (!g_askedEvent) g_askedEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    const HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, OnClickedThread, nullptr, GetWindowThreadProcessId(window, nullptr));
+    PostMessageW(window, g_askOnThread, 0, 0);
+    Expect(Comes(g_askedEvent, 60), L"a question on the panel's own thread comes to an end");
+    if (hook) UnhookWindowsHookEx(hook);
+}
+
+// COM brings calls to a thread as messages for a window of its own there. Hooks of other programs see those too, and
+// when one is lost COM never sends another: all who read the panel would wait for ever. So readers must do without
+// them, and this counts them. With TBF_TEST_SWALLOW set it also loses one; not for every day, since a program of the
+// user's that happens to ask the test's window something would wait too.
+long g_swallowed, g_comMessages;
+bool g_swallowNow;
+
+LRESULT CALLBACK SwallowForCom(int code, WPARAM wParam, LPARAM lParam) {
+    auto* const fetched = reinterpret_cast<MSG*>(lParam);
+    wchar_t name[32] = L"";
+    if (code == HC_ACTION && wParam == PM_REMOVE && fetched->hwnd && GetClassNameW(fetched->hwnd, name, ARRAYSIZE(name)) &&
+        wcsncmp(name, L"OleMainThreadWnd", 16) == 0) {
+        ++g_comMessages;
+        if (g_swallowNow) {
+            g_swallowNow = false;
+            ++g_swallowed;
+            fetched->message = WM_NULL;
+        }
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+// Another program that reads the panel for as long as there is one, as a screen reader would.
+int ReadPanel(HWND window) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ComPtr<IUIAutomation> automation;
+    ComPtr<IUIAutomationTreeWalker> walker;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))) ||
+        FAILED(automation->get_ControlViewWalker(&walker)))
+        return -1;
+    long read = 0;
+    for (; IsWindow(window); Sleep(15)) {
+        ComPtr<IUIAutomationElement> whole, child, focused;
+        if (FAILED(automation->ElementFromHandle(window, &whole)) || !whole) continue;
+        if (FAILED(walker->GetFirstChildElement(whole.Get(), &child))) continue;
+        for (int i = 0; child && i < 30; ++i) {
+            BSTR name = nullptr;
+            RECT at = {};
+            if (SUCCEEDED(child->get_CurrentName(&name)) && name) ++read;
+            SysFreeString(name);
+            child->get_CurrentBoundingRectangle(&at);
+            ComPtr<IUIAutomationSelectionItemPattern> selection;
+            BOOL selected = FALSE;
+            if (SUCCEEDED(child->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&selection))) && selection)
+                selection->get_CurrentIsSelected(&selected);
+            ComPtr<IUIAutomationElement> next;
+            if (FAILED(walker->GetNextSiblingElement(child.Get(), &next))) break;
+            child = next;
+        }
+    }
+    return read;
+}
+
 void OpenAndClose(HWND window, const Options& options, int cycle) {
     if (!window) return;
+    if (options.work || options.files || options.marks) {
+        if (options.reader) {
+            static const HHOOK counting = SetWindowsHookExW(WH_GETMESSAGE, SwallowForCom, nullptr, GetWindowThreadProcessId(window, nullptr));
+            if (counting && cycle == 12) g_swallowNow = GetEnvironmentVariableW(L"TBF_TEST_SWALLOW", nullptr, 0) != 0;
+        }
+        if (options.reader && cycle % 3 == 1) {
+            Toggle(window, true);
+            AskOnClickedThread(window);
+            Toggle(window, false);
+        }
+        options.work ? OpenAndWork(window, cycle) : options.files ? OpenAndList(window, cycle) : OpenAndMark(window, cycle);
+        if (options.paced) HideNow(window);
+        return;
+    }
     if (options.pins) return AskForPins(window);
     if (options.follow) {
         OpenAndFollow(window, cycle);
@@ -1345,18 +1751,41 @@ Snapshot Settled() {
 int Cycles(const wchar_t* path, int cycles, const Options& options) {
     wprintf(L"Open and close x %d%s%s%s%s\n", cycles, options.paced ? L", paced" : L"",
             options.nav ? L", with navigation" : L"", options.launch ? L", starting a program each time" : L"",
-            options.pages ? L", turning pages" : options.follow ? L", following the button" : L"");
+            options.pages    ? L", turning pages"
+            : options.follow ? L", following the button"
+            : options.reader ? L", changing things while a screen reader reads"
+            : options.work   ? L", searching and changing things"
+            : options.files  ? L", with files"
+            : options.marks  ? L", with bars on the taskbar"
+                             : L"");
     const Snapshot unloaded = Take();
     Print(L"before loading", unloaded);
     Panel panel;
     long ownBlocks = 0;
     if (!Load(path, panel)) return wprintf(L"  could not load the panel\n"), 4;
+    PROCESS_INFORMATION readerProcess = {};
+    ULONGLONG readingSince = 0;
+    if (options.reader) {
+        wchar_t self[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+        std::wstring line = L"\"" + std::wstring(self) + L"\" --read " + std::to_wstring(reinterpret_cast<INT_PTR>(panel.window));
+        STARTUPINFOW startup = {sizeof(startup)};
+        if (!CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &readerProcess))
+            return wprintf(L"  could not start the reader\n"), 4;
+        CloseHandle(readerProcess.hThread);
+        readingSince = GetTickCount64();
+        if (cycles == 1) {  // mostly to see how fast it reads a panel that is just there
+            Toggle(panel.window, true);
+            Sleep(8000);
+        }
+    }
     std::map<std::wstring, long> typesBefore, threadsBefore;
     Floor first, second;
     // Heap size was measured to level off at about 2000 fast opens; anything less counts
     // the filling of caches as growth.
-    const int warmUp = options.paced ? 200
-                       : options.nav || options.pages || options.pins || options.follow ? std::min(600, cycles)
+    const int warmUp = options.paced ? std::min(200, cycles)
+                       : options.nav || options.pages || options.pins || options.follow || options.work || options.files || options.marks
+                           ? std::min(600, cycles)
                                                       : std::min(2000, cycles);
     const int step = cycles >= 24 ? cycles / 24 : 1;
     std::map<HWND, std::wstring> windowsBefore;
@@ -1394,7 +1823,27 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     PrintHandleChanges(typesBefore);
     PrintThreadChanges(threadsBefore);
     wprintf(L"  what was allocated since warm-up and kept:\n");
-    PrintNewBlocks(std::max(50, cycles / 4));
+    PrintNewBlocks(std::max(25, cycles / 4));
+    // One size that stands out can be a leak, or something that Windows keeps: UI Automation lets go of what the panel
+    // has told it by a timer of its own, every half minute, and the compositor and DirectWrite have stores that fill
+    // up once. Only a leak goes on: so wait for that timer, and then count again over as many openings more.
+    const bool onPurpose = GetEnvironmentVariableW(L"TBF_TEST_LEAK", nullptr, 0) != 0;
+    const auto standsOut = [&] { return !onPurpose && g_oneSize > (std::max)(25, cycles / 4); };
+    const auto afterTimer = [&] {
+        Sleep(35000);
+        wprintf(L"  and 35 s later:\n");
+        PrintNewBlocks(std::max(25, cycles / 4));
+    };
+    if (standsOut()) afterTimer();
+    if (standsOut()) {
+        wprintf(L"  once more from here, to see whether it goes on:\n");
+        MarkBlocks();
+        for (int i = 0; i < cycles; ++i) OpenAndClose(panel.window, options, warmUp + cycles + i);
+        HideNow(panel.window);
+        Settled();
+        PrintNewBlocks(std::max(25, cycles / 4));
+        if (standsOut()) afterTimer();
+    }
     PrintArrivals(windowsBefore, warmUp);
     if (panel.window) wprintf(L"  panel drawn %ld times\n", static_cast<long>(Ask(panel.window, tbf::Query::Paints)));
     // Our own heap is compared across the whole life of the panel, so stop before judging.
@@ -1406,11 +1855,26 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
         wprintf(L"  colour changes or graphics made again: %ld in %d openings\n", changes, cycles);
         if (changes < cycles / 2) ++g_wrong;
     }
-    const bool gone = Unload(path, panel, ownBlocks);
+    if (options.reader) wprintf(L"  asked on the panel's own thread and answered: %ld times, by the panel %ld\n", g_askedOnThread, g_askedPanel);
+    if (options.reader) {
+        wprintf(L"  messages of COM's for the panel's thread: %ld, lost on purpose: %ld\n", g_comMessages, g_swallowed);
+        Expect(g_comMessages <= cycles, L"readers do without COM's messages");
+    }
+    if (options.reader) Expect(Ask(panel.window, tbf::Query::Readers) >= 0, L"a word on what readers hold");
+    const bool gone = Unload(path, panel, ownBlocks);  // with the reader still at it
+    if (options.reader) {
+        DWORD names = 0;  // it says so as its exit code
+        const bool ended = Comes(readerProcess.hProcess, 20) &&
+                           GetExitCodeProcess(readerProcess.hProcess, &names);
+        const double seconds = (GetTickCount64() - readingSince) / 1000.0;
+        wprintf(L"  names read by the other program: %ld in %.0f s, %.1f a second\n", static_cast<long>(names), seconds, names / seconds);
+        Expect(ended && static_cast<long>(names) > (std::min)(100, cycles), L"the reader read a good deal, and saw the panel go");
+        CloseHandle(readerProcess.hProcess);
+    }
     const Snapshot after = Settled();
     Print(L"after unloading", after);
     if (!gone) return wprintf(L"  the DLL stayed loaded\n"), 3;
-    const bool passed = Judge(first, second, cycles - cycles / 2, ownBlocks,
+    const bool passed = Judge(first, second, cycles - cycles / 2, cycles, ownBlocks,
                               std::max(0L, after.heapBlocks - unloaded.heapBlocks));
     return passed ? 0 : 1;
 }
@@ -1430,7 +1894,7 @@ int Reloads(const wchar_t* path, int rounds, const Options& options) {
     // worker, after a few dozen loads. It may add two more at any time later, which uses up all of
     // what the thread limit allows: a row that fails on threads alone, all of them starting in
     // ntdll.dll and none after a long run, is that.
-    const int warmUp = 600;
+    const int warmUp = std::min(600, options.noOpen ? rounds / 2 : rounds * 2);
     for (int i = -warmUp; i < rounds; ++i) {
         if (i >= 0 && (i % step == 0 || i == rounds / 2)) {
             const bool settle = i == 0 || i == rounds / 2;
@@ -1469,7 +1933,7 @@ int Reloads(const wchar_t* path, int rounds, const Options& options) {
     PrintHandleChanges(typesBefore);
     PrintThreadChanges(threadsBefore);
     PrintNewNames(namesBefore);
-    return Judge(first, second, rounds - rounds / 2, ownBlocks, -1, true) ? 0 : 1;
+    return Judge(first, second, rounds - rounds / 2, rounds - rounds / 2, ownBlocks, -1, true) ? 0 : 1;
 }
 
 // A crash of the panel code must be a loud failure that says where, not a silent exit.
@@ -1491,6 +1955,7 @@ LONG WINAPI ReportCrash(EXCEPTION_POINTERS* fault) {
 int wmain(int argc, wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetUnhandledExceptionFilter(ReportCrash);
+    if (argc == 3 && wcscmp(argv[1], L"--read") == 0) return ReadPanel(reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(argv[2]))));
     if (argc < 3)
         return wprintf(L"usage: leaktest <dll> <data> [cycles] [rounds] [--paced] [--nav] [--no-open]\n"), 2;
     wchar_t path[MAX_PATH], data[MAX_PATH];
@@ -1513,6 +1978,10 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--pages") == 0) options.pages = true;
         else if (wcscmp(argv[i], L"--pins") == 0) options.pins = true;
         else if (wcscmp(argv[i], L"--follow") == 0) options.follow = true;
+        else if (wcscmp(argv[i], L"--work") == 0) options.work = true;
+        else if (wcscmp(argv[i], L"--files") == 0) options.files = true;
+        else if (wcscmp(argv[i], L"--marks") == 0) options.marks = options.preview = true;  // with the same windows about
+        else if (wcscmp(argv[i], L"--reader") == 0) options.reader = options.work = true;
         else if (wcscmp(argv[i], L"--launch-control") == 0 || wcscmp(argv[i], L"--launch-process") == 0) {
             g_controlBare = wcscmp(argv[i], L"--launch-process") == 0;
             options.launch = true;

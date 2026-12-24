@@ -20,9 +20,12 @@
 //                                                (TBF_UPDATE_API and TBF_UPDATE_WEB for a server of one's own)
 //   --update-outcome [--report <file>]           says what came of the last update, as Settings does when
 //                                                the update's waiter opens it
+//   --after-edit                                 (the panel) what is in the folders has been changed there: draws
+//                                                their pictures again, here or in the window that is open
 //   --after-update                               (the update's waiter) open, and say what came of it
 using System.IO;
 using System.Windows;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -80,6 +83,9 @@ public partial class App : Application
             }
             return;
         }
+        // From here on there is something to look at, in the user's language. What the others above write is
+        // for programs, and in English.
+        Words.Use(Value("--language") ?? store.Language());
         DispatcherUnhandledException += (_, error) =>
         {
             MessageBox.Show(error.Exception.Message, "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -89,13 +95,24 @@ public partial class App : Application
         if (Value("--screenshot") == null && !arguments.Contains("--drop"))
         {
             var turn = OnlyOne.Take(store.Directory, e.Args,
-                handed => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.ComeForward(Place.From(handed))));
+                handed => Dispatcher.BeginInvoke(() =>
+                {
+                    if (handed.Contains("--after-edit")) (MainWindow as MainWindow)?.ReadAgain();
+                    else (MainWindow as MainWindow)?.ComeForward(Place.From(handed));
+                }));
             if (turn == OnlyOne.Turn.NoAnswer)
-                MessageBox.Show("The settings window is open already, but does not answer. Close it, and try again.",
+                MessageBox.Show(T("The settings window is open already, but does not answer. Close it, and try again."),
                     "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Warning);
             if (turn != OnlyOne.Turn.First)
             {
                 Shutdown(0);  // the window that is open already has come forward
+                return;
+            }
+            if (arguments.Contains("--after-edit"))
+            {
+                try { await SyncTaskbar(store); }
+                catch (Exception error) when (error is InvalidDataException || Files.IsTrouble(error)) { }  // the next time then
+                Shutdown(0);
                 return;
             }
         }
@@ -103,7 +120,7 @@ public partial class App : Application
         try { config = store.Load(); }
         catch (Exception error)
         {
-            MessageBox.Show($"{store.ConfigPath} could not be read, nor could a copy of it, and it will not be overwritten.\n\n{error.Message}",
+            MessageBox.Show(T("{0} could not be read, nor could a copy of it, and it will not be overwritten.\n\n{1}", store.ConfigPath, error.Message),
                 "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;

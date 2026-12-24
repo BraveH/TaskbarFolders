@@ -2,7 +2,8 @@
 //
 //   render.exe <data> <appId> <out.png> [--scale 1.5] [--monitor 2560x1600] [--into 3,0]
 //              [--scroll rows] [--select n] [--hover n] [--theme light|dark] [--accent RRGGBB]
-//              [--taskbar-accent 1]
+//              [--taskbar-accent 1] [--side top|left|right] [--language ar] [--search text]
+//              [--rename text] [--ask 1] [--notice 1] [--move n,before|n,-1,inside] [--running 1,4]
 #include <windows.h>
 
 #include <cstdio>
@@ -34,6 +35,23 @@ int wmain(int argc, wchar_t** argv) {
             picture.selected = _wtoi(value);
         } else if (option == L"--hover") {
             picture.hover = _wtoi(value);
+        } else if (option == L"--side") {
+            picture.side = value;
+        } else if (option == L"--language") {
+            picture.language = value;
+        } else if (option == L"--search") {
+            picture.search = value;
+        } else if (option == L"--rename") {
+            picture.rename = value;
+        } else if (option == L"--ask") {
+            picture.ask = _wtoi(value) != 0;
+        } else if (option == L"--notice") {
+            picture.notice = _wtoi(value) != 0;
+        } else if (option == L"--move") {
+            swscanf_s(value, L"%d,%d,%d", &picture.moving, &picture.before, &picture.inside);
+        } else if (option == L"--running") {
+            for (const wchar_t* at = value; at && *at; at = wcschr(at, L',') ? wcschr(at, L',') + 1 : nullptr)
+                picture.running.push_back(_wtoi(at));
         } else if (option == L"--theme") {
             light = wcscmp(value, L"light") == 0;
         } else if (option == L"--contrast") {  // as Windows' "Night sky"

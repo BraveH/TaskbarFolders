@@ -20,6 +20,12 @@ It installs for one user, without administrator rights, into
   contained: the panel closes, and after three it steps aside until it is repaired.
 - Explorer draws the panel and makes the pins, so Windows does not ask you to confirm each pin.
   Explorer is asked to pin only shortcuts that open one of your folders.
+- The small bars under the folders' buttons are windows of the DLL's own inside the taskbar's window. They
+  take no clicks. Where the buttons are, `TbfOpen.exe` asks the taskbar the way a screen reader does.
+- Explorer never writes your settings. A change made in the panel is written by `TbfOpen.exe`, whole or
+  not at all.
+- For a live folder, `TbfOpen.exe` reads the names of the files in that one directory and has Windows make
+  their pictures. Both are kept in `%LOCALAPPDATA%\TaskbarFolders\live` and go nowhere else.
 - There is no background service, no driver and no telemetry.
 
 Security software may flag a program that loads a DLL into Explorer. That is what this one does, in

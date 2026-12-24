@@ -14,6 +14,9 @@
 // And it asks what the taskbar files each program and shortcut of the folders under, so that the panel
 // can tell which windows are theirs:  TbfOpen.exe --resolve <data directory>
 // And it shows the taskbar's right-click list for an item of a folder:  --jump  (common\run.h, jump.h)
+// And it does the panel's other work outside explorer, as common\run.h says: --edit changes the folders
+// (change.h), --open-all starts everything in one, --list reads a directory (list.h), --spots finds the
+// folders' buttons on the taskbar (spots.h).
 #include <windows.h>
 
 #include <shellapi.h>
@@ -23,6 +26,7 @@
 #include <uiautomation.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -32,11 +36,19 @@
 #include "../common/state.h"
 #include "../common/taskbar.h"
 #include "../common/util.h"
+#include "../common/words.h"
 #include "../shell/apps.h"
 #include "../shell/config.h"
+#include "../shell/edit.h"
 #include "../shell/log.h"
+#include "change.h"
 #include "jump.h"
+#include "list.h"
+#include "patience.h"
 #include "shortcut.h"
+#include "spots.h"
+
+using tbf::words::Say;
 
 namespace {
 
@@ -82,6 +94,30 @@ void Start(const wchar_t* verb, const std::wstring& target, const std::wstring& 
     info.lpDirectory = directory.empty() ? nullptr : directory.c_str();
     info.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&info)) tbf::Log(L"launch: could not open %s (%lu)", target.c_str(), GetLastError());
+}
+
+// Everything in a folder but its subfolders, in order. Those that Windows asks about first come last, so
+// that the rest does not wait for an answer.
+void OpenAll(const std::wstring& data, const std::wstring& address) {
+    tbf::ConfigStore store;
+    const std::shared_ptr<const tbf::Config> config = store.Load(data);
+    if (!config) return;
+    const std::wstring appId = address.substr(0, address.find(tbf::edit::kBetween));
+    const tbf::Folder* const root = config->Find(appId.c_str());
+    if (!root) return;
+    const tbf::Item* folder = root;
+    for (size_t from = appId.size(); from < address.size();) {
+        const size_t end = (std::min)(address.find(tbf::edit::kBetween, from + 1), address.size());
+        const std::wstring step = address.substr(from + 1, end - from - 1);
+        const int at = _wtoi(step.c_str());
+        if (at < 0 || at >= static_cast<int>(folder->items.size()) || !folder->items[at].isFolder) return;
+        folder = &folder->items[at];
+        from = end;
+    }
+    for (const bool elevated : {false, true})
+        for (const tbf::Item& item : folder->items)
+            if (!item.isFolder && !item.target.empty() && item.runAsAdmin == elevated)
+                Start(elevated ? tbf::run::kRunAsAdmin : tbf::run::kOpen, item.target, item.args, item.workingDir);
 }
 
 // What is known of one program or shortcut of the folders.
@@ -174,7 +210,7 @@ bool OpenInExplorer(const std::wstring& appId, const tbf::inject::Taskbar& taskb
 
     tbf::OpenRequest request = {};
     request.anchorX = cursor.x - MulDiv(22, dpiX, 96);
-    request.anchorY = info.rcMonitor.bottom - MulDiv(48, dpiY, 96);
+    request.anchorY = cursor.y - MulDiv(24, dpiY, 96);  // the panel puts it on its bar
     wcsncpy_s(request.appId, appId.c_str(), _TRUNCATE);
 
     AllowSetForegroundWindow(taskbar.process);
@@ -207,7 +243,7 @@ HMENU BuildMenu(const tbf::Item& folder, std::vector<const tbf::Item*>& items) {
             AppendMenuW(menu, MF_STRING, items.size(), Shown(item.name).c_str());
         }
     }
-    if (folder.items.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"(empty)");
+    if (folder.items.empty()) AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, Say(L"(empty)"));
     return menu;
 }
 
@@ -215,15 +251,16 @@ void ShowMenu(const std::wstring& appId, const std::wstring& data, const wchar_t
     tbf::ConfigStore store;
     const std::shared_ptr<const tbf::Config> config = store.Load(data);
     const tbf::Folder* folder = config ? config->Find(appId.c_str()) : nullptr;
+    tbf::words::Use(config ? config->settings.language : L"");
 
     std::vector<const tbf::Item*> items;
     const HMENU menu = folder ? BuildMenu(*folder, items) : CreatePopupMenu();
     if (!menu) return;
     constexpr UINT kRetry = 5000, kEdit = 5001;
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, why);
-    AppendMenuW(menu, MF_STRING, kRetry, L"Try again");
-    AppendMenuW(menu, MF_STRING, kEdit, L"Edit folder\x2026");
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, Say(why));
+    AppendMenuW(menu, MF_STRING, kRetry, Say(L"Try again"));
+    AppendMenuW(menu, MF_STRING, kEdit, Say(L"Edit folder\x2026"));
 
     const HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                                        GetModuleHandleW(nullptr), nullptr);
@@ -255,6 +292,7 @@ void ShowMenu(const std::wstring& appId, const std::wstring& data, const wchar_t
 // answers, as it does any screen reader.
 void Follow(HWND panel, WPARAM token, const std::wstring& appId, POINT at) {
     using Microsoft::WRL::ComPtr;
+    tbf::patience::Watch(15000);
     const HMONITOR monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
     // The bar is the XAML in a taskbar window of that monitor. Other programs have windows of the
     // taskbar's class names too, without it.
@@ -273,7 +311,7 @@ void Follow(HWND panel, WPARAM token, const std::wstring& appId, POINT at) {
     id.bstrVal = SysAllocString((L"Appid: " + appId).c_str());
     const bool able =
         bridge && id.bstrVal &&
-        SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))) &&
+        SUCCEEDED(tbf::patience::Automation(automation)) &&
         SUCCEEDED(automation->ElementFromHandle(bridge, &bar)) &&
         SUCCEEDED(automation->CreatePropertyCondition(UIA_AutomationIdPropertyId, id, &condition));
     VariantClear(&id);
@@ -285,6 +323,7 @@ void Follow(HWND panel, WPARAM token, const std::wstring& appId, POINT at) {
     // A button that cannot be found is looked for less often: looking goes through the whole bar.
     for (const ULONGLONG began = GetTickCount64(); GetTickCount64() - began < 30 * 60 * 1000;
          Sleep(button ? 150 : 1000)) {
+        tbf::patience::Beat();
         LPARAM where = MAKELPARAM(tbf::run::kNowhere, tbf::run::kNowhere);
         RECT area = {};
         // The bar uses its buttons again for other programs: is this one still ours?
@@ -295,7 +334,7 @@ void Follow(HWND panel, WPARAM token, const std::wstring& appId, POINT at) {
         }
         if (!button) bar->FindFirst(TreeScope_Descendants, condition.Get(), &button);
         if (button && SUCCEEDED(button->get_CurrentBoundingRectangle(&area)) && area.right > area.left)
-            where = MAKELPARAM((area.left + area.right) / 2, area.top);
+            where = MAKELPARAM((area.left + area.right) / 2, (area.top + area.bottom) / 2);
         else
             button.Reset();  // gone, or made anew: looked for again
         if (where == read) settled = where;
@@ -355,6 +394,48 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                static_cast<WPARAM>(_wtoi64(arguments[3])), arguments[4],
                {_wtoi(arguments[5]), _wtoi(arguments[6])});
         CoUninitialize();  // after the automation objects above have gone
+        LocalFree(arguments);
+        return 0;
+    }
+    if (arguments && count == tbf::run::kEditArguments && wcscmp(arguments[1], tbf::run::kEdit) == 0) {
+        const std::wstring data = arguments[2];
+        tbf::LogOpen(data);
+        const tbf::change::Request request = {arguments[3], arguments[4], arguments[5], _wtoi(arguments[6]), arguments[7]};
+        LocalFree(arguments);
+        return tbf::change::Make(data, request) ? 0 : 1;
+    }
+    if (arguments && count == tbf::run::kOpenAllArguments && wcscmp(arguments[1], tbf::run::kOpenAll) == 0) {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+        tbf::LogOpen(arguments[2]);
+        OpenAll(arguments[2], arguments[3]);
+        CoUninitialize();
+        LocalFree(arguments);
+        return 0;
+    }
+    if (arguments && count == tbf::run::kListArguments && wcscmp(arguments[1], tbf::run::kList) == 0) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+        tbf::list::Request request;
+        request.data = arguments[2];
+        request.panel = reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3])));
+        request.token = static_cast<WPARAM>(_wtoi64(arguments[4]));
+        request.live = arguments[5];
+        request.most = (std::clamp)(_wtoi(arguments[6]), 1, 200);
+        request.byName = wcscmp(arguments[7], L"name") == 0;
+        request.pixels = (std::clamp)(_wtoi(arguments[8]), 16, 256);
+        tbf::words::Use(arguments[9]);
+        tbf::LogOpen(request.data);
+        const bool read = tbf::list::Make(request);
+        CoUninitialize();
+        LocalFree(arguments);
+        return read ? 0 : 1;
+    }
+    if (arguments && count == 4 && wcscmp(arguments[1], tbf::run::kFindSpots) == 0) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
+        tbf::spots::Tell(reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[2]))),
+                         static_cast<DWORD>(_wtoi64(arguments[3])));
+        CoUninitialize();  // after the automation objects have gone
         LocalFree(arguments);
         return 0;
     }

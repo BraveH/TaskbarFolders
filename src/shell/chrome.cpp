@@ -3,8 +3,8 @@
 #include <cmath>
 
 #include "draw.h"
-#include "theme.h"
 #include "layout.h"
+#include "theme.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -232,31 +232,45 @@ void Chrome::Release() {
     device_ = nullptr;
 }
 
-HRESULT Chrome::Prepare(float scale, SIZE window) {
+HRESULT Chrome::Prepare(float scale, SIZE window, Side side) {
     using namespace metrics;
     scale_ = scale;
+    side_ = side;
     margin_ = std::round(kShadow * scale);
     corner_ = std::round(kCornerReach * scale);
-    const float side = 2 * corner_ + kSlice;
-    const LONG pixels = static_cast<LONG>(side);
+    const float whole = 2 * corner_ + kSlice;
+    const LONG pixels = static_cast<LONG>(whole);
     HRESULT hr = DrawSurface(
         device_, shadowPicture_.surface, shadowPicture_.size, {pixels, pixels}, scale, [&](ID2D1RenderTarget* target) {
             ComPtr<ID2D1Factory> factory;
             target->GetFactory(&factory);
             ComPtr<ID2D1RoundedRectangleGeometry> outline;
             ComPtr<ID2D1SolidColorBrush> brush;
-            const float inset = margin_ / scale, outer = (side - margin_) / scale;
+            const float inset = margin_ / scale, outer = (whole - margin_) / scale;
             HRESULT made = factory->CreateRoundedRectangleGeometry(
                 D2D1::RoundedRect(D2D1::RectF(inset, inset, outer, outer), kRadius, kRadius), &outline);
             if (SUCCEEDED(made)) made = target->CreateSolidColorBrush(D2D1::ColorF(0), &brush);
             if (SUCCEEDED(made)) DrawBubbleShadow(target, outline.Get(), brush.Get());
             return made;
         });
-    const SIZE tip = {static_cast<LONG>(std::ceil(2 * kTipHalf * scale)),
-                      static_cast<LONG>(std::ceil(kTipHeight * scale))};
+    // Drawn as for a bar below and turned to where the bar is, with whole pixels up to the body's edge.
+    tipTall_ = std::ceil(kTipHeight * scale);
+    const LONG along = static_cast<LONG>(std::ceil(2 * kTipHalf * scale)), away = static_cast<LONG>(tipTall_);
+    const SIZE tip = Upright(side) ? SIZE{away, along} : SIZE{along, away};
+    const float tall = tipTall_ / scale;
+    const D2D1_MATRIX_3X2_F turn = side == Side::Top    ? D2D1::Matrix3x2F(1, 0, 0, -1, 0, tall)
+                                   : side == Side::Left  ? D2D1::Matrix3x2F(0, 1, -1, 0, tall, 0)
+                                   : side == Side::Right ? D2D1::Matrix3x2F(0, 1, 1, 0, 0, 0)
+                                                         : D2D1::Matrix3x2F::Identity();
     const auto drawTip = [&](Picture& picture, const D2D1_COLOR_F& fill, const D2D1_COLOR_F* edge) {
-        return DrawSurface(device_, picture.surface, picture.size, tip, scale,
-                           [&](ID2D1RenderTarget* target) { return DrawTip(target, fill, edge); });
+        if (Upright(side) != picture.upright) picture = Picture();  // the one there is lies the other way
+        picture.upright = Upright(side);
+        return DrawSurface(device_, picture.surface, picture.size, tip, scale, [&](ID2D1RenderTarget* target) {
+            D2D1_MATRIX_3X2_F now;
+            target->GetTransform(&now);
+            target->SetTransform(*D2D1::Matrix3x2F::ReinterpretBaseType(&turn) * *D2D1::Matrix3x2F::ReinterpretBaseType(&now));
+            return DrawTip(target, fill, edge);
+        });
     };
     const D2D1_COLOR_F edge = BubbleLine(), dark = D2D1::ColorF(0x000000), light = D2D1::ColorF(0xFFFFFF);
     const D2D1_COLOR_F rim = D2D1::ColorF(Colours().rim, 1.0f);
@@ -275,7 +289,7 @@ HRESULT Chrome::Prepare(float scale, SIZE window) {
 
     // Which part of the shadow's picture each piece shows.
     const float middle = corner_ + kSlice;
-    const float from[3] = {0.0f, corner_, middle}, to[3] = {corner_, middle, side};
+    const float from[3] = {0.0f, corner_, middle}, to[3] = {corner_, middle, whole};
     static constexpr int kAt[kParts][2] = {{0, 0}, {1, 0}, {2, 0}, {0, 1}, {2, 1}, {0, 2}, {1, 2}, {2, 2}};
     for (int part = 0; SUCCEEDED(hr) && part < kParts; ++part) {
         const int column = kAt[part][0], row = kAt[part][1];
@@ -312,9 +326,20 @@ HRESULT Chrome::Prepare(float scale, SIZE window) {
     return hr;
 }
 
-float Chrome::TipX(const Bubble& bubble) const {
+float Chrome::TipAt(const Bubble& bubble) const {
     const float inside = (metrics::kRadius + metrics::kCalloutHalfWidth + 2.0f) * scale_;
-    return Between(bubble.tip, bubble.left + inside, bubble.right - inside);
+    return Upright(side_) ? Between(bubble.tip, bubble.top + inside, bubble.bottom - inside)
+                          : Between(bubble.tip, bubble.left + inside, bubble.right - inside);
+}
+
+D2D1_POINT_2F Chrome::Point(const Bubble& bubble) const {
+    const float out = metrics::kCalloutHeight * scale_, at = TipAt(bubble);
+    switch (side_) {
+        case Side::Top: return {at, bubble.top - out};
+        case Side::Left: return {bubble.left - out, at};
+        case Side::Right: return {bubble.right + out, at};
+        default: return {at, bubble.bottom + out};
+    }
 }
 
 // Every position and size here is a straight line in the body's edges, so animating each of them
@@ -368,12 +393,22 @@ void Chrome::Apply(const Bubble& from, const Bubble& to, const motion::Timing* t
     for (const Part part : {kLeft, kRight})
         drive(a.height, b.height, [&](auto v) { shade_[part].stretch->SetScaleY(v); });
 
-    const auto tipAt = [&](const Bubble& bubble) { return TipX(bubble) - kTipHalf * scale_; };
-    drive(tipAt(from), tipAt(to), [&](auto v) {
+    // The callout's picture reaches one unit into the body, over its edge.
+    const auto tipAt = [&](const Bubble& bubble) -> D2D1_POINT_2F {
+        const float along = TipAt(bubble) - kTipHalf * scale_;
+        switch (side_) {
+            case Side::Top: return {along, bubble.top + line - tipTall_};
+            case Side::Left: return {bubble.left + line - tipTall_, along};
+            case Side::Right: return {bubble.right - line, along};
+            default: return {along, bubble.bottom - line};
+        }
+    };
+    const D2D1_POINT_2F tipFrom = tipAt(from), tipTo = tipAt(to);
+    drive(tipFrom.x, tipTo.x, [&](auto v) {
         tip_->SetOffsetX(v);
         for (auto& picture : tipPictures_) picture->SetOffsetX(v);
     });
-    drive(from.bottom - line, to.bottom - line, [&](auto v) {
+    drive(tipFrom.y, tipTo.y, [&](auto v) {
         tip_->SetOffsetY(v);
         for (auto& picture : tipPictures_) picture->SetOffsetY(v);
     });

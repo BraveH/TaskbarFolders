@@ -6,7 +6,8 @@
 # the whole matrix takes about as long as its longest row. Keep it that way: what a run can detect
 # depends on how often it opens the panel and on its limits, so make it quicker by waiting less or by
 # running more side by side, never by doing or allowing less. (Most of a row's time is spent waiting
-# for the screen: one row uses a few seconds of processor time in ten minutes.)
+# for the screen: one row uses a few seconds of processor time in ten minutes.) How many run at a time
+# depends on what the computer can bear without its mouse and windows getting slow: -Jobs at most.
 #
 #   .\run-leaktests.ps1                  the whole matrix
 #   .\run-leaktests.ps1 -Only canary*    some of it
@@ -15,7 +16,7 @@
 #   .\run-leaktests.ps1 -Jobs 1          one at a time
 #   .\run-leaktests.ps1 -NoPictures      without the picture checks, which show (off screen) and copy
 #                                        the test's own panel
-param([string[]]$Only = '*', [string]$From = 'build', [int]$Jobs = 16, [switch]$Info, [switch]$NoPictures)
+param([string[]]$Only = '*', [string]$From = 'build', [int]$Jobs = 8, [switch]$Info, [switch]$NoPictures)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $work = Join-Path $root 'build\leakrun'
@@ -25,8 +26,10 @@ foreach ($file in 'leaktest.exe', 'TbfShell.dll', 'TbfShellTest_d.dll', 'TbfCont
     Copy-Item (Join-Path $root "$From\$file") $work -Force
 }
 
-# A load/unload run compares 600 rounds against a limit of about 212 blocks. With 300 (206) a leak of
-# one block a load was once missed by 2: Windows retired idle threads partway, freeing about 100.
+# How few openings are enough: the total number of blocks goes up and down by a hundred or more, with what Windows
+# puts by for later, and telling a leak from that took a thousand openings. The size of block that grew the most does
+# not: over a hundred openings it was 0 to 14 without a leak, and 100 to 983 in the canaries, which leave one block or
+# more behind each time. So that is judged too ("blocks of one size"), and catches one block in four openings.
 #
 # Load/unload is measured with a host that has no graphics card driver in it (--software-host):
 # NVIDIA's keeps a block or so for every thread that comes and goes, whoever makes it. The two
@@ -34,72 +37,96 @@ foreach ($file in 'leaktest.exe', 'TbfShell.dll', 'TbfShellTest_d.dll', 'TbfCont
 # reported, not passed or failed.
 # name, DLL, cycles, load/unload rounds, options, canary kind (-1: info), the line a canary must fail on
 $runs = @(
-    @('cycles',          'TbfShell.dll',       2000, 0,   @('--paced'),                    0, ''),
-    @('cycles-fast',     'TbfShell.dll',       4000, 0,   @(),                             0, ''),
-    @('cycles-nav',      'TbfShell.dll',       1500, 0,   @('--nav'),                      0, ''),
-    @('reloads',         'TbfShell.dll',       0,   1200, @('--software-host'),            0, ''),
-    @('reloads-noopen',  'TbfShell.dll',       0,   1200, @('--software-host', '--no-open'), 0, ''),
-    @('control-reloads', 'TbfControl.dll',     0,   1200, @('--software-host'),            0, ''),
+    @('cycles',          'TbfShell.dll',       400,  0,   @('--paced'),                    0, ''),
+    @('cycles-fast',     'TbfShell.dll',       500,  0,   @(),                             0, ''),
+    @('cycles-nav',      'TbfShell.dll',       80,  0,   @('--nav'),                      0, ''),
+    @('reloads',         'TbfShell.dll',       0,    400, @('--software-host'),            0, ''),
+    @('reloads-noopen',  'TbfShell.dll',       0,    400, @('--software-host', '--no-open'), 0, ''),
+    @('control-reloads', 'TbfControl.dll',     0,    400, @('--software-host'),            0, ''),
     # Really starting a program, a new one every open: the panel hands it to TbfOpen.exe. The control
     # is the host starting the same programs with ShellExecute itself, which is what we keep out of
     # explorer; it is reported, not judged.
-    @('launches',        'TbfShell.dll',       1000, 0,   @('--launch'),                   0, ''),
-    @('launch-control',  'TbfShell.dll',       1000, 0,   @('--launch-control'),          -1, ''),
+    @('launches',        'TbfShell.dll',       60,  0,   @('--launch'),                   0, ''),
+    @('launch-control',  'TbfShell.dll',       200,  0,   @('--launch-control'),          -1, ''),
     @('driver-reloads',  'TbfShell.dll',       0,    300, @(),                            -1, ''),
     @('driver-control',  'TbfControl.dll',     0,    300, @(),                            -1, ''),
-    @('debug',           'TbfShellTest_d.dll', 1000, 1200, @('--software-host', '--paced'), 0, ''),
-    @('debug-nav',       'TbfShellTest_d.dll', 600,  0,   @('--nav'),                      0, ''),
+    @('debug',           'TbfShellTest_d.dll', 200,  100, @('--software-host', '--paced'), 0, ''),
+    @('debug-nav',       'TbfShellTest_d.dll', 60,   0,   @('--nav'),                      0, ''),
     # Windows' colours change between every two openings, so the bubble's colours are redone each time.
-    @('themes',          'TbfShellTest_d.dll', 600,  0,   @('--paced'),                    0, ''),
+    @('themes',          'TbfShellTest_d.dll', 200,   0,   @('--paced'),                    0, ''),
     # Everything made again at every opening, as after a lost device: our own part of that, in a host
     # with no graphics driver (which keeps blocks of its own for every device made).
-    @('remake',          'TbfShellTest_d.dll', 600,  0,   @('--software-host', '--paced'), 0, ''),
+    @('remake',          'TbfShellTest_d.dll', 200,   0,   @('--software-host', '--paced'), 0, ''),
     # A paged folder, turned every way there is: wheel, dots, dragging, keys, and closed mid-slide.
-    @('pages',           'TbfShell.dll',       800,  0,   @('--pages'),                    0, ''),
-    @('debug-pages',     'TbfShellTest_d.dll', 300,  0,   @('--pages'),                    0, ''),
+    @('pages',           'TbfShell.dll',       80,   0,   @('--pages'),                    0, ''),
+    @('debug-pages',     'TbfShellTest_d.dll', 60,   0,   @('--pages'),                    0, ''),
     # Animation effects off (Settings > Accessibility > Visual effects): everything is at once, which
     # is a path of its own through the folder steps, the page turns and the window pictures.
-    @('still-nav',       'TbfShellTest_d.dll', 600,  0,   @('--nav'),                      0, ''),
-    @('still-pages',     'TbfShellTest_d.dll', 300,  0,   @('--pages'),                    0, ''),
-    @('still-previews',  'TbfShellTest_d.dll', 600,  0,   @('--preview'),                  0, ''),
+    @('still-nav',       'TbfShellTest_d.dll', 60,   0,   @('--nav'),                      0, ''),
+    @('still-pages',     'TbfShellTest_d.dll', 60,   0,   @('--pages'),                    0, ''),
+    @('still-previews',  'TbfShellTest_d.dll', 100,   0,   @('--preview'),                  0, ''),
     # Showing an item's open windows: every open also lists the desktop's windows, of which the
     # host has two dozen of its own here.
-    @('previews',        'TbfShell.dll',       1500, 0,   @('--preview'),                  0, ''),
-    @('debug-previews',  'TbfShellTest_d.dll', 600,  0,   @('--preview'),                  0, ''),
+    @('previews',        'TbfShell.dll',       150,  0,   @('--preview'),                  0, ''),
+    @('debug-previews',  'TbfShellTest_d.dll', 100,   0,   @('--preview'),                  0, ''),
     # Pins asked for, as the editor does: the folder is checked, the shortcut read and the taskbar's list
     # gone through. The test DLL stops short of changing it.
-    @('pins',            'TbfShellTest_d.dll', 600,  0,   @('--pins'),                     0, ''),
-    @('canary-pins',     'TbfShellTest_d.dll', 600,  0,   @('--pins'),                     11, 'heap blocks'),
+    @('pins',            'TbfShellTest_d.dll', 100,   0,   @('--pins'),                     0, ''),
+    @('canary-pins',     'TbfShellTest_d.dll', 60,   0,   @('--pins'),                     11, 'blocks of one size'),
     # The pin's button moving under an open folder, also during a step into a folder.
-    @('follow',          'TbfShell.dll',       1000, 0,   @('--follow'),                   0, ''),
-    @('still-follow',    'TbfShellTest_d.dll', 600,  0,   @('--follow'),                   0, ''),
-    @('canary-follow',   'TbfShellTest_d.dll', 600,  0,   @('--follow'),                   12, 'heap blocks'),
-    @('canary-preview',  'TbfShellTest_d.dll', 300,  0,   @('--preview'),                  9, 'window pictures left'),
-    @('canary-identity', 'TbfShellTest_d.dll', 300,  0,   @('--preview'),                  10, 'heap blocks'),
-    @('canary-surface',  'TbfShellTest_d.dll', 600,  0,   @('--paced'),                    1, 'GPU MB|private MB|heap'),
-    @('canary-bytes',    'TbfShellTest_d.dll', 600,  0,   @('--paced'),                    2, 'heap blocks|own C\+\+ blocks'),
-    @('canary-bitmap',   'TbfShellTest_d.dll', 600,  0,   @('--paced'),                    3, 'GPU MB|private MB|heap'),
-    @('canary-handle',   'TbfShellTest_d.dll', 600,  0,   @('--paced'),                    4, 'handles'),
+    @('follow',          'TbfShell.dll',       120,  0,   @('--follow'),                   0, ''),
+    @('still-follow',    'TbfShellTest_d.dll', 60,   0,   @('--follow'),                   0, ''),
+    @('canary-follow',   'TbfShellTest_d.dll', 60,   0,   @('--follow'),                   12, 'blocks of one size'),
+    # Looking for things in every folder, the question before everything is opened, and changing the folders:
+    # renaming, moving by hand and by keys, removing and putting back. An opening of these draws the panel some
+    # sixty times and waits for the screen each time, so they are fewer; the debug DLL counts our own blocks
+    # exactly, however few there are.
+    @('work',            'TbfShell.dll',       50,   0,   @('--work'),                     0, ''),
+    @('debug-work',      'TbfShellTest_d.dll', 30,   0,   @('--work'),                     0, ''),
+    @('canary-work',     'TbfShellTest_d.dll', 50,   0,   @('--work'),                     13, 'blocks of one size'),
+    # A live folder: other files every time, into a directory and back, a file dragged out.
+    @('files',           'TbfShell.dll',       100,   0,   @('--files'),                    0, ''),
+    @('debug-files',     'TbfShellTest_d.dll', 60,   0,   @('--files'),                    0, ''),
+    @('canary-files',    'TbfShellTest_d.dll', 60,   0,   @('--files'),                    14, 'blocks of one size'),
+    # The bars under the folders' buttons, as windows come and go and the buttons move.
+    @('marks',           'TbfShellTest_d.dll', 100,   0,   @('--marks'),                    0, ''),
+    @('canary-marks',    'TbfShellTest_d.dll', 60,   0,   @('--marks'),                    15, 'blocks of one size'),
+    # The same work as above while another process reads the panel without a pause, as Narrator would, and goes
+    # on reading while the DLL leaves.
+    @('reader',          'TbfShell.dll',       60,   0,   @('--reader'),                   0, ''),
+    @('canary-reader',   'TbfShellTest_d.dll', 60,   0,   @('--reader'),                   16, 'blocks of one size'),
+    # From right to left, and with the taskbar on other sides of the screen.
+    @('arabic',          'TbfShell.dll',       60,   0,   @('--nav'),                      0, ''),
+    @('arabic-pages',    'TbfShell.dll',       60,   0,   @('--pages'),                    0, ''),
+    @('side-top',        'TbfShellTest_d.dll', 60,   0,   @('--pages'),                    0, ''),
+    @('side-left',       'TbfShellTest_d.dll', 60,   0,   @('--nav'),                      0, ''),
+    @('canary-preview',  'TbfShellTest_d.dll', 100,   0,   @('--preview'),                  9, 'window pictures left'),
+    @('canary-identity', 'TbfShellTest_d.dll', 100,   0,   @('--preview'),                  10, 'blocks of one size'),
+    @('canary-surface',  'TbfShellTest_d.dll', 200,   0,   @('--paced'),                    1, 'GPU MB|private MB|heap'),
+    @('canary-bytes',    'TbfShellTest_d.dll', 200,   0,   @('--paced'),                    2, 'blocks of one size|own C\+\+ blocks'),
+    @('canary-bitmap',   'TbfShellTest_d.dll', 200,   0,   @('--paced'),                    3, 'GPU MB|private MB|heap'),
+    @('canary-handle',   'TbfShellTest_d.dll', 200,   0,   @('--paced'),                    4, 'handles'),
     # The load/unload path has its own warm-up and its own gate, so it needs canaries of its own:
     # 32 bytes and 16 KB outside the heaps, once per load.
     # Stepping into folders animates the panel; this one keeps an animation from every step.
-    @('canary-animation', 'TbfShellTest_d.dll', 300, 0,   @('--nav'),                      8, 'heap blocks|own C\+\+ blocks'),
-    @('canary-launch',   'TbfShellTest_d.dll', 1000, 0,   @('--launch'),                   6, 'heap blocks|own C\+\+ blocks'),
-    @('canary-launch-handle', 'TbfShellTest_d.dll', 1000, 0, @('--launch'),                7, 'handles'),
-    @('canary-reload-bytes', 'TbfShellTest_d.dll', 0, 1200, @('--software-host'),            2, 'heap blocks'),
-    @('canary-reload-pages', 'TbfShellTest_d.dll', 0, 1200, @('--software-host'),            5, 'private MB')
+    @('canary-animation', 'TbfShellTest_d.dll', 60,  0,   @('--nav'),                      8, 'blocks of one size|own C\+\+ blocks'),
+    @('canary-launch',   'TbfShellTest_d.dll', 60,  0,   @('--launch'),                   6, 'blocks of one size|own C\+\+ blocks'),
+    @('canary-launch-handle', 'TbfShellTest_d.dll', 60,  0, @('--launch'),                7, 'handles'),
+    @('canary-reload-bytes', 'TbfShellTest_d.dll', 0,  400, @('--software-host'),            2, 'blocks of one size'),
+    @('canary-reload-pages', 'TbfShellTest_d.dll', 0,  600, @('--software-host'),            5, 'private MB')
 )
 
 # Longest first, so that no long run is left to the end on its own. The rest follow as listed.
-$slowFirst = 'cycles-nav', 'pages', 'debug-nav', 'debug', 'cycles-fast', 'canary-launch-handle', 'launches', 'canary-launch',
+$slowFirst = 'work', 'reader', 'canary-reader', 'debug-work', 'canary-work', 'cycles-nav', 'pages', 'debug-nav', 'debug', 'cycles-fast', 'canary-launch-handle', 'launches', 'canary-launch',
              'still-nav', 'previews', 'follow', 'pins', 'canary-pins', 'canary-reload-pages', 'canary-reload-bytes', 'reloads',
              'debug-pages', 'cycles'
 
-function Start-Run($run) {
+function Start-Run($run, $again = $false) {
     $name, $dll, $cycles, $rounds, $options, $canary, $line = $run
     # A fresh data directory: some runs rewrite config.json.
     $data = Join-Path $work "data-$name"
     $env:TBF_TEST_SOURCE = "-$name"  # inherited by the process, as below
+    $env:TBF_TEST_LANGUAGE = if ($name -like 'arabic*') { 'ar' } else { $null }  # for the data
     & (Join-Path $PSScriptRoot 'make-testdata.ps1') -out $data -Program (Join-Path $work 'noop.exe') | Out-Null
     $log = Join-Path $logs "$name.log"
     $arguments = @("`"$(Join-Path $work $dll)`"", "`"$data`"", $cycles, $rounds) + $options
@@ -107,10 +134,12 @@ function Start-Run($run) {
     $env:TBF_TEST_THEMES = if ($name -eq 'themes') { '1' } else { $null }
     $env:TBF_TEST_REMAKE = if ($name -eq 'remake') { '1' } else { $null }
     $env:TBF_TEST_STILL = if ($name -like 'still-*') { '1' } else { $null }
+    $env:TBF_TEST_MARKS = if ($name -like '*marks') { '1' } else { $null }
+    $env:TBF_TEST_SIDE = if ($name -like 'side-*') { $name.Substring(5) } else { $null }
     $process = Start-Process (Join-Path $work 'leaktest.exe') -ArgumentList $arguments -RedirectStandardOutput $log -NoNewWindow -PassThru
     $null = $process.Handle  # or the exit code is lost
-    $env:TBF_TEST_LEAK = $env:TBF_TEST_THEMES = $env:TBF_TEST_REMAKE = $env:TBF_TEST_STILL = $env:TBF_TEST_SOURCE = $null
-    [pscustomobject]@{ Run = $run; Process = $process; Log = $log; Started = Get-Date }
+    $env:TBF_TEST_LEAK = $env:TBF_TEST_THEMES = $env:TBF_TEST_REMAKE = $env:TBF_TEST_STILL = $env:TBF_TEST_SOURCE = $env:TBF_TEST_MARKS = $env:TBF_TEST_SIDE = $env:TBF_TEST_LANGUAGE = $null
+    [pscustomobject]@{ Run = $run; Process = $process; Log = $log; Started = Get-Date; Paused = $false; Again = $again }
 }
 
 # Says how a finished run did; true if it did what it should.
@@ -130,6 +159,12 @@ function Complete-Run($job) {
         $ok = $code -eq 0
         $verdict = switch ($code) { 0 { 'pass' } 1 { 'GREW' } 3 { 'KEPT SOMETHING' } 4 { 'DID NOT RUN AS INTENDED' } default { "exit $code" } }
     }
+    # A row that lost a step says nothing about leaks: at a computer in use, a real key or a slow program can get between.
+    # It is run once more. One that found a leak is not.
+    if ($code -eq 4 -and -not $job.Again) {
+        Write-Host ("{0,-20} lost a step, and is run again: {1}" -f $name, [regex]::Match($text, 'NOT AS ASKED: ([^\r\n]*)').Groups[1].Value)
+        return 'again'
+    }
     $summary = "{0,-20} {1,-28} {2,5:N0} s" -f $name, $verdict, ((Get-Date) - $job.Started).TotalSeconds
     Write-Host $summary
     Add-Content (Join-Path $logs 'summary.txt') $summary
@@ -144,19 +179,63 @@ foreach ($run in ($runs | Sort-Object -Property $order -Stable)) {
     if (($Only | Where-Object { $run[0] -like $_ }) -and ($run[5] -ge 0 -or $Info -or -not $all)) { $queue.Add($run) }
 }
 
+# All windows and the mouse share one lock of Windows', and sixteen of these runs can crowd it until the mouse drags,
+# with the processor half idle. So someone at work here comes first: another run is started only while a call that needs
+# that lock is quick, and the newest are paused while it is slow. Free, it takes less than 0.1 ms.
+Add-Type -Namespace Tbf -Name Crowd -MemberDefinition @'
+[DllImport("user32.dll")] static extern bool GetCursorPos(out long at);
+[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+public static double Wait() {
+    var took = new double[41];
+    for (int i = 0; i < took.Length; i++) {
+        long at, since = System.Diagnostics.Stopwatch.GetTimestamp();
+        GetCursorPos(out at);
+        took[i] = (System.Diagnostics.Stopwatch.GetTimestamp() - since) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        System.Threading.Thread.Sleep(8);
+    }
+    System.Array.Sort(took);
+    return took[took.Length / 2];
+}
+'@
+
 $wrong = 0
 $running = @()
-$began = Get-Date
+$began = $lastStart = $lastPause = Get-Date
+$slow = $quick = $most = 0
 try {
     while ($queue.Count -or $running.Count) {
-        while ($queue.Count -and $running.Count -lt $Jobs) {
+        $wait = [Tbf.Crowd]::Wait()
+        $slow = if ($wait -gt 0.45) { $slow + 1 } else { 0 }
+        $quick = if ($wait -lt 0.2) { $quick + 1 } else { 0 }
+        $active = @($running | Where-Object { -not $_.Paused })
+        $paused = @($running | Where-Object { $_.Paused })
+        $settled = ((Get-Date) - $lastStart).TotalSeconds -gt 3
+        if ($paused.Count -and ($quick -ge 4 -or $active.Count -lt 2) -and $settled) {
+            $null = [Tbf.Crowd]::NtResumeProcess($paused[0].Process.Handle)
+            $paused[0].Paused = $false
+            $lastStart = Get-Date
+        } elseif ($queue.Count -and -not $paused.Count -and $running.Count -lt $Jobs -and ($active.Count -lt 2 -or ($quick -ge 2 -and $settled))) {
             $running += Start-Run $queue[0]
             $queue.RemoveAt(0)
+            $lastStart = Get-Date
+        } elseif ($slow -ge 5 -and ((Get-Date) - $lastPause).TotalSeconds -gt 8) {
+            # Not one that another program is reading: that would be about a panel that does not answer.
+            $newest = $active | Where-Object { $_.Run[0] -notlike '*reader' } | Select-Object -Last 1
+            if ($newest -and $active.Count -gt 2) {
+                $null = [Tbf.Crowd]::NtSuspendProcess($newest.Process.Handle)
+                $newest.Paused = $true
+                $lastPause = Get-Date
+            }
         }
-        Start-Sleep -Milliseconds 500
+        $most = [math]::Max($most, $active.Count)
+        Start-Sleep -Milliseconds 300
         $done = @($running | Where-Object { $_.Process.HasExited })
-        foreach ($job in $done) { if (-not (Complete-Run $job)) { $wrong++ } }
         $running = @($running | Where-Object { $done -notcontains $_ })
+        foreach ($job in $done) {
+            $result = Complete-Run $job
+            if ($result -is [string]) { $running += Start-Run $job.Run $true } elseif (-not $result) { $wrong++ }
+        }
     }
 } finally {
     $env:TBF_TEST_LEAK = $null

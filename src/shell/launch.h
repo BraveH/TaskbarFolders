@@ -7,8 +7,9 @@
 namespace tbf::launch {
 
 // Resolve: `target` is the data directory, whose shortcuts TbfOpen.exe is to read.
-// Jump and Follow: `command` is what TbfOpen.exe is to be given (common\run.h, --jump, --follow).
-enum class Verb { Open, RunAsAdmin, ShowInExplorer, Resolve, Jump, Follow };
+// From Jump on, `command` is what TbfOpen.exe is to be given (common\run.h). An Edit is waited for before
+// anything else is started, so that one change to the folders finds what the one before it has left.
+enum class Verb { Open, RunAsAdmin, ShowInExplorer, Resolve, Jump, Follow, Edit, OpenAll, List, Spots };
 
 struct Request {
     std::wstring target;
@@ -21,6 +22,10 @@ struct Request {
 // `moduleDirectory` is where TbfOpen.exe is. A dry run only logs, for the tests.
 void Start(bool dryRun, const std::wstring& moduleDirectory);
 void Post(Request request);
+bool EditFailed();  // since this was last asked
+// Whether TbfOpen.exe is still finding out where the taskbar's buttons are. There is one of it at most, and it
+// is ended if it takes far too long; `failed` says that this has just happened.
+bool FindingSpots(bool* failed);
 void Stop();  // returns when the thread has ended and released everything
 
 }  // namespace tbf::launch

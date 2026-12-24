@@ -26,14 +26,31 @@ constexpr wchar_t kRunAsAdmin[] = L"runas";
 constexpr wchar_t kShow[] = L"show";  // show the target in File Explorer
 constexpr wchar_t kResolve[] = L"--resolve";
 constexpr wchar_t kTargetsFile[] = L"targets.tsv";  // what --resolve writes into the data directory
+// A change to the folders made in the panel (open\change.h): --edit, the data directory, what kind, the item,
+// the folder it goes to, its place there, and its new name; what a kind has no use for is empty.
+constexpr wchar_t kEdit[] = L"--edit";
+constexpr int kEditArguments = 8;  // the program's name included
+// Everything in a folder, started one after another: --open-all, the data directory, the folder (edit::Text).
+constexpr wchar_t kOpenAll[] = L"--open-all";
+constexpr int kOpenAllArguments = 4;
+// What is in a directory (open\list.h): --list, the data directory, the panel's window and a token, the
+// directory, how many files at most, "newest" or "name", the pictures' side in pixels, the language. It tells
+// the panel each time there is more to show, with the token as wParam; the panel answers 0 once it has no
+// more use for it.
+constexpr wchar_t kList[] = L"--list";
+constexpr int kListArguments = 10;
+constexpr unsigned kListMessage = 0x8000 + 13;  // WM_APP + 13
+// Where the taskbar's buttons for the folders are (open\spots.h): --spots, the panel's window, a token. The
+// answers are WM_COPYDATA messages of kSpots (common\product.h).
+constexpr wchar_t kFindSpots[] = L"--spots";
 constexpr wchar_t kJump[] = L"--jump";
 constexpr int kJumpArguments = 11;  // the program's name included
 constexpr unsigned kJumpMessage = 0x8000 + 9;  // WM_APP + 9
 constexpr wchar_t kListClass[] = L"Windows.UI.Core.CoreWindow";  // the class of the list's window
 // While a folder is shown, TbfOpen.exe says where its pin's button is (--follow panel token appId x y,
-// the point being somewhere on the panel's monitor): the message's lParam holds the button's middle
-// and top in screen pixels, both kNowhere if it cannot be seen. The panel answers 0 once it has no
-// more use for it.
+// the point being somewhere on the panel's monitor): the message's lParam holds the button's middle in
+// screen pixels, both parts kNowhere if it cannot be seen. The panel answers 0 once it has no more use
+// for it.
 constexpr wchar_t kFollow[] = L"--follow";
 constexpr int kFollowArguments = 7;  // the program's name included
 constexpr unsigned kFollowMessage = 0x8000 + 12;  // WM_APP + 12

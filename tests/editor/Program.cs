@@ -227,6 +227,87 @@ static class Program
         Directory.Delete(other, true);
     }
 
+    // Every text the window asks for has a translation in every language, with the same things filled in.
+    static void Speaking([System.Runtime.CompilerServices.CallerFilePath] string here = "")
+    {
+        Words.Use("en");
+        Check(Words.T("Undo") == "Undo" && Words.Count("{0} item|{0} items", 1) == "1 item" && Words.Count("{0} item|{0} items", 5) == "5 items", "English");
+        Check(Words.All.Count >= 2 && Words.All.Any(known => known.Code == "ar"), "there is Arabic besides");
+        Words.Use("ar");
+        Check(Words.T("Undo") != "Undo" && Words.Direction == System.Windows.FlowDirection.RightToLeft, "in Arabic, from right to left");
+        Check(new[] { 0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111 }.Select(n => Words.FormOf("ar", n)).SequenceEqual([0, 1, 2, 3, 3, 4, 4, 5, 5, 3, 4]), "its six forms");
+        Words.Use("xx");
+        Check(Words.T("Undo") == "Undo" && Words.Direction == System.Windows.FlowDirection.LeftToRight, "a language there is none of is English");
+        Words.Use("en");
+
+        var root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
+        var asked = new HashSet<string>();
+        var call = new System.Text.RegularExpressions.Regex("""(?<![\w.])(?:T|Count|Section|Caption|Card|ShowToast|Fault|Entry|Offer)\((?:[\w.]+, )?"((?:[^"\\]|\\.)+)""" + "\"");
+        foreach (var file in Directory.GetFiles(Path.Combine(root, "editor"), "*.cs"))
+            foreach (System.Text.RegularExpressions.Match found in call.Matches(File.ReadAllText(file)))
+                if (!found.Groups[1].Value.EndsWith("Button")) asked.Add(System.Text.RegularExpressions.Regex.Unescape(found.Groups[1].Value));
+        foreach (System.Text.RegularExpressions.Match found in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(root, "editor", "MainWindow.xaml")), "l:T '([^']+)'"))
+            asked.Add(found.Groups[1].Value);
+        Check(asked.Count > 150, "the window's texts were found");
+        var panel = new HashSet<string>();
+        foreach (var file in Directory.GetFiles(Path.Combine(root, "src"), "*.cpp", SearchOption.AllDirectories).Where(file => !file.Contains(@"\loader\")))
+            foreach (System.Text.RegularExpressions.Match found in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), """(?:Say|Count)\((?:[\w.!]+ \? )?L"((?:[^"\\]|\\.)+)""" + "\""))
+                panel.Add(System.Text.RegularExpressions.Regex.Unescape(System.Text.RegularExpressions.Regex.Replace(found.Groups[1].Value, @"\\x([0-9A-F]{4})", @"\u$1")));
+        Check(panel.Count > 25, "and the panel's");
+        foreach (var file in Directory.GetFiles(Path.Combine(root, "languages"), "*.json"))
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+            var code = Path.GetFileNameWithoutExtension(file);
+            foreach (var (part, wanted) in new[] { ("settings", asked), ("panel", panel) })
+            {
+                var texts = json.RootElement.GetProperty(part).EnumerateObject().ToDictionary(text => text.Name, text => text.Value.GetString()!);
+                foreach (var missing in wanted.Where(text => !texts.ContainsKey(text))) Check(false, $"{code}, {part}: no text for “{missing}”");
+                foreach (var (english, said) in texts)
+                {
+                    static string Holes(string text) => string.Join("", System.Text.RegularExpressions.Regex.Matches(text, @"\{\d\}").Select(hole => hole.Value).Distinct().Order());
+                    if (!english.Contains('|')) Check(Holes(english) == Holes(said), $"{code}: “{english}” is filled in the same way");
+                    else Check(code != "ar" || said.Split('|').Length == 6, $"{code}: “{english}” has all its forms");
+                }
+            }
+        }
+    }
+
+    // The panel's changes come by way of the file, from another program.
+    static void Meanwhile()
+    {
+        var directory = Fresh();
+        var store = new Store(directory);
+        store.Save(With("One"));
+        Check(!store.ChangedElsewhere(), "what this program wrote is no news");
+        var other = new Store(directory);
+        other.Load();
+        var changed = With("One", "Two");
+        changed.Folders[0].Live = "shell:Downloads";
+        changed.Folders[0].LiveCount = 7;
+        changed.Folders[1].OpenAllUnasked = true;
+        changed.Settings.MarkFolders = false;
+        changed.Settings.Language = "ar";
+        other.Save(changed);
+        Check(store.ChangedElsewhere(), "what another wrote is");
+        var config = With("One");
+        var shown = config.Folders;
+        config.Become(store.Load());
+        Check(ReferenceEquals(shown, config.Folders) && Names(config) == "One,Two" && !store.ChangedElsewhere(), "taken over, in the list that is shown");
+        Check(config.Folders[0] is { IsLive: true, TakesItems: false, LiveCount: 7 } && config.Folders[1].OpenAllUnasked == true && !config.Settings.MarkFolders, "with all that is new");
+        Check(store.Language() == "ar" && new Store(Fresh()).Language() == null, "the language, without reading the folders");
+        // Two at once: neither's file is ever half of anything.
+        var writers = Enumerable.Range(0, 4).Select(which => Task.Run(() =>
+        {
+            var own = new Store(directory);
+            for (var i = 0; i < 25; i++) own.Save(With($"W{which}-{i}"));
+        })).ToArray();
+        var broken = 0;
+        while (!Task.WaitAll(writers, 1))
+            try { if (new Store(directory).Load() is not { Folders.Count: > 0 }) broken++; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Check(broken == 0 && new Store(directory).Load().Folders.Count == 1, "many writers, one after another");
+    }
+
     static void Places()
     {
         var config = With("Create", "Code");
@@ -267,6 +348,8 @@ static class Program
     static int Main()
     {
         Places();
+        Speaking();
+        Meanwhile();
         Saving();
         Recovering();
         Addresses();

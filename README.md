@@ -1,8 +1,10 @@
 # Taskbar Folders
 
-Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel above it, in the style of
+Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel beside it, in the style of
 a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
-scrollbar or pages when there is too much to fit.
+scrollbar or pages when there is too much to fit. A folder can also show what is in a directory at the
+moment, such as Downloads; typing finds anything in any folder; and Ctrl and the mouse rearrange them.
+In English and Arabic.
 
 ![A folder opens from the taskbar, a folder inside it opens in the same panel, pages turn, and the
 panel follows Windows between dark and light and its accent colour](docs/taskbar-folders.webp)
@@ -145,8 +147,24 @@ else) leaves a few KB behind in Explorer until it restarts; that is Windows' own
 change a pin when you change a folder.
 
 In the panel: click an icon to open it, click a folder to step in, the arrow at the top left (or
-Backspace) to go back, Esc or a click anywhere else to close. Arrows move, Enter opens, typing
-jumps to a name, Ctrl+Shift+Enter opens as administrator.
+Backspace) to go back, Esc or a click anywhere else to close. Arrows move, Enter opens,
+Ctrl+Shift+Enter opens as administrator.
+
+**Finding things.** Type, and the panel shows what matches in every folder, at any depth, with the
+folder each is in; Enter opens the first. The first letters of the words do too: *vsc* finds Visual
+Studio Code. The glass at the top right, or Ctrl+F, starts the same.
+
+**Changing the folders.** Hold **Ctrl** and drag an icon: to another place, onto a folder to put it in,
+or onto the way back at the top left to put it in the folder above. Without Ctrl nothing can be moved by
+accident. With the keyboard, Ctrl and the arrows move what is selected, F2 renames it, Ctrl+Delete
+removes it and Ctrl+Z puts it back. Ctrl+right-click (or Shift+right-click) has **Rename** and **Remove
+from the folder**, and what was removed can be put back with **Undo** for a moment. The settings window,
+if it is open, follows.
+
+**Opening everything in a folder.** Click it with the middle button, or press Ctrl+Enter on it, or choose
+**Open everything in it…** in its right-click menu. The panel first shows what would start and asks.
+**Don't ask again for this folder** is for that folder only; **Ask first**, on the folder's page in the
+settings window, brings the question back. Folders inside it stay closed.
 
 The panel counts as part of the taskbar: while it is open an auto-hiding taskbar stays up. It is
 light or dark as Windows' taskbar is, and takes Windows' accent colour; with one of Windows' contrast
@@ -154,7 +172,7 @@ themes it takes the theme's colours. With *Animation effects*
 switched off (Settings, *Accessibility*, *Visual effects*) nothing in it moves or fades: it opens,
 closes, steps into folders and turns pages at once.
 
-The point under the panel stays on the folder's button. When the taskbar moves it (a window opens,
+The panel's point stays on the folder's button. When the taskbar moves it (a window opens,
 say), the point goes after it, as far as the panel's edge; the panel itself stays where it is. Finding
 the button is done from outside explorer, by `TbfOpen.exe`, which runs for as long as the panel is
 open.
@@ -168,6 +186,19 @@ Set on each folder that is pinned to the taskbar; it holds for every folder open
 - **When it doesn't all fit**: scroll, or pages. Pages turn with the mouse wheel, a touchpad swipe,
   dragging, the dots below, the arrow keys or Page Up and Page Down.
 
+## Live folders
+
+A folder can show a directory instead of what you put in it: its newest files first (or by name), each
+with its picture and time. Choose **Downloads, live**, **Screenshots, live** or **Another directory,
+live…** in the File or Add menu, or switch a folder under **What is in it**. Click a file to open it, or
+drag it out of the panel into a mail, a browser or another directory, which gets a copy. A directory
+among the files opens in the panel in the same way. The last icon opens the whole directory in File
+Explorer.
+
+The directory is read each time the folder opens, and never watched. `TbfOpen.exe` reads it and has
+Windows make the files' pictures, so that a slow disk, and the code of other programs that draws those
+pictures, stay out of explorer.
+
 ## A folder's icon
 
 On its taskbar pin and inside another folder, a folder shows a picture made from the first four
@@ -180,12 +211,14 @@ name.
 Programs behave as their taskbar buttons do, **whether or not they are pinned to the taskbar**.
 A folder never pins anything:
 
-- A bar under an icon means the program has a window open.
+- A bar under an icon means the program has a window open. A folder has one when anything in it does,
+  at any depth, and so has the folder's own button on the taskbar. (**Settings › Open programs** turns
+  the bars under folders off.)
 - Resting the pointer on it shows its windows above it. Click one to go to it, or close it there.
 - Right-click opens the taskbar's own list for it, right on the icon: the program's tasks and
   recent files, pin or unpin, end task, close window.
-- **Shift**+right-click opens the plain menu: open, run as administrator, open the file's location,
-  edit folder. A right-click on a folder or on the panel's background gives this menu too. **Edit
+- **Shift** or **Ctrl**+right-click opens the plain menu: open, run as administrator, open the file's
+  location, rename, remove, edit folder. A right-click on a folder or on the panel's background gives this menu too. **Edit
   folder…** opens the settings window at that very folder, however deep, with the item picked.
 
 The folder asks Windows the same questions the taskbar does: what each program is filed under, and
@@ -196,6 +229,27 @@ is looked up by name for the Windows DLL on your computer (see *Windows updates*
 does not fit, matching goes by what windows and shortcuts say of themselves and right-click gives the
 plain menu, as it also does for items that are not programs. A click on an icon always starts the
 program, even if it is already running.
+
+## Taskbars on other sides
+
+The panel opens away from the taskbar, wherever that is: down from one at the top, sideways from one at
+the left or right, with its point on the folder's button. (Windows 11 23H2 only has a taskbar at the
+bottom, so the other sides have been tried with a stand-in and not with a real one.)
+
+## Screen readers
+
+Narrator and others can read the panel: the folder's name and how many things are in it, each item with
+its place, whether it is a folder and whether it is open, the buttons, and the question before everything
+in a folder is opened. What the arrows land on is said, and so is what has been moved, renamed, removed
+or put back.
+
+## Languages
+
+English and Arabic. It speaks Windows' language if it can; **Settings › Language** chooses another. In
+Arabic the panel and the settings window run from right to left. The installer is in English.
+
+A language is one file, `languages\<code>.json`, with every text beside its English. Another can be
+added by copying `ar.json`; `tests\editor` says what is missing from one.
 
 ## If it stops
 
@@ -236,7 +290,7 @@ instead. `tests\updates.ps1` tries all of this against a stand-in for GitHub on 
 
 ## Data
 
-`%LOCALAPPDATA%\TaskbarFolders`: `config.json`, `icons\`, `pins\`, `shell.log`, `state\`,
+`%LOCALAPPDATA%\TaskbarFolders`: `config.json`, `icons\`, `pins\`, `live\`, `undo.json`, `shell.log`, `state\`,
 `targets.tsv` (what the taskbar files each item under), `jump\` (a shortcut for each program named by
 its path, so that the right-click list can name and pin it) and, after a Windows update,
 `offsets.txt` and `jump.txt`.
@@ -272,19 +326,20 @@ you choose to install, nothing here goes on the network.
 
 | | |
 |---|---|
-| `build\unit.exe` | configuration reading and grid layout |
+| `build\unit.exe` | configuration reading, grid layout, changing and searching the folders, the words |
 | `build\listcheck.exe` | the right-click list's places on this computer: sets each value and reads it back, showing nothing |
 | `build\render.exe <data> <appId> out.png` | draws a folder to a picture, at any scale and screen size |
 | `build\pictures.exe <dll> <data>` | what the panel shows once animations are over, and with `--recover` what it does when its graphics are lost; also the last steps of the leak matrix |
 | `dotnet run --project tests\editor` | the settings window's code: that folders survive a crash, a damaged file and another program |
-| `tests\run-leaktests.ps1` | the leak matrix, canaries included; rows run side by side, so it wants an otherwise idle computer |
+| `tests\run-leaktests.ps1` | the leak matrix, canaries included; about half an hour. Rows run side by side, as many as the computer bears without its mouse and windows getting slow; `-NoPictures` leaves the pictures of the test's own panel out |
 | `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
 | `tests\switch-check.ps1` | real clicks on two folders' pins, one ever sooner after the other: the second is the one that has to be open in the end |
 | `tests\live-check.ps1 -Step list -Into name -Items a,b` | the right-click list on those items |
 | `tests\updates.ps1 -Installer <new msi> -Older <other msi>` | updating, against `tests\fake-github.py` on this computer: what is downloaded, what is refused and what the window says after; installs nothing. It builds its own test copy of the settings window |
 
 The leak matrix is the gate for anything that goes into explorer: every run must pass, and each
-deliberate "canary" leak must be caught. For a small change, run the rows that execute what changed
+deliberate "canary" leak must be caught. It judges the size of memory block that grew the most, not only the
+total: a leak leaves blocks of the same size at every opening, so a hundred openings tell. For a small change, run the rows that execute what changed
 and their canaries (`-Only pins,canary-pins`); before a release, run them all.
 
 ## Layout

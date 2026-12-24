@@ -29,9 +29,13 @@ public static class Pins
     // The identity a folder's pin is given. Windows holds a button's name by its identity for as long as
     // Explorer runs, so a folder that is renamed or repainted takes another one: its own, then a few
     // characters that stand for the name and picture it has now (the icon file is named after its content).
+    // So does one that opens by a copy of this program that is not the installed one.
     static string Identity(Node folder, string icon) =>
         Config.AppIdPrefix + folder.Id + "." + Convert.ToHexString(SHA256.HashData(
-            Encoding.UTF8.GetBytes(folder.Name + "\n" + Path.GetFileName(icon))))[..8].ToLowerInvariant();
+            Encoding.UTF8.GetBytes(folder.Name + "\n" + Path.GetFileName(icon) + (Installed ? "" : "\n" + StubPath))))[..8].ToLowerInvariant();
+
+    static bool Installed => StubPath.StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Programs", "TaskbarFolders") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     // Whether a pin of this identity is this folder's: the one it goes by in the configuration, or one
     // given to it here.
@@ -144,7 +148,11 @@ public static class Pins
         if (!File.Exists(icon)) Files.Write(icon, bytes);
         var identity = Identity(folder, icon);
         var shortcut = ShortcutPath(store, folder);
-        ShellInterop.WriteShortcut(shortcut, StubPath, "--appid " + identity, icon, identity, folder.Name);
+        // One that is as it should be is left alone: the taskbar may be reading it at this moment.
+        var there = File.Exists(shortcut) ? ShellInterop.ReadShortcut(shortcut) : null;
+        if (there == null || !there.Target.Equals(StubPath, StringComparison.OrdinalIgnoreCase) || there.Arguments != "--appid " + identity ||
+            !there.IconPath.Equals(icon, StringComparison.OrdinalIgnoreCase) || there.Description != folder.Name)
+            ShellInterop.WriteShortcut(shortcut, StubPath, "--appid " + identity, icon, identity, folder.Name);
         // Earlier pictures go, but for one that a pin still shows until it has been replaced.
         var shown = store.OnTaskbar
             ? PinnedCopies(folder).Select(copy => ShellInterop.ReadShortcut(copy)?.IconPath ?? "").ToList()

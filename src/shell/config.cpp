@@ -47,7 +47,15 @@ void ReadItem(const json::Value& object, Item& item, size_t& count) {
     item.runAsAdmin = Flag(object, L"runAsAdmin", false);
     const double columns = Number(object, L"columns", 0);
     item.columns = columns >= 1 && columns <= 64 ? static_cast<int>(columns) : 0;
-    if (item.isFolder) ReadItems(object, item, count);
+    if (!item.isFolder) return;
+    item.live = Text(object, L"live").substr(0, 1000);
+    const double most = Number(object, L"liveCount", 23);
+    item.most = most >= 1 && most <= 200 ? static_cast<int>(most) : 23;
+    item.byName = Text(object, L"liveOrder") == L"name";
+    item.unasked = Flag(object, L"openAllUnasked", false);
+    const std::wstring style = Text(object, L"iconStyle");
+    item.ownPicture = !style.empty() && style != L"contents";
+    if (item.live.empty()) ReadItems(object, item, count);
 }
 
 void ReadItems(const json::Value& object, Item& folder, size_t& count) {
@@ -91,14 +99,16 @@ std::shared_ptr<const Config> ParseConfig(const char* bytes, size_t length, std:
         if (width >= 10 && width <= 95) config->settings.maxWidthShare = static_cast<float>(width / 100);
         if (height >= 10 && height <= 95) config->settings.maxHeightShare = static_cast<float>(height / 100);
         config->settings.keepTaskbarShown = Flag(*settings, L"keepTaskbarShown", true);
+        config->settings.markFolders = Flag(*settings, L"markFolders", true);
+        config->settings.language = Text(*settings, L"language").substr(0, 20);
     }
     size_t count = 0;
     for (const json::Value& value : folders->items) {
         if (value.type != json::Type::Object) continue;
         Folder folder;
         ReadItem(value, folder, count);
+        if (!folder.isFolder) ReadItems(value, folder, count);
         folder.isFolder = true;
-        if (folder.items.empty()) ReadItems(value, folder, count);
         folder.paged = Text(value, L"view") == L"pages";
         if (Text(value, L"sizing") == L"grid") {
             const double columns = Number(value, L"maxColumns", 4), rows = Number(value, L"maxRows", 3);

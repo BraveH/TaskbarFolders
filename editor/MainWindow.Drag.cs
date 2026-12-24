@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -90,9 +91,9 @@ public partial class MainWindow
         if (item?.DataContext is not Node tile || tile == dragged) return (null, null);
         var x = e.GetPosition(item).X / Math.Max(1, item.ActualWidth);
         var inMiddle = x is > 0.25 and < 0.75;
-        if (inMiddle && dragged != null && tile.IsFolder && !dragged.Descendants().Contains(tile)) return (tile, "into");
+        if (inMiddle && dragged != null && tile.TakesItems && !dragged.Descendants().Contains(tile)) return (tile, "into");
         // From outside: into a folder, or a single picture onto anything, which becomes its icon.
-        if (inMiddle && dragged == null && (tile.IsFolder || Pictures_Only(Incoming.Read(e.Data)))) return (tile, "into");
+        if (inMiddle && dragged == null && (tile.TakesItems || Pictures_Only(Incoming.Read(e.Data)))) return (tile, "into");
         return (tile, x < 0.5 ? "before" : "after");
     }
 
@@ -150,10 +151,11 @@ public partial class MainWindow
             ShowToast("There was nothing in that drop to add.");
             return;
         }
+        if (Refuses(folder)) return;
         var nodes = things.Select(thing => Library.FromThing(store, thing)).ToList();
         Add(folder, nodes, at);
-        var what = nodes.Count == 1 ? $"“{nodes[0].Name}”" : $"{nodes.Count} items";
-        ShowToast($"Added {what} to “{folder.Name}”.", "Undo", () =>
+        ShowToast(nodes.Count == 1 ? T("Added “{0}” to “{1}”.", nodes[0].Name, folder.Name)
+            : Count("Added {0} item to “{1}”.|Added {0} items to “{1}”.", nodes.Count, folder.Name), T("Undo"), () =>
         {
             foreach (var node in nodes) folder.Items!.Remove(node);
             Changed();
@@ -190,7 +192,7 @@ public partial class MainWindow
 
     // A folder cannot go into itself or into what it holds.
     bool CanMove(Node dragged, Node? folder) =>
-        folder == null ? dragged.IsFolder : folder != dragged && !dragged.Descendants().Contains(folder);
+        folder == null ? dragged.IsFolder : folder.TakesItems && folder != dragged && !dragged.Descendants().Contains(folder);
 
     void Tree_DragOver(object sender, DragEventArgs e)
     {
@@ -252,7 +254,7 @@ public partial class MainWindow
         }
         var things = Incoming.Read(e.Data);
         if (things.Count == 0) return;
-        var into = target ?? AddRootFolder("New folder");
+        var into = target ?? AddRootFolder(T("New folder"));
         Take(things, into, -1);
         OpenFolder(into);
     }

@@ -21,6 +21,9 @@ public:
     // The PNG at `path` as a square bitmap of `pixels` a side, or null if it cannot be read.
     ID2D1Bitmap* Get(ID2D1RenderTarget* target, IWICImagingFactory* wic, const std::wstring& path, UINT pixels);
     void Clear() { bitmaps_.clear(); }
+    void TryAgain() {  // those that could not be read may be there by now
+        for (auto at = bitmaps_.begin(); at != bitmaps_.end();) at = at->second ? std::next(at) : bitmaps_.erase(at);
+    }
     size_t Size() const { return bitmaps_.size(); }
     // Some picture that was read (entries for unreadable files are null), for the leak canary.
     ID2D1Bitmap* Any() const {
@@ -39,6 +42,19 @@ D2D1_COLOR_F BubbleEdge();  // the line around it, as it looks over the fill
 D2D1_COLOR_F BubbleLine();  // the same line, to draw over the fill
 void DrawBubbleShadow(ID2D1RenderTarget* target, ID2D1Geometry* outline, ID2D1SolidColorBrush* brush);
 
+// A line of text being typed: a new name, or what to look for.
+struct Typing {
+    std::wstring text;
+    size_t caret = 0;
+    bool all = false;  // all of it is selected: the next letter replaces it
+};
+
+// By the first letter that has a direction.
+bool WrittenRightToLeft(const std::wstring& text);
+
+// What can be pressed besides the items.
+enum class Part { None, Back, Search, Action, Check, Open, Cancel };
+
 struct PageView {
     const std::vector<Item>* items = nullptr;
     const Layout* layout = nullptr;
@@ -47,10 +63,27 @@ struct PageView {
     float scroll = 0;
     int hover = -1;     // under the pointer
     int selected = -1;  // chosen with the keyboard
-    bool overBack = false;
-    const std::vector<char>* running = nullptr;  // per item: its program has a window open
-    float calloutX = 0;  // where the callout points, from the panel's left edge
-    float scale = 1;     // device pixels per unit
+    Part over = Part::None;
+    const std::vector<char>* running = nullptr;  // per item: its program, or one in it, has a window open
+    float callout = 0;  // where the callout points, along the taskbar, from the body's corner
+    Side side = Side::Bottom;
+    float scale = 1;        // device pixels per unit
+    bool mirrored = false;  // right to left
+    const wchar_t* empty = nullptr;  // what to say where there are no items
+    const wchar_t* hint = nullptr;   // said in the title's place, quietly
+    const wchar_t* action = nullptr;  // a button beside it
+    const Typing* search = nullptr;  // looking for this: shown instead of the title
+    const Typing* name = nullptr;    // the new name of item `renamed`
+    int renamed = -1;
+    int moving = -1;  // the item being dragged, where it is and where it would go
+    float dragX = 0, dragY = 0;
+    Landing landing;
+    // The question before everything in a folder is opened, instead of the items.
+    const Item* asked = nullptr;
+    const wchar_t* question = nullptr;
+    const wchar_t* besides = nullptr;  // a quieter line under it
+    bool ticked = false;
+    Part focus = Part::None;  // what the keyboard is on
 };
 
 class Painter {
@@ -62,24 +95,38 @@ public:
     // must map one unit to `view.scale` pixels.
     //
     // The bubble alone, for the test pictures; on screen the compositor puts it together.
-    HRESULT DrawBubble(ID2D1RenderTarget* target, const Layout& layout, float calloutX);
-    // What is in the bubble. `labels` caches the shortened names for this page.
+    HRESULT DrawBubble(ID2D1RenderTarget* target, const Layout& layout, float callout, Side side);
+    // How the names go under their icons, a line break in those that take two; as many as are likely to be
+    // looked at. Returns how many lines the fullest cell has, notes included.
+    int Label(const std::vector<Item>& items, std::vector<std::wstring>& labels);
+    // What is in the bubble. `labels` caches the names as they are shown on this page.
     HRESULT DrawPage(ID2D1RenderTarget* target, const PageView& view, IconCache& icons, IWICImagingFactory* wic,
                      const std::wstring& iconDirectory, std::vector<std::wstring>& labels);
 
-    // The back button for a page with that parent name.
+    // The buttons of the head: back, for a page with that parent name; what looks for things; and one more.
     Box BackButton(const wchar_t* parent, const Layout& layout);
+    static Box SearchButton(const Layout& layout) { return {layout.width - 32.0f, 7.0f, layout.width - 8.0f, 31.0f}; }
+    Box ActionButton(const wchar_t* text, const Layout& layout);
 
 private:
+    std::wstring Wrap(const std::wstring& name, float width);
+    void DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1SolidColorBrush* brush);
+    void DrawQuestion(ID2D1RenderTarget* target, const PageView& view, IconCache& icons, IWICImagingFactory* wic,
+                      const std::wstring& iconDirectory, ID2D1SolidColorBrush* brush);
+    // A field with what is being typed in it, which moves along so that the caret stays in view.
+    void DrawTyping(ID2D1RenderTarget* target, const Typing& typing, IDWriteTextFormat* format, const Box& box,
+                    float scale, ID2D1SolidColorBrush* brush);
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> Line(const std::wstring& text, IDWriteTextFormat* format, float width,
+                                                   float height);
     std::wstring Shorten(const std::wstring& text, IDWriteTextFormat* format, float width);
     float Measure(const std::wstring& text, IDWriteTextFormat* format);
     void Text(ID2D1RenderTarget* target, const std::wstring& text, IDWriteTextFormat* format, const Box& box,
               ID2D1Brush* brush);
     void Icon(ID2D1RenderTarget* target, const Item& item, const Box& box, float scale, IconCache& icons,
-              IWICImagingFactory* wic, const std::wstring& iconDirectory, ID2D1SolidColorBrush* brush);
+              IWICImagingFactory* wic, const std::wstring& iconDirectory, ID2D1SolidColorBrush* brush, float strength = 1.0f);
 
     IDWriteFactory* dwrite_ = nullptr;  // owned by the caller
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> title_, label_, back_, initial_;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> title_, label_, note_, back_, initial_;
 };
 
 }  // namespace tbf

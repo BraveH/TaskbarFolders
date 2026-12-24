@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,12 @@ private:
 extern bool g_keepResolverAnswers;  // a deliberate leak, for the leak test's canary
 #endif
 
+struct NoCase {
+    bool operator()(const std::wstring& a, const std::wstring& b) const {
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    }
+};
+
 // What the items stand for. An installed app says so itself. What a program or a shortcut is filed
 // under has to be asked of the shell, which TbfOpen.exe does (--resolve) so that explorer does
 // not; what it found is in targets.tsv in the data directory.
@@ -61,11 +68,6 @@ public:
     void Clear() { *this = Targets(); }
 
 private:
-    struct NoCase {
-        bool operator()(const std::wstring& a, const std::wstring& b) const {
-            return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
-        }
-    };
     std::map<std::wstring, Identity, NoCase> links_;
     unsigned long long written_ = 0;
 };
@@ -79,8 +81,20 @@ struct Window {
 // files it under. Asks nothing of the windows themselves, so a hung program cannot stall the caller.
 // The shell is asked on a thread that lasts as long as the process (see apps.cpp).
 std::vector<Window> OpenWindows();
+size_t Buttons();  // which windows the taskbar has buttons for, as one number to tell a change by
 // Before the DLL leaves: waits, though not for ever, for an answer that was left behind.
 void Settle();
 std::vector<HWND> WindowsOf(const Identity& identity, const std::vector<Window>& windows);
+
+// The same windows, made ready to be asked about a great many items.
+class Running {
+public:
+    Running() = default;
+    explicit Running(const std::vector<Window>& windows);
+    bool Has(const Identity& identity) const;  // WindowsOf would find some
+
+private:
+    std::set<std::wstring, NoCase> appIds_, programs_, plain_;  // plain_: of windows without a name of their own
+};
 
 }  // namespace tbf::apps

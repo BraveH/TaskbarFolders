@@ -85,16 +85,20 @@ try {
     }
     if (-not $bar) { 'the taskbar did not come up (is a full-screen program in front?)'; exit 4 }
     Start-Sleep -Milliseconds 400
-    $pins = foreach ($folder in $config.folders) {
+    # Looked for again before every round: any window that opens or closes meanwhile moves the buttons along.
+    $find = {
         $all = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
-        $button = $all | Where-Object { $_.Current.AutomationId -like "*TaskbarFolders.Folder.$($folder.id)*" } | Select-Object -First 1
-        if ($button) { $r = $button.Current.BoundingRectangle; [pscustomobject]@{ Items = @($folder.items).Count; X = [int]($r.X + $r.Width / 2); Y = [int]($r.Y + $r.Height / 2) } }
+        foreach ($folder in $config.folders) {
+            $button = $all | Where-Object { $_.Current.AutomationId -like "*TaskbarFolders.Folder.$($folder.id)*" } | Select-Object -First 1
+            if ($button) { $r = $button.Current.BoundingRectangle; [pscustomobject]@{ Items = @($folder.items).Count; X = [int]($r.X + $r.Width / 2); Y = [int]($r.Y + $r.Height / 2) } }
+        }
     }
-    $pins = @($pins)
+    $pins = @(& $find)
     if ($pins.Count -lt 2 -or $pins[0].Items -eq $pins[1].Items) { "two folders of different sizes are needed on the taskbar ($($pins.Count) found)"; exit 4 }
     # What must go on working: one click stays open, and the same pin again closes.
     foreach ($gap in 0, 20, 40, 60, 80, 110, 150, 400, 900) {
         $good = 0
+        $pins = @(& $find)
         foreach ($n in 1..$Times) {
             $a = $pins[$n % 2]
             $trouble = [PinClicks]::Try($panel, $a.X, $a.Y, $a.X, $a.Y, $gap)
@@ -108,6 +112,7 @@ try {
     }
     foreach ($gap in $Gaps) {
         $good = 0; $said = @()
+        $pins = @(& $find)
         foreach ($n in 1..$Times) {
             $a, $b = if ($n % 2) { $pins[0], $pins[1] } else { $pins[1], $pins[0] }
             $trouble = [PinClicks]::Try($panel, $a.X, $a.Y, $b.X, $b.Y, $gap)

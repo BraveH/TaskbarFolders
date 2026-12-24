@@ -8,28 +8,31 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Win32;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
 public partial class MainWindow
 {
-    static readonly string Pictures = "Pictures and programs|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.ico;*.exe;*.lnk;*.dll|All files|*.*";
+    static string Pictures => T("Pictures and programs") + "|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.ico;*.exe;*.lnk;*.dll|" + T("All files") + "|*.*";
 
     // ---- small parts ------------------------------------------------------------------------
 
     TextBlock Text(Panel into, string text, string? style = null, Thickness? margin = null)
     {
+        text = T(text);
         var block = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = margin ?? default };
         if (style != null) block.Style = (Style)FindResource(style);
         into.Children.Add(block);
         return block;
     }
 
-    void Section(Panel into, string title) => Text(into, title.ToUpperInvariant(), "SectionLabel", new Thickness(0, 20, 0, 8));
+    void Section(Panel into, string title) => Text(into, T(title).ToUpperInvariant(), "SectionLabel", new Thickness(0, 20, 0, 8));
     void Caption(Panel into, string text) => Text(into, text, "Muted", new Thickness(0, 6, 0, 0));
 
     TextBox Field(Panel into, string label, string value, Action<string> set)
     {
+        label = T(label);
         Text(into, label, "Muted", new Thickness(0, 10, 0, 4));
         var box = new TextBox { Text = value };
         System.Windows.Automation.AutomationProperties.SetName(box, label);
@@ -44,6 +47,7 @@ public partial class MainWindow
 
     CheckBox Switch(Panel into, string label, bool value, Action<bool> set)
     {
+        label = T(label);
         var box = new CheckBox
         {
             Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, IsChecked = value,
@@ -65,7 +69,7 @@ public partial class MainWindow
             var at = i;
             var choice = new RadioButton
             {
-                Content = labels[i], IsChecked = i == taken, GroupName = name, Style = (Style)FindResource("Segment"),
+                Content = T(labels[i]), IsChecked = i == taken, GroupName = name, Style = (Style)FindResource("Segment"),
             };
             choice.Checked += (_, _) => choose(at);
             row.Children.Add(choice);
@@ -79,6 +83,7 @@ public partial class MainWindow
     // A number with a button either side.
     void Stepper(Panel into, string label, int value, int least, int most, Func<int, string> say, Action<int> set)
     {
+        label = T(label);
         var line = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(controls, Dock.Right);
@@ -101,9 +106,9 @@ public partial class MainWindow
             };
             return button;
         }
-        controls.Children.Add(Step("\uE738", -1, "Fewer " + label.ToLowerInvariant()));
+        controls.Children.Add(Step("\uE738", -1, T("{0}: fewer", label)));
         controls.Children.Add(shown);
-        controls.Children.Add(Step("\uE710", 1, "More " + label.ToLowerInvariant()));
+        controls.Children.Add(Step("\uE710", 1, T("{0}: more", label)));
         line.Children.Add(controls);
         line.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
         into.Children.Add(line);
@@ -111,7 +116,7 @@ public partial class MainWindow
 
     Button Action(Panel into, string label, Action click, string? style = null)
     {
-        var button = new Button { Content = label, Margin = new Thickness(0, 8, 8, 0) };
+        var button = new Button { Content = T(label), Margin = new Thickness(0, 8, 8, 0) };
         if (style != null) button.Style = (Style)FindResource(style);
         button.Click += (_, _) => click();
         into.Children.Add(button);
@@ -161,6 +166,7 @@ public partial class MainWindow
         if (folder != current) Field(Inspector, "Name", folder.Name, value => folder.Name = value);
 
         ShowPictureChoice(folder);
+        ShowSource(folder);
 
         if (root)
         {
@@ -192,8 +198,8 @@ public partial class MainWindow
             }
             else
             {
-                Caption(Inspector, $"Up to {config.Settings.MaxWidthPercent}% of the screen's width and " +
-                                   $"{config.Settings.MaxHeightPercent}% of its height (see Settings), here and in every folder opened from here.");
+                Caption(Inspector, T("Up to {0}% of the screen's width and {1}% of its height (see Settings), here and in every folder opened from here.",
+                    config.Settings.MaxWidthPercent, config.Settings.MaxHeightPercent));
             }
         }
 
@@ -201,11 +207,70 @@ public partial class MainWindow
         if (RootOf(folder).Sizing != "grid")
         {
             Section(Inspector, "Layout");
-            Stepper(Inspector, "Columns", folder.Columns, 0, 64, n => n == 0 ? "Automatic" : n.ToString(), n => folder.Columns = n);
+            Stepper(Inspector, "Columns", folder.Columns, 0, 64, n => n == 0 ? T("Automatic") : n.ToString(), n => folder.Columns = n);
+        }
+
+        if (!folder.IsLive)
+        {
+            Section(Inspector, "Opening everything in it");
+            Switch(Inspector, "Ask first", folder.OpenAllUnasked != true, value =>
+            {
+                folder.OpenAllUnasked = value ? null : true;
+                Changed();
+            });
+            Caption(Inspector, "In the panel, a middle click on a folder, Ctrl+Enter or its right-click menu starts everything in it at once.");
         }
 
         Inspector.Children.Add(new Separator { Margin = new Thickness(-8, 18, -8, 4) });
         Action(Line(Inspector), "Remove folder", () => Remove(folder), "Danger");
+    }
+
+    // Whether it holds what is put in it, or shows a directory.
+    void ShowSource(Node folder)
+    {
+        Section(Inspector, "What is in it");
+        Segments(Inspector, "source", new[] { "What you add", "A directory, live" }, folder.IsLive ? 1 : 0, chosen =>
+        {
+            // What was added is kept in the file, for the way back.
+            folder.Live = chosen == 1 ? "shell:Downloads" : null;
+            Resource(folder);
+        });
+        if (!folder.IsLive) return;
+        var shown = Text(Inspector, ShownPath(folder.Live!), null, new Thickness(0, 10, 0, 0));
+        shown.TextWrapping = TextWrapping.Wrap;
+        shown.FlowDirection = folder.Live!.StartsWith("shell:") ? FlowDirection : FlowDirection.LeftToRight;
+        var line = Line(Inspector);
+        void Offer(string label, string live) => Action(line, label, () =>
+        {
+            folder.Live = live;
+            Resource(folder);
+        });
+        if (folder.Live != "shell:Downloads") Offer("Downloads", "shell:Downloads");
+        if (folder.Live != "shell:Screenshots") Offer("Screenshots", "shell:Screenshots");
+        Action(line, "Choose…", () =>
+        {
+            var dialog = new OpenFolderDialog();
+            if (dialog.ShowDialog(this) != true) return;
+            folder.Live = dialog.FolderName;
+            Resource(folder);
+        });
+        Stepper(Inspector, "Files at most", folder.LiveCount ?? 23, 1, 200, n => n.ToString(), n => folder.LiveCount = n);
+        Text(Inspector, "", null, new Thickness(0, 4, 0, 0));
+        Segments(Inspector, "order", new[] { "Newest first", "By name" }, folder.LiveOrder == "name" ? 1 : 0, chosen =>
+        {
+            folder.LiveOrder = chosen == 1 ? "name" : null;
+            Changed();
+        });
+        Caption(Inspector, "Read each time it opens. A click opens a file, and a file can be dragged from the panel into a mail or another program.");
+    }
+
+    // The folder shows something else now.
+    void Resource(Node folder)
+    {
+        folder.Image = FolderArt.Draw(store, folder, 64);
+        Changed();
+        if (folder == current) OpenFolder(folder);
+        else ShowInspector();
     }
 
     // What the folder looks like, on the taskbar and inside another folder.
@@ -214,7 +279,7 @@ public partial class MainWindow
         Section(Inspector, "Icon");
         var choices = new (string? Style, string Label)[]
         {
-            (null, "Its apps"),
+            (null, folder.IsLive ? "The directory's" : "Its apps"),
             (FolderArt.Plain, "Plain folder"),
             (FolderArt.Initials, "Initials"),
             (FolderArt.Own, "Your picture"),
@@ -234,13 +299,13 @@ public partial class MainWindow
             {
                 content.Children.Add(new Image { Source = FolderArt.Draw(store, folder, 72, style), Width = 36, Height = 36 });
             }
-            content.Children.Add(new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
+            content.Children.Add(new TextBlock { Text = T(label), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
             var choice = new RadioButton
             {
                 Content = content, GroupName = "Icon", Style = (Style)FindResource("Choice"),
                 IsChecked = (folder.IconStyle ?? "") == (style ?? "") || (style == null && folder.IconStyle == FolderArt.FromApps),
             };
-            System.Windows.Automation.AutomationProperties.SetName(choice, label);
+            System.Windows.Automation.AutomationProperties.SetName(choice, T(label));
             choice.Click += (_, _) =>
             {
                 if (style == FolderArt.Own && string.IsNullOrEmpty(folder.Picture) && !ChoosePicture(folder))
@@ -277,7 +342,7 @@ public partial class MainWindow
     bool TakePicture(Node folder, string file)
     {
         if (FolderArt.Choose(store, folder, file)) return true;
-        ShowToast("No picture could be read from " + Path.GetFileName(file));
+        ShowToast(T("No picture could be read from {0}", Path.GetFileName(file)));
         return false;
     }
 
@@ -290,7 +355,7 @@ public partial class MainWindow
         var problem = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
         problem.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
         problem.SetBinding(TextBlock.TextProperty,
-            new Binding(nameof(Node.Problem)) { Source = item, StringFormat = "Target {0}.", TargetNullValue = "" });
+            new Binding(nameof(Node.Problem)) { Source = item, StringFormat = T("Target {0}."), TargetNullValue = "" });
         Inspector.Children.Add(problem);
 
         Field(Inspector, "Name", item.Name, value => item.Name = value);
@@ -323,6 +388,24 @@ public partial class MainWindow
             Changed();
         });
 
+        if (!web && !app && Directory.Exists(Environment.ExpandEnvironmentVariables(item.Target)))
+        {
+            Section(Inspector, "Directory");
+            Action(Line(Inspector), "Show what is in it here", () =>
+            {
+                item.Kind = "folder";
+                item.Live = item.Target;
+                item.Items = new();
+                item.Target = "";
+                item.Icon = "";
+                item.Problem = null;
+                Library.Show(store, item);
+                Changed();
+                OpenFolder(item);
+            });
+            Caption(Inspector, "Then it opens in the panel, with its newest files first. Now it opens in File Explorer.");
+        }
+
         Section(Inspector, "Position");
         var order = Line(Inspector);
         Action(order, "Move earlier", () => Move(item, -1));
@@ -344,7 +427,7 @@ public partial class MainWindow
 
     StackPanel Card(string title)
     {
-        Text(SettingsPanel, title.ToUpperInvariant(), "SectionLabel", new Thickness(2, 18, 0, 8));
+        Text(SettingsPanel, T(title).ToUpperInvariant(), "SectionLabel", new Thickness(2, 18, 0, 8));
         var panel = new StackPanel();
         var card = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 10, 18, 16), BorderThickness = new Thickness(1), Child = panel };
         card.SetResourceReference(Border.BackgroundProperty, "CardBrush");
@@ -355,6 +438,7 @@ public partial class MainWindow
 
     void Share(Panel into, string label, int value, Action<int> set)
     {
+        label = T(label);
         var line = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
         var shown = new TextBlock { Text = value + "%", MinWidth = 44, TextAlignment = TextAlignment.Right };
         DockPanel.SetDock(shown, Dock.Right);
@@ -415,6 +499,24 @@ public partial class MainWindow
         Share(size, "Tallest, as a share of the screen's height", config.Settings.MaxHeightPercent, n => config.Settings.MaxHeightPercent = n);
         Caption(size, "For folders whose size is the screen share. Items that do not fit are reached by scrolling or on further pages.");
 
+        var marks = Card("Open programs");
+        Switch(marks, "Show a bar under folders with an open program inside", config.Settings.MarkFolders, value =>
+        {
+            config.Settings.MarkFolders = value;
+            Changed();
+        });
+        Caption(marks, "As Windows does under open programs: on the folder it is in, on the ones around that, and on the folder's button on the taskbar.");
+
+        var language = Card("Language");
+        var codes = new string?[] { null }.Concat(Words.All.Select(known => known.Code)).ToArray();
+        Segments(language, "language", Words.All.Select(known => known.Name).Prepend(T("As Windows")).ToArray(),
+            Math.Max(0, Array.IndexOf(codes, string.IsNullOrEmpty(config.Settings.Language) ? null : config.Settings.Language)), chosen =>
+            {
+                config.Settings.Language = codes[chosen];
+                Changed();
+                Dispatcher.BeginInvoke(SpeakAnew);
+            });
+
         var updates = Card("Updates");
         Switch(updates, "Check for a newer version when the editor starts", config.Settings.CheckForUpdates, value =>
         {
@@ -423,31 +525,28 @@ public partial class MainWindow
         });
         var itself = Updates.CanUpdateItself;
         Caption(updates, itself
-            ? "Asks github.com for the latest release. Update downloads that release's installer, checks it against the " +
-              "checksum the release publishes and installs it over this copy. This window closes and opens again, and your " +
-              "folders stay as they are. Nothing is installed until you choose Update."
-            : "Asks github.com for the latest release. This copy was not put here by the installer, so for a newer " +
-              "version it offers the release's page.");
+            ? "Asks github.com for the latest release. Update downloads that release's installer, checks it against the checksum the release publishes and installs it over this copy. This window closes and opens again, and your folders stay as they are. Nothing is installed until you choose Update."
+            : "Asks github.com for the latest release. This copy was not put here by the installer, so for a newer version it offers the release's page.");
         updateLine = Text(updates, updateStatus ?? (update != null ? Updates.Describe(update) : ""), null, new Thickness(0, 10, 0, 0));
         if (failedUpdate is { } failed)
-            Text(updates, failed.Text + (failed.Log != null ? " The installer's log says why." : ""), "Muted", new Thickness(0, 6, 0, 0));
+            Text(updates, failed.Text + (failed.Log != null ? " " + T("The installer's log says why.") : ""), "Muted", new Thickness(0, 6, 0, 0));
         var buttons = Line(updates);
         if (update is { Kind: Updates.Kind.Newer } found)
         {
             if (itself)
             {
-                var go = Action(buttons, "Update to " + found.Version, () => _ = UpdateNow(), "Primary");
+                var go = Action(buttons, T("Update to {0}", found.Version), () => _ = UpdateNow(), "Primary");
                 go.IsEnabled = !updating;
                 Action(buttons, "What's new", () => OpenPage(found.Page));
             }
-            else Action(buttons, "Download " + found.Version, () => OpenPage(found.Page), "Primary");
+            else Action(buttons, T("Download {0}", found.Version), () => OpenPage(found.Page), "Primary");
         }
         if (failedUpdate?.Log is { } log) Action(buttons, "Open the log", () => OpenPage(log));
         Button? check = null;
         check = Action(buttons, "Check now", async () =>
         {
             check!.IsEnabled = false;
-            check.Content = "Checking…";
+            check.Content = T("Checking…");
             await CheckForUpdates(announce: false);
         });
         check.IsEnabled = !updating;

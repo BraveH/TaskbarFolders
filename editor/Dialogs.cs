@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using static TbfSettings.Words;
 
 namespace TbfSettings;
 
@@ -15,7 +16,8 @@ public abstract class Dialog : Window
 
     protected Dialog(string title, int width, int height, string accept, bool cancel = true)
     {
-        Title = title;
+        Title = T(title);
+        FlowDirection = Direction;
         Width = width;
         if (height > 0) Height = height;
         else SizeToContent = SizeToContent.Height;
@@ -34,13 +36,13 @@ public abstract class Dialog : Window
         {
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0),
         };
-        var ok = new Button { Content = accept, IsDefault = true, MinWidth = 88, Style = (Style)Application.Current.FindResource("Primary") };
+        var ok = new Button { Content = T(accept), IsDefault = true, MinWidth = 88, Style = (Style)Application.Current.FindResource("Primary") };
         ok.Click += (_, _) =>
         {
             if (Accept()) DialogResult = true;
         };
         buttons.Children.Add(ok);
-        if (cancel) buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, MinWidth = 88, Margin = new Thickness(8, 0, 0, 0) });
+        if (cancel) buttons.Children.Add(new Button { Content = T("Cancel"), IsCancel = true, MinWidth = 88, Margin = new Thickness(8, 0, 0, 0) });
         else ok.IsCancel = true;
         DockPanel.SetDock(buttons, Dock.Bottom);
         Body.Children.Add(buttons);
@@ -50,7 +52,7 @@ public abstract class Dialog : Window
 
     protected static TextBlock Words(string text, string? style = null, Thickness margin = default)
     {
-        var block = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = margin };
+        var block = new TextBlock { Text = T(text), TextWrapping = TextWrapping.Wrap, Margin = margin };
         if (style != null) block.Style = (Style)Application.Current.FindResource(style);
         return block;
     }
@@ -80,7 +82,7 @@ public sealed class Prompt : Dialog
         DockPanel.SetDock(said, Dock.Bottom);
         Body.Children.Add(said);
         box.Text = initial;
-        System.Windows.Automation.AutomationProperties.SetName(box, label);
+        System.Windows.Automation.AutomationProperties.SetName(box, T(label));
         var words = Words(label, "Muted", new Thickness(0, 0, 0, 6));
         DockPanel.SetDock(words, Dock.Top);
         Body.Children.Add(words);
@@ -137,7 +139,7 @@ public sealed class AppPicker : Dialog
     public AppPicker() : base("Add installed apps", 480, 600, "Add")
     {
         var search = new TextBox { Margin = new Thickness(0, 0, 0, 10) };
-        System.Windows.Automation.AutomationProperties.SetName(search, "Search");
+        System.Windows.Automation.AutomationProperties.SetName(search, T("Search"));
         search.TextChanged += (_, _) => list.ItemsSource =
             rows.Where(a => a.Name.Contains(search.Text, StringComparison.CurrentCultureIgnoreCase)).ToList();
         var hint = Words("Type to search. Hold Ctrl to choose several.", "Muted", new Thickness(0, 0, 0, 8));
@@ -193,9 +195,9 @@ public sealed class ImportDialog : Dialog
 {
     readonly List<(CheckBox box, AppGroupImport.Group group)> groups = new();
     readonly List<(RadioButton choice, Node folder)> into = new();
-    readonly RadioButton separate = new() { Content = "As folders of their own, each with its place on the taskbar", IsChecked = true, GroupName = "where" };
-    readonly RadioButton fresh = new() { Content = "Inside a new folder:", GroupName = "where" };
-    readonly TextBox name = new() { Text = "Apps", Margin = new Thickness(27, 2, 0, 0) };
+    readonly RadioButton separate = new() { Content = T("As folders of their own, each with its place on the taskbar"), IsChecked = true, GroupName = "where" };
+    readonly RadioButton fresh = new() { Content = T("Inside a new folder:"), GroupName = "where" };
+    readonly TextBox name = new() { Text = T("Apps"), Margin = new Thickness(27, 2, 0, 0) };
 
     public List<AppGroupImport.Group> Chosen { get; } = new();
     public Node? Parent_ { get; private set; }
@@ -208,12 +210,12 @@ public sealed class ImportDialog : Dialog
         where.Children.Add(separate);
         foreach (var folder in folders)
         {
-            var choice = new RadioButton { Content = $"Inside “{folder.Name}”", GroupName = "where" };
+            var choice = new RadioButton { Content = T("Inside “{0}”", folder.Name), GroupName = "where" };
             into.Add((choice, folder));
             where.Children.Add(choice);
         }
         where.Children.Add(fresh);
-        System.Windows.Automation.AutomationProperties.SetName(name, "New folder's name");
+        System.Windows.Automation.AutomationProperties.SetName(name, T("New folder's name"));
         name.GotKeyboardFocus += (_, _) => fresh.IsChecked = true;
         where.Children.Add(name);
         where.Children.Add(Words("App Group keeps its own pins and settings; nothing of it is changed.", "Muted", new Thickness(0, 10, 0, 0)));
@@ -226,7 +228,7 @@ public sealed class ImportDialog : Dialog
         var checks = new StackPanel();
         foreach (var group in found)
         {
-            var box = new CheckBox { Content = $"{group.Name}  ({group.Entries.Count} apps)", IsChecked = true };
+            var box = new CheckBox { Content = Count("{1}  ({0} app)|{1}  ({0} apps)", group.Entries.Count, group.Name), IsChecked = true };
             groups.Add((box, group));
             checks.Children.Add(box);
         }

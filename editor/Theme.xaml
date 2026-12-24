@@ -381,7 +381,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="ToggleButton">
           <Border Background="Transparent" Width="18" Height="24">
-            <TextBlock x:Name="Chevron" Text="&#xE76C;" Style="{StaticResource Glyph}" FontSize="9"
+            <TextBlock x:Name="Chevron" Text="{DynamicResource Onward}" Style="{StaticResource Glyph}" FontSize="9"
                        HorizontalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
           </Border>
           <ControlTemplate.Triggers>
