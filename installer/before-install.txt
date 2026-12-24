@@ -9,6 +9,8 @@ What it does on this computer, for your account only:
 - Installs Microsoft's .NET 10 Desktop Runtime if this computer has none (the setup program
   downloads it from Microsoft; Windows asks for an administrator).
 - Loads a small component into Windows Explorer, now and each time you sign in.
+- If the file manager RustyFiles is there, keeps your folders on its Dock as well, and runs a small
+  program for as long as that Dock is running. You can switch the first off in the Settings.
 - After a Windows update that changes the taskbar or its right-click list, downloads the matching
   symbol files from Microsoft, so that folders and their right-click lists keep working.
 - The settings window asks github.com whether a newer version exists. You can switch that off in

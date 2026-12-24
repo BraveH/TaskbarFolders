@@ -28,6 +28,18 @@ It installs for one user, without administrator rights, into
   their pictures. Both are kept in `%LOCALAPPDATA%\TaskbarFolders\live` and go nowhere else.
 - There is no background service, no driver and no telemetry.
 
+Only if [RustyFiles](https://github.com/gelenmedya/rustyfiles) is on the computer:
+
+- `TbfLoader.exe --dock` runs for as long as the Dock of RustyFiles does. It is told by Windows when the mouse is
+  pressed on the Dock (`SetWinEventHook`, for that one program), looks where the pointer is, and has an invisible window
+  for each folder that is open or has something open in it, which is how the Dock knows to mark it. Nothing is
+  loaded into RustyFiles, and it sees no keys but the ones held during such a click.
+- The settings window writes the folders into RustyFiles' list of pins, `dock-pins.json`: whole or not at all, and
+  nothing in it but the folders' own entries. A switch in Settings turns that off and takes them out.
+- For the list of a program that is right-clicked in a folder opened from the Dock, `TbfOpen.exe` reads that
+  program's recent and pinned files from where Windows keeps them. They are shown and go nowhere else.
+- **End task** in that list ends the program's processes that have a window there, as the Dock's own does.
+
 Security software may flag a program that loads a DLL into Explorer. That is what this one does, in
 the way described here; all of it is in this repository.
 

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "../common/inject.h"
+#include "../common/product.h"
 #include "../common/run.h"
 #include "../common/state.h"
 #include "../common/taskbar.h"
@@ -240,6 +241,15 @@ BOOL CALLBACK AskToClose(HWND window, LPARAM parameter) {
     return TRUE;
 }
 
+// The one beside the Dock of RustyFiles. Its windows stand for folders, and closing one of those closes the folder, not it.
+void AskHelper(DWORD process) {
+    for (HWND window = nullptr; (window = FindWindowExW(HWND_MESSAGE, window, tbf::kHelperClass, nullptr)) != nullptr;) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+        if (owner == process) PostMessageW(window, WM_CLOSE, 0, 0);
+    }
+}
+
 // Ends the programs so that Setup can replace or remove their files. A window is asked to close,
 // which is when Settings saves what it still holds. What has not gone after that, or has no window to
 // ask, is ended: every file they write is written whole or not at all.
@@ -271,6 +281,7 @@ int Close(const std::wstring& where) {
         if (ask) asked = now;
         for (const DWORD process : running) {
             Windows windows{process, ask, false};
+            if (ask) AskHelper(process);
             EnumWindows(AskToClose, reinterpret_cast<LPARAM>(&windows));
             if (now - start < (windows.any ? kToSave : kToLeave)) continue;
             const tbf::Handle handle(

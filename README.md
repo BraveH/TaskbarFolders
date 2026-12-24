@@ -5,6 +5,7 @@ a macOS Dock folder: a grid of icons with their names, folders inside folders, a
 scrollbar or pages when there is too much to fit. A folder can also show what is in a directory at the
 moment, such as Downloads; typing finds anything in the folder, however deep; and Ctrl and the mouse
 rearrange them.
+It works from the Dock of [RustyFiles](#with-rustyfiles) too.
 In English and Arabic, and [open to other languages](languages/README.md).
 
 ![A folder opens from the taskbar, a folder inside it opens in the same panel, typing finds a program
@@ -20,6 +21,7 @@ the program's own.)
 It runs inside File Explorer itself. There is no background program: a small loader puts one DLL
 into explorer and exits. When you choose something in a panel, explorer hands it to `TbfOpen.exe`,
 which starts it and ends at once, so that nothing from starting programs stays behind in explorer.
+(With the Dock of RustyFiles there is one: see [below](#with-rustyfiles).)
 
 ## Requirements
 
@@ -233,6 +235,34 @@ does not fit, matching goes by what windows and shortcuts say of themselves and 
 plain menu, as it also does for items that are not programs. A click on an icon always starts the
 program, even if it is already running.
 
+## With RustyFiles
+
+[RustyFiles](https://github.com/gelenmedya/rustyfiles) is a file manager with a taskbar of its own, the Dock.
+If it is on your computer, your folders are on the Dock as they are on Windows' taskbar, with nothing to set up.
+
+How a folder looks and what it does goes by where you open it:
+
+| | From the Dock | From Windows' taskbar |
+|---|---|---|
+| The panel | at the folder's icon on the Dock, on whichever edge and screen that is, in the Dock's colours and shape | at its button, as Windows' taskbar looks |
+| Right-click lists and the pictures of open windows | as the Dock has them | Windows' own list, and pictures as on Windows' taskbar |
+| Directories and *Open file location* | open in RustyFiles | open in File Explorer |
+
+On the Dock a folder also has the mark under its icon while something in it is open, a second click closes it,
+and files dropped on its icon go into the folder.
+
+The Dock shows what is on Windows' taskbar until you change something on it. From then on it has a list of its
+own, and the folders are kept in that: a folder that you add, rename or give another picture is so on the Dock as
+well, and one that you take off the Dock stays off. **Settings › RustyFiles Dock** turns this off; nothing else in the
+Dock's list is touched.
+
+For a folder to open as fast as it is clicked, and to have its mark, a small helper (`TbfLoader.exe --dock`)
+runs for as long as the Dock does. Without RustyFiles it does not run.
+
+What is not as on the Dock: the panel has a plain background where the Dock's glass blurs what is behind it, and the
+lists leave out the rows for moving a window to another screen. The folders need Explorer to be running, so they do
+not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
+
 ## Taskbars on other sides
 
 The panel opens away from the taskbar, wherever that is: down from one at the top, sideways from one at
@@ -296,7 +326,8 @@ instead. `tests\updates.ps1` tries all of this against a stand-in for GitHub on 
 
 `%LOCALAPPDATA%\TaskbarFolders`: `config.json`, `icons\`, `pins\`, `live\`, `undo.json`, `shell.log`, `state\`,
 `targets.tsv` (what the taskbar files each item under), `jump\` (a shortcut for each program named by
-its path, so that the right-click list can name and pin it) and, after a Windows update,
+its path, so that the right-click list can name and pin it), with RustyFiles `dock.json` (which folders its Dock
+has had) and `entries\` (the recent files of a program whose list is open, cleared after a week) and, after a Windows update,
 `offsets.txt` and `jump.txt`.
 
 Your folders are all in `config.json`. It is written whole or not at all, and there are copies of it:
@@ -374,4 +405,5 @@ What the program touches, what it trusts and how to report a problem: see [SECUR
 
 ## Licence
 
-MIT: see `LICENSE`.
+MIT: see `LICENSE`. The small signs in the lists opened from the Dock of RustyFiles are from
+[Lucide](https://lucide.dev), under the ISC licence: see `src\shell\LICENSE-LUCIDE`.

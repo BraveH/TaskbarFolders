@@ -52,7 +52,8 @@ function Get-Paragraphs([string]$file) {
     if ($paragraph) { $paragraph }
 }
 $paragraphs = @(Get-Paragraphs (Join-Path $PSScriptRoot 'before-install.txt')) + '' + 'Licence' + '' +
-    @(Get-Paragraphs (Join-Path $root 'LICENSE'))
+    @(Get-Paragraphs (Join-Path $root 'LICENSE')) + '' + 'Lucide, some of the signs in the lists' + '' +
+    @(Get-Paragraphs (Join-Path $root 'src\shell\LICENSE-LUCIDE'))
 $body = ($paragraphs | ForEach-Object {
         $escaped = $_.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}')
         [regex]::Replace($escaped, '[^\x00-\x7F]', { param($m) "\u$([int][char]$m.Value)?" }) + '\par'
