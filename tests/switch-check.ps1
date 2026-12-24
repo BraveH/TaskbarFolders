@@ -97,18 +97,21 @@ try {
     if ($pins.Count -lt 2 -or $pins[0].Items -eq $pins[1].Items) { "two folders of different sizes are needed on the taskbar ($($pins.Count) found)"; exit 4 }
     # What must go on working: one click stays open, and the same pin again closes.
     foreach ($gap in 0, 20, 40, 60, 80, 110, 150, 400, 900) {
-        $good = 0
+        $good = 0; $said = @()
         $pins = @(& $find)
         foreach ($n in 1..$Times) {
             $a = $pins[$n % 2]
             $trouble = [PinClicks]::Try($panel, $a.X, $a.Y, $a.X, $a.Y, $gap)
             Start-Sleep -Milliseconds 800
-            if (-not $trouble -and (& $ask 0) -eq [int]($gap -eq 0)) { $good++ }
+            if ($trouble) { $said += $trouble }
+            elseif ((& $ask 0) -eq [int]($gap -eq 0)) { $good++ }
+            else { $said += if ($gap) { 'it is open' } else { 'it is closed' } }
             [void][PinClicks]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
             Start-Sleep -Milliseconds 350
         }
         if ($good -lt $Times) { $wrong++ }
-        if ($gap) { "{0,4} ms, the same pin again: {1} of {2} closed" -f $gap, $good, $Times } else { "one click: {0} of {1} stayed open" -f $good, $Times }
+        $why = if ($said) { " ($(($said | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '))" }
+        if ($gap) { "{0,4} ms, the same pin again: {1} of {2} closed{3}" -f $gap, $good, $Times, $why } else { "one click: {0} of {1} stayed open{2}" -f $good, $Times, $why }
     }
     foreach ($gap in $Gaps) {
         $good = 0; $said = @()
@@ -117,7 +120,10 @@ try {
             $a, $b = if ($n % 2) { $pins[0], $pins[1] } else { $pins[1], $pins[0] }
             $trouble = [PinClicks]::Try($panel, $a.X, $a.Y, $b.X, $b.Y, $gap)
             if ($trouble) { $said += $trouble; continue }
-            Start-Sleep -Milliseconds 450
+            # In the end: on a busy computer the taskbar can take most of a second to pass a click on.
+            $since = [Environment]::TickCount64
+            do { Start-Sleep -Milliseconds 150 } until (((& $ask 0) -eq 1 -and (& $ask 6) -eq $b.Items) -or [Environment]::TickCount64 - $since -gt 2500)
+            Start-Sleep -Milliseconds 300  # and it stays
             if ((& $ask 0) -eq 1 -and (& $ask 6) -eq $b.Items) { $good++ }
             else { $said += if ((& $ask 0) -eq 1) { 'the first is still open' } else { 'nothing is open' } }
             [void][PinClicks]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
