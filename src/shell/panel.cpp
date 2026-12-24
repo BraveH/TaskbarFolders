@@ -219,13 +219,13 @@ void Panel::Lay(Page& page) {
 
 const Item* Panel::ItemAt(const Page& page, int index) const {
     if (index < 0 || index >= static_cast<int>(page.folder->items.size())) return nullptr;
-    if (page.kind == Kind::Results) return edit::At(*config_, page.found[index]);
+    if (page.kind == Kind::Results && page.within.Any()) return edit::At(*config_, page.found[index]);
     return &page.folder->items[index];
 }
 
 edit::Address Panel::AddressOf(const Page& page, int index) const {
     if (index < 0 || index >= static_cast<int>(page.folder->items.size())) return {};
-    if (page.kind == Kind::Results) return page.found[index];
+    if (page.kind == Kind::Results) return page.within.Any() ? page.found[index] : edit::Address();
     return page.at.Any() && page.folder->live.empty() ? page.at.Child(index) : edit::Address();
 }
 
@@ -314,8 +314,12 @@ bool Panel::Paint(Slot& slot, Page& page) {
     view.scale = scale_;
     view.mirrored = mirrored_;
     view.running = &page.running;
-    if (page.kind == Kind::Results)
-        view.empty = search_.text.empty() ? L"" : Say(L"Nothing found");
+    std::wstring prompt;
+    if (page.kind == Kind::Results) {
+        view.empty = search_.text.empty() ? L"" : page.known == live::Known::Nothing || page.known == live::Known::Partly ? Say(L"Looking\x2026") : Say(L"Nothing found");
+        if (current && pages_.size() > 1) prompt = Say(L"Search in {0}", {pages_[pages_.size() - 2].folder->name});
+        view.title = prompt.c_str();
+    }
     else if (page.own)
         view.empty = Say(page.known == live::Known::Unreadable ? L"It cannot be read" : L"Looking\x2026");
     std::wstring question;
@@ -1715,7 +1719,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case kPreviewChose: Switch(reinterpret_cast<HWND>(wParam)); return 0;
         case run::kJumpMessage: return List(wParam, static_cast<run::Jump>(lParam));
         case run::kFollowMessage: return Follow(wParam, lParam);
-        case run::kListMessage: return Files(wParam);
+        case run::kListMessage: return Files(wParam, lParam);
         case WM_GETOBJECT:
             if (static_cast<LONG>(lParam) == reader::kAsked) {
 #ifdef TBF_TEST
@@ -2110,6 +2114,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     Open(waiting_);
                 }
             }
+            if (wParam == kFindTimer && open_ && Current().kind == Kind::Results) AskForFound(Current());
             if (wParam == kHoverTimer && open_) ShowPreview(previewItem_);
             if (wParam == kJumpTimer && open_ && listOpen_) Menu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
             if (wParam == kHideTimer) FinishClosing();
@@ -2169,7 +2174,7 @@ void Panel::Fault(DWORD code, UINT message) {
     renaming_ = kNothing;
     lift_ = {};
     for (const UINT_PTR timer : {kSlideTimer, kSnapTimer, kWatchTimer, kProbeTimer, kFollowTimer, kNoticeTimer, kLiftTimer, kOpenTimer,
-                                 kHoverTimer, kLingerTimer, kJumpTimer})
+                                 kHoverTimer, kLingerTimer, kJumpTimer, kFindTimer})
         KillTimer(window_, timer);
     SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
@@ -2360,9 +2365,9 @@ bool RenderPng(const std::wstring& path, const std::wstring& dataDirectory, cons
     if (!picture.search.empty()) {
         search.text = picture.search;
         search.caret = search.text.size();
-        for (const edit::Address& found : search::Find(*config, picture.search, at.root, kMostFound)) {
+        for (const edit::Address& found : search::Find(*config, picture.search, at, kMostFound)) {
             files.items.push_back(*edit::At(*config, found));
-            files.items.back().note = edit::Way(*config, found, words::RightToLeft() ? L" \x2039 " : L" \x203A ");
+            files.items.back().note = edit::Way(*config, found, words::RightToLeft() ? L" \x2039 " : L" \x203A ", at);
         }
         current = &files;
     } else if (!current->live.empty()) {

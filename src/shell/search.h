@@ -1,4 +1,4 @@
-// Finding things by name in every folder there is.
+// Finding things by name in a folder and in all there is inside it.
 #pragma once
 #include <string>
 #include <vector>
@@ -11,7 +11,7 @@ namespace tbf::search {
 // in it; "vsc" finds Visual Studio Code as well. Case and accents make no difference.
 int Fit(const std::wstring& name, const std::wstring& typed);
 
-// The best first, and among equals those in folder `first` before the others'.
-std::vector<edit::Address> Find(const Config& config, const std::wstring& typed, int first, size_t most);
+// What fits in `folder`, at any depth: the best first, and among equals in the order they are there.
+std::vector<edit::Address> Find(const Config& config, const std::wstring& typed, const edit::Address& folder, size_t most);
 
 }  // namespace tbf::search

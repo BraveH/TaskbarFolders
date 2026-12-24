@@ -52,6 +52,10 @@ struct Spots {
     Spot spots[1];
 };
 
+// What is typed next in a search for files: WM_COPYDATA to the window TbfOpen.exe --find has told of
+// (common\run.h), with this id and the text.
+constexpr ULONG_PTR kFindRequest = 0x54424604;
+
 // The panel's timer that hides it once the closing animation is over. The leak test sends its
 // WM_TIMER at once rather than waiting.
 constexpr UINT_PTR kHideTimer = 2;

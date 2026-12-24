@@ -13,13 +13,16 @@
 namespace tbf::live {
 
 constexpr wchar_t kListFile[] = L"list.tsv";
+constexpr wchar_t kFoundFile[] = L"found.tsv";  // what a search has found: "ok" or "part", how much, what was typed, then the same
 constexpr wchar_t kOwnPicture[] = L"self.png";  // the directory's own
 
 std::wstring DirectoryFor(const std::wstring& dataDirectory, const std::wstring& live);
 
-enum class Known { Nothing, Unreadable, Listed };
+enum class Known { Nothing, Unreadable, Listed, Partly };  // Partly: more is being found
 // Fills in the folder's items: the files, directories among them as live folders themselves, and last what
 // opens the whole of it in File Explorer.
 Known Read(const std::wstring& dataDirectory, Item& folder);
+// Fills in what was found for `typed`. Nothing if that is not what the file is about; the items stay then.
+Known ReadFound(const std::wstring& dataDirectory, Item& folder, const std::wstring& typed);
 
 }  // namespace tbf::live

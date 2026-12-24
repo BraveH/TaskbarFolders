@@ -16,19 +16,13 @@
 #include "../common/words.h"
 #include "../shell/live.h"
 #include "../shell/log.h"
+#include "files.h"
 #include "patience.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace tbf::list {
 namespace {
-
-struct File {
-    std::wstring name, path;  // as on disk
-    bool directory = false;
-    unsigned long long when = 0, size = 0;
-    std::wstring shown, note, picture;
-};
 
 unsigned long long Number(DWORD high, DWORD low) {
     return static_cast<unsigned long long>(high) << 32 | low;
@@ -61,6 +55,8 @@ bool Unfinished(const std::wstring& name) {
     return false;
 }
 
+}  // namespace
+
 bool ReadDirectory(const std::wstring& path, std::vector<File>& files) {
     WIN32_FIND_DATAW data;
     const HANDLE find = FindFirstFileExW((path + (path.back() == L'\\' ? L"*" : L"\\*")).c_str(), FindExInfoBasic, &data,
@@ -70,6 +66,8 @@ bool ReadDirectory(const std::wstring& path, std::vector<File>& files) {
         File file;
         file.name = data.cFileName;
         file.directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        file.elsewhere = (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+                         (data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT || data.dwReserved0 == IO_REPARSE_TAG_SYMLINK);
         if ((data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) || file.name == L"." ||
             file.name == L".." || (!file.directory && Unfinished(file.name)))
             continue;
@@ -85,7 +83,7 @@ bool ReadDirectory(const std::wstring& path, std::vector<File>& files) {
 }
 
 // The user's own way of writing times, unless that is of another language than ours.
-const wchar_t* Locale() {
+static const wchar_t* Locale() {
     static wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
     if (!name[0]) {
         if (!GetUserDefaultLocaleName(name, ARRAYSIZE(name)) || !words::IsOf(name))
@@ -114,11 +112,11 @@ std::wstring When(unsigned long long when) {
     return text;
 }
 
-std::wstring ShownName(const File& file) {
+std::wstring ShownName(const std::wstring& path, const std::wstring& name) {
     SHFILEINFOW info = {};
-    if (SHGetFileInfoW(file.path.c_str(), 0, &info, sizeof(info), SHGFI_DISPLAYNAME) && info.szDisplayName[0])
+    if (SHGetFileInfoW(path.c_str(), 0, &info, sizeof(info), SHGFI_DISPLAYNAME) && info.szDisplayName[0])
         return info.szDisplayName;
-    return file.name;
+    return name;
 }
 
 // The picture the shell has for a file, in the middle of a square, as a PNG.
@@ -172,7 +170,6 @@ bool SavePicture(IWICImagingFactory* wic, const std::wstring& path, int pixels, 
     return false;
 }
 
-// One name for a picture as long as the file stays as it is.
 std::wstring PictureName(const File& file, int pixels) {
     unsigned long long hash = 1469598103934665603ull;
     const auto mix = [&hash](unsigned long long value) { hash = (hash ^ value) * 1099511628211ull; };
@@ -189,14 +186,12 @@ bool There(const std::wstring& path) {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-// In one step, so that the panel never sees half of it.
-void WriteList(const std::wstring& directory, bool readable, size_t total, const std::wstring& path,
-               const std::vector<File>& files) {
-    std::wstring text = std::wstring(readable ? L"ok" : L"unreadable") + L"\t" + std::to_wstring(total) + L"\t" + path + L"\n";
+void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const std::wstring& about, const std::vector<File>& files) {
+    std::wstring text = std::wstring(state) + L"\t" + std::to_wstring(total) + L"\t" + about + L"\n";
     for (const File& file : files)
         text += std::wstring(file.directory ? L"d" : L"f") + L"\t" + file.shown + L"\t" + file.path + L"\t" + file.note +
                 L"\t" + file.picture + L"\n";
-    const std::wstring to = directory + L"\\" + live::kListFile, partial = to + L"." + std::to_wstring(GetCurrentProcessId());
+    const std::wstring partial = to + L"." + std::to_wstring(GetCurrentProcessId());
     const HANDLE out = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (out == INVALID_HANDLE_VALUE) return;
     DWORD written = 0;
@@ -205,6 +200,13 @@ void WriteList(const std::wstring& directory, bool readable, size_t total, const
     CloseHandle(out);
     if (!ok || !MoveFileExW(partial.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(partial.c_str());
 }
+
+bool Tell(const Request& request, LPARAM what) {
+    DWORD_PTR wanted = 0;
+    return SendMessageTimeoutW(request.panel, run::kListMessage, request.token, what, SMTO_ABORTIFHUNG, 2000, &wanted) && wanted;
+}
+
+namespace {
 
 // Everything in a directory of ours that `wanted` turns down.
 template <class Wanted>
@@ -244,19 +246,19 @@ void ForgetOld(const std::wstring& live) {
 bool Make(const Request& request) {
     patience::Watch(30000);  // a picture that takes longer is done without, with those that would come after it
     const std::wstring path = PathOf(request.live);
-    const std::wstring directory = live::DirectoryFor(request.data, request.live);
+    const std::wstring directory = live::DirectoryFor(request.data, request.live), list = directory + L"\\" + live::kListFile;
     CreateDirectoryW((request.data + L"\\live").c_str(), nullptr);
     CreateDirectoryW(directory.c_str(), nullptr);
-    const auto tell = [&request] {  // false: the panel has moved on
-        DWORD_PTR wanted = 0;
-        return SendMessageTimeoutW(request.panel, run::kListMessage, request.token, 0, SMTO_ABORTIFHUNG, 2000, &wanted) && wanted;
-    };
+    if (request.finds) {
+        Find(request, path, directory);
+        return true;
+    }
     std::vector<File> files;
     const bool readable = !path.empty() && ReadDirectory(path, files);
     if (!readable) {
         Log(L"list: %s cannot be read (%lu)", request.live.c_str(), GetLastError());
-        WriteList(directory, false, 0, path, {});
-        tell();
+        WriteList(list, L"unreadable", 0, path, {});
+        Tell(request);
         return false;
     }
     const size_t total = files.size(), count = (std::min)(files.size(), static_cast<size_t>(request.most));
@@ -265,17 +267,17 @@ bool Make(const Request& request) {
         return a.when != b.when ? a.when > b.when : StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0;
     });
     files.resize(count);
-    std::set<std::wstring> kept = {live::kListFile, live::kOwnPicture};
+    std::set<std::wstring> kept = {live::kListFile, live::kFoundFile, live::kOwnPicture};
     std::vector<std::wstring> pictures;
     for (File& file : files) {
-        file.shown = ShownName(file);
+        file.shown = ShownName(file.path, file.name);
         file.note = When(file.when);
         pictures.push_back(PictureName(file, request.pixels));
         kept.insert(pictures.back());
         if (There(directory + L"\\" + pictures.back())) file.picture = pictures.back();
     }
-    WriteList(directory, true, total, path, files);
-    if (!tell()) return true;
+    WriteList(list, L"ok", total, path, files);
+    if (!Tell(request)) return true;
 
     ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return true;
@@ -291,17 +293,23 @@ bool Make(const Request& request) {
             fresh = true;
         }
         if (fresh && GetTickCount64() - told > 250) {
-            WriteList(directory, true, total, path, files);
-            if (!tell()) return true;
+            WriteList(list, L"ok", total, path, files);
+            if (!Tell(request)) return true;
             told = GetTickCount64();
             fresh = false;
         }
     }
     if (fresh) {
-        WriteList(directory, true, total, path, files);
-        tell();
+        WriteList(list, L"ok", total, path, files);
+        Tell(request);
     }
-    Clear(directory, [&kept](const WIN32_FIND_DATAW& data) { return kept.count(data.cFileName) != 0; });
+    // Not those a search has only just made.
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    const unsigned long long lately = Number(now.dwHighDateTime, now.dwLowDateTime) - 600ull * 10000000;
+    Clear(directory, [&](const WIN32_FIND_DATAW& data) {
+        return kept.count(data.cFileName) != 0 || Number(data.ftLastWriteTime.dwHighDateTime, data.ftLastWriteTime.dwLowDateTime) > lately;
+    });
     ForgetOld(request.data + L"\\live");
     return true;
 }

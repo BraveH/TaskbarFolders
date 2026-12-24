@@ -28,8 +28,9 @@ const Item* At(const Config& config, const Address& address);  // null if there 
 // identity, then each step's place and name.
 constexpr wchar_t kBetween = L'\x1f';
 std::wstring Text(const Config& config, const Address& address);
-// The names on the way to it, its own left out: "Create, 3D".
-std::wstring Way(const Config& config, const Address& address, const wchar_t* between);
+// The names on the way to it, its own left out: "Create, 3D". With `from`, a folder it is in, only those
+// below that one: "3D", or nothing if it is right in it.
+std::wstring Way(const Config& config, const Address& address, const wchar_t* between, const Address& from = {});
 
 struct Change {
     enum class Kind { Move, Rename, Remove, PutBack, Unask };

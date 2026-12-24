@@ -88,6 +88,7 @@ public static class TaskbarSync
                 continue;
             }
             asked[key] = wanted;
+            unsettled[key] = (DateTime.UtcNow, unsettled.TryGetValue(key, out var before) ? before.Times + 1 : 1);
             if (!present) awaited.Add(folder);
         }
         return (awaited, unasked);
@@ -120,6 +121,57 @@ public static class TaskbarSync
         }
         return any;
     }
+
+    // By folder, the pins asked for that have not been looked at since: when, and how often each was asked for.
+    static readonly Dictionary<string, (DateTime When, int Times)> unsettled = new(StringComparer.OrdinalIgnoreCase);
+    const int MostTimes = 3;
+
+    // Whether a pin has been asked for whose outcome is still to be seen to.
+    public static bool Unsettled => unsettled.Count > 0;
+
+    // The taskbar reads the shortcut of a new pin once, as it is made. If something else has the file to
+    // itself at that moment (a virus scanner does, now and then), the pin comes out with a blank page for a
+    // picture, or not at all. So a little later it is told to read it again, and a pin that is not there is
+    // to be asked for once more. `all`: every pin of ours is read again, whether or not it was just made.
+    // True if there is something to ask for again.
+    public static async Task<bool> Settle(Config config, bool all)
+    {
+        var lately = unsettled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (lately.Count == 0 && !all) return false;
+        if (lately.Count > 0)
+        {
+            var wait = unsettled.Values.Max(pin => pin.When) + TimeSpan.FromSeconds(2) - DateTime.UtcNow;
+            if (wait > TimeSpan.Zero) await Task.Delay(wait);
+        }
+        var lost = Lost(config, lately);
+        if (lost.Count > 0)
+        {
+            await Task.Delay(1000);  // or it could not be read just now
+            lost = Lost(config, lately);
+        }
+        foreach (var folder in config.Folders)
+            if (all || lately.Contains(folder.Id ?? ""))
+                foreach (var pin in Pins.PinnedCopies(folder)) ShellInterop.Changed(pin);
+        var again = false;
+        foreach (var key in lately)
+        {
+            if (lost.FirstOrDefault(folder => key.Equals(folder.Id, StringComparison.OrdinalIgnoreCase)) is { } folder &&
+                unsettled.TryGetValue(key, out var pin) && pin.Times < MostTimes)
+            {
+                folder.Pinned = null;  // it is not the user who took it off
+                asked.Remove(key);
+                again = true;
+            }
+            else unsettled.Remove(key);
+        }
+        return again;
+    }
+
+    // Of these, the folders that should have a pin and have none.
+    static List<Node> Lost(Config config, HashSet<string> keys) => PinnedList.AppIds() is not { } pinned
+        ? new()
+        : config.Folders.Where(folder => keys.Contains(folder.Id ?? "") && !folder.Off &&
+                                         !pinned.Any(identity => Pins.Belongs(identity, folder))).ToList();
 
     // ---- asking Explorer ------------------------------------------------------------------
 

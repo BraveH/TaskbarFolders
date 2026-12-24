@@ -3,11 +3,12 @@
 Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel beside it, in the style of
 a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
 scrollbar or pages when there is too much to fit. A folder can also show what is in a directory at the
-moment, such as Downloads; typing finds anything in any folder; and Ctrl and the mouse rearrange them.
+moment, such as Downloads; typing finds anything in the folder, however deep; and Ctrl and the mouse
+rearrange them.
 In English and Arabic, and [open to other languages](languages/README.md).
 
-![A folder opens from the taskbar, a folder inside it opens in the same panel, typing finds a program in
-any folder, new files arrive in Downloads, and an icon is moved to another place](docs/taskbar-folders.webp)
+![A folder opens from the taskbar, a folder inside it opens in the same panel, typing finds a program
+inside it, new files arrive in Downloads, and an icon is moved to another place](docs/taskbar-folders.webp)
 
 **[Download](https://github.com/BraveH/TaskbarFolders/releases/latest)** ·
 [Watch the trailer](https://amrothabet.com/products/taskbar-folders/#film) ·
@@ -150,9 +151,11 @@ In the panel: click an icon to open it, click a folder to step in, the arrow at 
 Backspace) to go back, Esc or a click anywhere else to close. Arrows move, Enter opens,
 Ctrl+Shift+Enter opens as administrator.
 
-**Finding things.** Type, and the panel shows what matches in every folder, at any depth, with the
-folder each is in; Enter opens the first. The first letters of the words do too: *vsc* finds Visual
-Studio Code. The glass at the top right, or Ctrl+F, starts the same.
+**Finding things.** Type, and the panel shows what matches in the folder it shows and in the folders
+inside that, at any depth, with where each is; Enter opens the first. The first letters of the words do
+too: *vsc* finds Visual Studio Code. The glass at the top right, or Ctrl+F, starts the same. In a live
+folder, such as Downloads, every file in the directory and in the directories inside it is looked at, not
+only those that are shown; in a large one the results come as they are found.
 
 **Changing the folders.** Hold **Ctrl** and drag an icon: to another place, onto a folder to put it in,
 or onto the way back at the top left to put it in the folder above. Without Ctrl nothing can be moved by
@@ -192,8 +195,8 @@ A folder can show a directory instead of what you put in it: its newest files fi
 with its picture and time. Choose **Downloads, live**, **Screenshots, live** or **Another directory,
 live…** in the File or Add menu, or switch a folder under **What is in it**. Click a file to open it, or
 drag it out of the panel into a mail, a browser or another directory, which gets a copy. A directory
-among the files opens in the panel in the same way. The last icon opens the whole directory in File
-Explorer.
+among the files opens in the panel in the same way. Typing finds any file in the directory, shown or not,
+and in the directories inside it. The last icon opens the whole directory in File Explorer.
 
 The directory is read each time the folder opens, and never watched. `TbfOpen.exe` reads it and has
 Windows make the files' pictures, so that a slow disk, and the code of other programs that draws those

@@ -1,4 +1,4 @@
-// What can be done in the panel besides opening one thing: looking for something in every folder, opening
+// What can be done in the panel besides opening one thing: looking for something in a folder, opening
 // everything in one, changing the folders, and showing what is in a directory.
 #include <windowsx.h>
 
@@ -108,7 +108,7 @@ void Panel::Character(wchar_t character) {
     if (TypeInto(search_, character, kLongestSearch, window_)) Look();
 }
 
-// ---- looking in every folder ---------------------------------------------------------------------
+// ---- looking for something ------------------------------------------------------------------------
 
 void Panel::StartSearch(wchar_t first) {
     if (!open_ || !config_ || Current().kind != Kind::Folder) return;
@@ -121,6 +121,13 @@ void Panel::StartSearch(wchar_t first) {
     page.own->isFolder = true;
     page.own->name = Say(L"Search");
     page.folder = page.own.get();
+    if (const Item* const files = Current().own.get()) {  // a live folder: what is on the disk, not in the configuration
+        page.own->live = files->live;
+        page.own->byName = files->byName;
+        page.own->most = files->most;
+    } else {
+        page.within = Current().at;
+    }
     page.place = Current().place;
     page.layout = Current().layout;
     page.callout = Current().callout;
@@ -131,11 +138,20 @@ void Panel::StartSearch(wchar_t first) {
     if (first) TypeInto(search_, first, kLongestSearch, window_);
     Log(L"panel: looking for something");
     Look();
+    if (!Current().within.Any()) {  // the reading of the directory can begin, whatever else is typed
+        KillTimer(window_, kFindTimer);
+        AskForFound(Current());
+    }
 }
 
 void Panel::FillResults(Page& page) {
-    page.found = search::Find(*config_, search_.text, pages_.front().at.root, kMostFound);
-    page.own->items.clear();
+    page.known = live::Known::Listed;
+    if (page.within.Any()) {
+        page.found = search::Find(*config_, search_.text, page.within, kMostFound);
+        page.own->items.clear();
+    } else {
+        FillFound(page);
+    }
     for (const edit::Address& at : page.found) {
         const Item& item = *edit::At(*config_, at);
         Item shown;  // without what is inside, which can be a great deal
@@ -149,14 +165,77 @@ void Panel::FillResults(Page& page) {
         shown.live = item.live;
         if (item.icon.empty())  // its picture is then drawn from the first few
             for (size_t i = 0; i < item.items.size() && i < 4; ++i) shown.items.push_back(item.items[i]);
-        shown.note = edit::Way(*config_, at, mirrored_ ? L" \x2039 " : L" \x203A ");
+        shown.note = edit::Way(*config_, at, mirrored_ ? L" \x2039 " : L" \x203A ", page.within);
         page.own->items.push_back(std::move(shown));
     }
     ++generation_;
     reader_.Renew();
-    page.selected = page.found.empty() ? kNothing : 0;
+    page.selected = page.own->items.empty() ? kNothing : 0;
     page.hover = kNothing;
     page.scroll = 0;
+}
+
+// Among the files of a live folder. TbfOpen.exe looks through all there are in the directory and in those
+// inside it, and says what it finds. Until it has, what is known here already is gone through: the files
+// that were found so far, and those the folder shows.
+void Panel::FillFound(Page& page) {
+    KillTimer(window_, kFindTimer);
+    const std::wstring typed = Trimmed(search_.text);
+    const std::vector<Item> before = std::move(page.own->items);
+    page.own->items.clear();
+    if (page.own->live.empty()) return;
+    SetTimer(window_, kFindTimer, kFindAfterMs, nullptr);
+    if (typed.empty()) return;
+    page.known = live::ReadFound(options_.dataDirectory, *page.own, typed);
+    if (page.known != live::Known::Nothing) return;  // as on the way back from a directory that was found
+    std::vector<std::pair<int, const Item*>> fits;
+    const auto look = [&](const std::vector<Item>& items) {
+        for (const Item& item : items) {
+            const int fit = search::Fit(item.name, typed);
+            const bool there = std::any_of(fits.begin(), fits.end(), [&item](const auto& other) {
+                return other.second->target == item.target && other.second->live == item.live;
+            });
+            if (fit >= 0 && !there) fits.push_back({fit, &item});
+        }
+    };
+    look(before);
+    std::vector<Item> shown;
+    if (const Item* const folder = pages_[pages_.size() - 2].own.get()) shown = folder->items;
+    if (!shown.empty()) shown.pop_back();  // what opens the whole of it
+    look(shown);
+    std::stable_sort(fits.begin(), fits.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [fit, item] : fits)
+        if (page.own->items.size() < kMostFound) page.own->items.push_back(*item);
+}
+
+// Tells the TbfOpen.exe that is looking what is typed now, or starts one.
+void Panel::AskForFound(Page& page) {
+    if (page.kind != Kind::Results || page.within.Any() || page.own->live.empty()) return;
+    const std::wstring typed = Trimmed(search_.text);
+    if (page.look && page.finder) {
+        COPYDATASTRUCT data = {kFindRequest, static_cast<DWORD>(typed.size() * sizeof(wchar_t)), const_cast<wchar_t*>(typed.c_str())};
+        DWORD_PTR taken = 0;
+        if (SendMessageTimeoutW(page.finder, WM_COPYDATA, reinterpret_cast<WPARAM>(window_), reinterpret_cast<LPARAM>(&data),
+                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &taken) && taken)
+            return;
+    }
+    // One that has only just been started is told once it says that it is there.
+    if (page.look && !page.finder && GetTickCount64() - page.askedAt < kFindWaitMs) return;
+    page.finder = nullptr;
+    page.askedAt = GetTickCount64();
+    page.look = ++lookToken_;
+    launch::Request request;
+    request.verb = launch::Verb::List;
+    request.command = {run::kFind,
+                       options_.dataDirectory,
+                       std::to_wstring(reinterpret_cast<INT_PTR>(window_)),
+                       std::to_wstring(page.look),
+                       page.own->live,
+                       std::to_wstring(kMostFound),
+                       typed,
+                       std::to_wstring(std::lround(metrics::kLiveIcon * scale_)),
+                       words::Language()};
+    launch::Post(std::move(request));
 }
 
 void Panel::Look() {
@@ -522,14 +601,20 @@ void Panel::DragOut() {
     if (options_.takeFocus && GetForegroundWindow() != window_) SetForegroundWindow(window_);
 }
 
-// Read again from what TbfOpen.exe has written, what is selected kept. True if the files are others.
+// Read again from what TbfOpen.exe has written, what is selected kept. True if there is something else to say.
 bool Panel::ReadFiles(Page& page) {
     const auto name = [&page](int index) {
         return index >= 0 && index < static_cast<int>(page.own->items.size()) ? page.own->items[index].name : std::wstring();
     };
     const std::wstring selected = name(page.selected), hover = name(page.hover);
-    const std::vector<Item> before = std::move(page.own->items);
-    page.known = live::Read(options_.dataDirectory, *page.own);
+    const std::vector<Item> before = page.own->items;
+    const live::Known known = page.known;
+    if (page.kind == Kind::Results) {
+        if (const live::Known now = live::ReadFound(options_.dataDirectory, *page.own, Trimmed(search_.text)); now != live::Known::Nothing)
+            page.known = now;
+    } else {
+        page.known = live::Read(options_.dataDirectory, *page.own);
+    }
     icons_.TryAgain();
 #ifdef TBF_TEST
     if (g_leakOnPurpose == 14) CoTaskMemAlloc(64);
@@ -545,15 +630,23 @@ bool Panel::ReadFiles(Page& page) {
     if (!same) {
         page.selected = find(selected);
         page.hover = find(hover);
+        if (page.kind == Kind::Results && page.selected == kNothing && !now.empty()) page.selected = 0;
     }
-    return !same;
+    return !same || page.known != known;
 }
 
 // TbfOpen.exe has something new to show for the page that asked with this token.
-LRESULT Panel::Files(WPARAM token) {
+LRESULT Panel::Files(WPARAM token, LPARAM what) {
     if (!open_ || !token) return 0;
     for (Page& page : pages_) {
         if (!page.own || page.look != token) continue;
+        if (what) {  // it only asks, or says where it hears
+            if (what != 1 && page.kind == Kind::Results) {
+                page.finder = reinterpret_cast<HWND>(what);
+                if (&page == &Current()) SetTimer(window_, kFindTimer, USER_TIMER_MINIMUM, nullptr);  // more may have been typed since it was started
+            }
+            return 1;
+        }
         if (&page != &Current()) return 1;  // read again on the way back to it
         const Bubble before = Shape();
         if (ReadFiles(page)) {

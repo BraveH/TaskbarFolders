@@ -412,7 +412,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         LocalFree(arguments);
         return 0;
     }
-    if (arguments && count == tbf::run::kListArguments && wcscmp(arguments[1], tbf::run::kList) == 0) {
+    const bool finds = arguments && count == tbf::run::kListArguments && wcscmp(arguments[1], tbf::run::kFind) == 0;
+    if (finds || (arguments && count == tbf::run::kListArguments && wcscmp(arguments[1], tbf::run::kList) == 0)) {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
         tbf::list::Request request;
@@ -421,7 +422,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         request.token = static_cast<WPARAM>(_wtoi64(arguments[4]));
         request.live = arguments[5];
         request.most = (std::clamp)(_wtoi(arguments[6]), 1, 200);
-        request.byName = wcscmp(arguments[7], L"name") == 0;
+        request.finds = finds;
+        if (finds) request.find = arguments[7];
+        else request.byName = wcscmp(arguments[7], L"name") == 0;
         request.pixels = (std::clamp)(_wtoi(arguments[8]), 16, 256);
         tbf::words::Use(arguments[9]);
         tbf::LogOpen(request.data);

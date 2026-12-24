@@ -379,7 +379,7 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
         const Box text = flip({field.left + 28.0f, 8.0f, field.right - 28.0f, 30.0f});
         if (view.search->text.empty()) {
             brush->SetColor(D2D1::ColorF(theme.ink, 0.55f));
-            Fitted(target, words::Say(L"Search every folder"), label_.Get(), text, brush);
+            Fitted(target, view.title, label_.Get(), text, brush);
         } else {
             DrawTyping(target, *view.search, title_.Get(), text, view.scale, brush);
         }

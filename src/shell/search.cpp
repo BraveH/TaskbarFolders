@@ -77,20 +77,9 @@ int Fit(const std::wstring& name, const std::wstring& typed) {
     return worst;
 }
 
-std::vector<edit::Address> Find(const Config& config, const std::wstring& typed, int first, size_t most) {
+std::vector<edit::Address> Find(const Config& config, const std::wstring& typed, const edit::Address& folder, size_t most) {
     std::vector<Hit> hits;
-    const int roots = static_cast<int>(config.folders.size());
-    for (int turn = -1; turn < roots; ++turn) {
-        const int root = turn < 0 ? first : turn;
-        if (root < 0 || root >= roots || (turn >= 0 && root == first)) continue;
-        edit::Address at;
-        at.root = root;
-        // The other folders on the taskbar can be opened from here too.
-        if (turn >= 0)
-            if (const int fit = Fit(config.folders[root].name, typed); fit >= 0)
-                hits.push_back({fit, static_cast<int>(hits.size()), at});
-        Look(config.folders[root], at, typed, hits);
-    }
+    if (const Item* const at = edit::At(config, folder)) Look(*at, folder, typed, hits);
     std::sort(hits.begin(), hits.end(),
               [](const Hit& a, const Hit& b) { return a.fit != b.fit ? a.fit < b.fit : a.order < b.order; });
     if (hits.size() > most) hits.resize(most);

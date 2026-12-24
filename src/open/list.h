@@ -1,4 +1,4 @@
-// What is in a directory, for a live folder: TbfOpen.exe --list (common\run.h). It writes the names and the
+// What is in a directory, for a live folder: TbfOpen.exe --list, or --find (common\run.h). It writes the names and the
 // files' pictures where the panel reads them (shell\live.h), the names first, and tells the panel each time
 // there is more to show.
 #pragma once
@@ -15,6 +15,8 @@ struct Request {
     std::wstring live;  // a path, or shell:Downloads and the like
     int most = 23;
     bool byName = false;
+    bool finds = false;  // what has a name that `find` fits, here and in the directories inside (find.cpp)
+    std::wstring find;
     int pixels = 48;  // the pictures' side
 };
 

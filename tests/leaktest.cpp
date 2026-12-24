@@ -1410,7 +1410,7 @@ void OpenAndWork(HWND window, int cycle) {
 
     Type(window, L"mo");
     const LRESULT found = Ask(window, tbf::Query::Items);
-    Expect(kind() == 1 && found > 10, L"typing finds things");
+    Expect(kind() == 1 && found == 7, L"typing finds things in the folder, at any depth");
     Type(window, L"tion");
     Expect(Ask(window, tbf::Query::Items) > 0 && Ask(window, tbf::Query::Items) < found, L"more letters find fewer");
     for (int i = 0; i < 4; ++i) SendMessageW(window, WM_CHAR, 8, 0);
@@ -1490,20 +1490,48 @@ void OpenAndWork(HWND window, int cycle) {
 }
 
 // The list as TbfOpen.exe writes it (shell\live.h), for the folder make-testdata.ps1 calls "Files".
-void WriteFiles(const std::wstring& directory, int count, int from) {
-    std::wstring text = L"ok\t" + std::to_wstring(count + 12) + L"\tC:\\TbfTest\n";
+// With `typed`, what a search for that has found.
+void WriteFiles(const std::wstring& directory, int count, int from, const wchar_t* typed = nullptr) {
+    std::wstring text = L"ok\t" + std::to_wstring(count + 12) + L"\t" + (typed ? typed : L"C:\\TbfTest") + L"\n";
     for (int i = 0; i < count; ++i) {
         const std::wstring name = L"File number " + std::to_wstring(from + i);
         text += i == 1 ? L"d\tInside\tC:\\TbfTest\\Inside\tTue\t\n"
                        : L"f\t" + name + L"\tC:\\TbfTest\\" + name + L".txt\t9:4" + std::to_wstring(i % 10) + L"\t" +
                              (i % 3 ? L"..\\..\\icons\\test" + std::to_wstring(i % 12) + L".png" : L"") + L"\n";
     }
-    const HANDLE file = CreateFileW((directory + L"\\list.tsv").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+    const HANDLE file = CreateFileW((directory + (typed ? L"\\found.tsv" : L"\\list.tsv")).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
                                     CREATE_ALWAYS, 0, nullptr);
     DWORD written = 0;
     if (file == INVALID_HANDLE_VALUE) return Expect(false, L"write the list of files");
     WriteFile(file, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &written, nullptr);
     CloseHandle(file);
+}
+
+// Hears what is typed in a search for files, as TbfOpen.exe --find does.
+std::wstring g_typed;
+HWND Finder() {
+    static const HWND finder = [] {
+        WNDCLASSW type = {};
+        type.lpfnWndProc = [](HWND window, UINT message, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            const auto* const data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (message != WM_COPYDATA || data->dwData != tbf::kFindRequest) return DefWindowProcW(window, message, wParam, lParam);
+            g_typed.assign(static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t));
+            return TRUE;
+        };
+        type.hInstance = GetModuleHandleW(nullptr);
+        type.lpszClassName = L"TbfTest.Finder";
+        RegisterClassW(&type);
+        return CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, type.hInstance, nullptr);
+    }();
+    return finder;
+}
+
+bool Hears(const wchar_t* typed) {
+    for (int i = 0; i < 400 && g_typed != typed; ++i) {
+        for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&message);
+        Sleep(5);
+    }
+    return g_typed == typed;
 }
 
 void OpenAndList(HWND window, int cycle) {
@@ -1535,6 +1563,37 @@ void OpenAndList(HWND window, int cycle) {
     SendMessageW(window, WM_RBUTTONUP, MK_CONTROL, Ask(window, tbf::Query::Cell, 0));
     WithControl(window, VK_DELETE);
     Expect(Ask(window, tbf::Query::Items) == 15, L"files are not removed from here");
+
+    // Looking for a file: among those shown at once, then in all of the directory, as TbfOpen.exe finds them.
+    DeleteFileW((directory + L"\\found.tsv").c_str());
+    Type(window, L"number");
+    Expect(Ask(window, tbf::Query::Kind) == 1 && Ask(window, tbf::Query::Items) == 13, L"typing finds the files that are shown");
+    Type(window, L" zz");
+    Expect(Ask(window, tbf::Query::Kind) == 1 && Ask(window, tbf::Query::Items) == 0, L"and nothing of the other folders");
+    for (int i = 0; i < 3; ++i) SendMessageW(window, WM_CHAR, 8, 0);
+    const LRESULT looked = Ask(window, tbf::Query::Look);
+    Expect(looked > token, L"all of the directory is asked for");
+    g_typed = L"-";
+    Expect(SendMessageW(window, tbf::run::kListMessage, looked, reinterpret_cast<LPARAM>(Finder())) == 1 && Hears(L"number"),
+           L"what has been typed since is said to what looks through it");
+    Type(window, L" 1");
+    Expect(Hears(L"number 1"), L"and what is typed next");
+    for (int i = 0; i < 2; ++i) SendMessageW(window, WM_CHAR, 8, 0);
+    Expect(Hears(L"number"), L"or taken away");
+    WriteFiles(directory, 30, cycle % 5, L"number");
+    Expect(SendMessageW(window, tbf::run::kListMessage, looked, 1) == 1 && Ask(window, tbf::Query::Items) == 13, L"it is still wanted");
+    Expect(SendMessageW(window, tbf::run::kListMessage, looked, 0) == 1 && Ask(window, tbf::Query::Items) == 30, L"and then all there is");
+    WriteFiles(directory, 5, 0, L"something else");
+    SendMessageW(window, tbf::run::kListMessage, looked, 0);
+    Expect(Ask(window, tbf::Query::Items) == 30, L"but not what was found for something else");
+    Key(window, VK_HOME);  // what was selected has stayed so, wherever it is now
+    Key(window, VK_RIGHT);
+    Key(window, VK_RETURN);
+    Expect(Ask(window, tbf::Query::Depth) == 2 && Ask(window, tbf::Query::Items) == 4, L"into a directory that was found");
+    Key(window, VK_ESCAPE);
+    Expect(Ask(window, tbf::Query::Depth) == 1 && Ask(window, tbf::Query::Kind) == 1, L"and back to what was found");
+    Key(window, VK_ESCAPE);
+    Expect(Ask(window, tbf::Query::Depth) == 0 && Ask(window, tbf::Query::Items) == 15, L"and to the files");
     const LRESULT file = Ask(window, tbf::Query::Cell, 2);
     SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, file);
     SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, Beside(file, 30));  // dragged out, and let go of at once

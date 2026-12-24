@@ -36,8 +36,11 @@ constexpr int kOpenAllArguments = 4;
 // What is in a directory (open\list.h): --list, the data directory, the panel's window and a token, the
 // directory, how many files at most, "newest" or "name", the pictures' side in pixels, the language. It tells
 // the panel each time there is more to show, with the token as wParam; the panel answers 0 once it has no
-// more use for it.
-constexpr wchar_t kList[] = L"--list";
+// more use for it. With an lParam of 1 it only asks whether the panel still has.
+// Or what in it, and in the directories inside it, has a name that fits: --find, with what was typed in
+// place of the order. That goes on until the panel has no more use for it, and hears what else is typed: its
+// first message has a window of its own as lParam, for WM_COPYDATA messages of kFindRequest (common\product.h).
+constexpr wchar_t kList[] = L"--list", kFind[] = L"--find";
 constexpr int kListArguments = 10;
 constexpr unsigned kListMessage = 0x8000 + 13;  // WM_APP + 13
 // Where the taskbar's buttons for the folders are (open\spots.h): --spots, the panel's window, a token. The

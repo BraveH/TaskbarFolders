@@ -43,6 +43,9 @@ constexpr UINT_PTR kHoverTimer = 7;   // the pointer has rested on a program: sh
 constexpr UINT_PTR kLingerTimer = 8;  // while they are shown: has the pointer left them?
 constexpr UINT_PTR kJumpTimer = 9;    // the right-click list was asked for: did it come?
 constexpr UINT_PTR kLiftTimer = 13;   // an item is being moved: near an edge, the page goes on
+constexpr UINT_PTR kFindTimer = 15;   // a letter was typed among files: the directory is looked through
+constexpr UINT kFindAfterMs = 60;     // unless another follows
+constexpr ULONGLONG kFindWaitMs = 4000;  // for TbfOpen.exe to say that it is there
 constexpr UINT kJumpWaitMs = 2500;    // then the plain menu is shown instead
 constexpr ULONGLONG kListGoneMs = 1000;  // a list that was up, and has not been in front for this long
 constexpr UINT kPinMessage = WM_APP + 11;  // wParam 0: the pins asked for are waiting
@@ -95,9 +98,12 @@ struct Page {
     // What the configuration does not hold: the files of a live folder, or what was found.
     std::shared_ptr<Item> own;
     edit::Address at;                  // the folder's place in the configuration, if it is there
-    std::vector<edit::Address> found;  // Results: each item's
-    live::Known known = live::Known::Nothing;  // live folders
+    edit::Address within;              // Results: the folder that was looked through, if the configuration has it
+    std::vector<edit::Address> found;  // and where each item is in it
+    live::Known known = live::Known::Nothing;  // live folders, and what was found in one
     WPARAM look = 0;                   // live folders: what TbfOpen.exe answers with
+    HWND finder = nullptr;             // in a search for files, what hears what is typed next, once it has said that it is there
+    ULONGLONG askedAt = 0;             // when it was started
     int openedFrom = kNothing;  // the parent's item this page came from
     float scroll = 0;
     int hover = kNothing;
@@ -199,10 +205,12 @@ private:
     static bool TypeInto(Typing& typing, wchar_t character, size_t most, HWND window);
     static bool MoveIn(Typing& typing, WPARAM key);
 
-    // Typing looks in every folder.
+    // Typing looks in the folder shown and in all there is inside it.
     void StartSearch(wchar_t first);
     void Look();  // for what is typed now
     void FillResults(Page& page);
+    void FillFound(Page& page);  // among files
+    void AskForFound(Page& page);
     void EndSearch();
 
     // Everything in a folder at once, after a question that can be answered for good.
@@ -232,7 +240,7 @@ private:
     // Live folders.
     void AskForFiles(Page& page);
     void DragOut();  // the file that was pressed
-    LRESULT Files(WPARAM token);
+    LRESULT Files(WPARAM token, LPARAM what);
     bool ReadFiles(Page& page);
 
     Part PartAt(POINTF point);

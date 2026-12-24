@@ -72,7 +72,7 @@ struct PageView {
     const wchar_t* empty = nullptr;  // what to say where there are no items
     const wchar_t* hint = nullptr;   // said in the title's place, quietly
     const wchar_t* action = nullptr;  // a button beside it
-    const Typing* search = nullptr;  // looking for this: shown instead of the title
+    const Typing* search = nullptr;  // looking for this: shown instead of the title, which says where until there is any
     const Typing* name = nullptr;    // the new name of item `renamed`
     int renamed = -1;
     int moving = -1;  // the item being dragged, where it is and where it would go

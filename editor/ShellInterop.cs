@@ -302,8 +302,8 @@ public static class ShellInterop
     [DllImport("shell32.dll")] static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);
 
-    // Tells the shell a file changed, so that it forgets the old icon.
-    public static void Changed(string path) => SHChangeNotify(0x00002000 /* UPDATEITEM */, 0x0005 /* PATHW */, path, IntPtr.Zero);
+    // Tells the shell a file changed, so that it forgets the old icon. Done when this returns.
+    public static void Changed(string path) => SHChangeNotify(0x00002000 /* UPDATEITEM */, 0x1005 /* PATHW, FLUSH */, path, IntPtr.Zero);
 
     // ---- installed apps -------------------------------------------------------------------
 

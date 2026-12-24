@@ -57,13 +57,15 @@ std::wstring Text(const Config& config, const Address& address) {
     return text;
 }
 
-std::wstring Way(const Config& config, const Address& address, const wchar_t* between) {
+std::wstring Way(const Config& config, const Address& address, const wchar_t* between, const Address& from) {
     if (!At(config, address) || address.steps.empty()) return L"";
     const Item* at = &config.folders[address.root];
-    std::wstring way = at->name;
+    std::wstring way = from.Any() ? L"" : at->name;
     for (size_t i = 0; i + 1 < address.steps.size(); ++i) {
         at = &at->items[address.steps[i]];
-        way += between + at->name;
+        if (from.Any() && i < from.steps.size()) continue;
+        if (!way.empty()) way += between;
+        way += at->name;
     }
     return way;
 }

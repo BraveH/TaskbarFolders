@@ -15,6 +15,7 @@ public partial class MainWindow
     readonly DispatcherTimer syncTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
     FileSystemWatcher? pinWatcher;
     bool syncing, syncAgain;
+    bool looked;  // every pin of ours has been read again since this window came up
 
     bool ManagesTaskbar => store.OnTaskbar && !Unattended;
 
@@ -65,6 +66,13 @@ public partial class MainWindow
                 UpdatePin();
                 if (await TaskbarSync.Confirm(awaited)) store.Save(config);
                 UpdatePin();
+                var all = !looked;
+                looked = true;
+                if (await TaskbarSync.Settle(config, all))
+                {
+                    syncAgain = true;
+                    continue;
+                }
                 if (awaited.Count > 0 || unasked)
                     ShowToast(unasked ? T("Folders are not running in the taskbar, so nothing could be pinned.")
                         : T("“{0}” could not be pinned to the taskbar.", awaited.First().Name));
@@ -73,14 +81,19 @@ public partial class MainWindow
         finally { syncing = false; }
     }
 
-    // As the window goes: what is asked for now is still done after it has gone.
+    // As the window goes: what is asked for now is still done after it has gone, and a copy without a window
+    // sees to how it comes out.
     void LeaveTaskbar()
     {
         syncTimer.Stop();
         pinWatcher?.Dispose();
         if (!ManagesTaskbar || PinnedList.Pins() is not { } pins) return;
-        if (TaskbarSync.Notice(config, pins.Select(pin => pin.AppId))) store.Save(config);
+        // Not while one asked for is still to be seen to: a pin that is not there yet is no pin taken off.
+        if (!TaskbarSync.Unsettled && TaskbarSync.Notice(config, pins.Select(pin => pin.AppId))) store.Save(config);
         TaskbarSync.Apply(store, config, pins);
+        if (!TaskbarSync.Unsettled || Environment.ProcessPath is not { } self) return;
+        try { System.Diagnostics.Process.Start(self, "--sync-taskbar --later")?.Dispose(); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }  // as it was before
     }
 
     // Switched on, a folder is pinned; switched off, it stays here without a pin.

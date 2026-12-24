@@ -223,13 +223,24 @@ void Searching() {
     Check(Fit(L"R\x00E9sum\x00E9", L"RESUME") == 0, "case and accents aside");
     Check(Fit(L"\x0627\x0644\x0645\x0644\x0641\x0627\x062A", L"\x0645\x0644\x0641") == 3, "in Arabic");
     const auto config = Read(kSmall);
-    const auto found = tbf::search::Find(*config, L"one", 1, 10);
-    Check(found.size() == 2 && found[0].root == 1 && found[1].root == 0, "the folder one is in comes first");
-    const auto deep = tbf::search::Find(*config, L"three", 1, 10);
-    Check(deep.size() == 1 && deep[0].steps == std::vector<int>{1, 1}, "at any depth");
-    Check(tbf::search::Find(*config, L"create", 1, 10).size() == 1 && tbf::search::Find(*config, L"create", 0, 10).empty(),
-          "other folders of the taskbar too, but not the one that is open");
-    Check(tbf::search::Find(*config, L"o", 0, 2).size() == 2, "no more than asked for");
+    tbf::edit::Address first, second;
+    first.root = 0;
+    second.root = 1;
+    const auto found = tbf::search::Find(*config, L"one", second, 10);
+    Check(found.size() == 1 && found[0].root == 1, "only in the folder that is open");
+    const auto here = tbf::search::Find(*config, L"three", first, 10);
+    Check(here.size() == 1 && here[0].steps == std::vector<int>{1, 1}, "at any depth");
+    Check(tbf::search::Find(*config, L"three", first.Child(1), 10).size() == 1 && tbf::search::Find(*config, L"three", second, 10).empty() &&
+              tbf::search::Find(*config, L"one", first.Child(1), 10).empty(),
+          "a folder inside has its own, and not what is beside it");
+    Check(tbf::edit::Way(*config, here[0], L" > ", first) == config->folders[0].items[1].name &&
+              tbf::edit::Way(*config, here[0], L" > ", first.Child(1)).empty() &&
+              tbf::edit::Way(*config, here[0], L" > ") == config->folders[0].name + L" > " + config->folders[0].items[1].name,
+          "the way there from where the search began");
+    Check(tbf::search::Find(*config, L"create", first, 10).empty() && tbf::search::Find(*config, L"create", second, 10).empty(),
+          "the folders on the taskbar are not in each other");
+    Check(tbf::search::Find(*config, L"o", first, 1).size() == 1, "no more than asked for");
+    Check(tbf::search::Find(*config, L"o", {}, 9).empty(), "nowhere, nothing");
 }
 
 void Speaking() {

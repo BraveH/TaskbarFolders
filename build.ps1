@@ -50,7 +50,7 @@ $panel = $common + @('src\shell\apps.cpp', 'src\shell\chrome.cpp', 'src\shell\dr
 $targets = @(
     @{ Out = 'TbfShell.dll';         Flags = $release; Sources = $panel + 'src\shell\shell.cpp'; Dll = $true; Link = $hardened + $late; About = 'Taskbar Folders panel' }
     @{ Out = 'TbfLoader.exe';        Flags = $release; Sources = 'src\loader\loader.cpp', 'src\loader\symbols.cpp', 'src\shell\log.cpp'; Link = @('/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup') + $hardened; About = 'Taskbar Folders loader' }
-    @{ Out = 'TbfOpen.exe';          Flags = $release; Sources = $common + @('src\open\open.cpp', 'src\open\change.cpp', 'src\open\jump.cpp', 'src\open\list.cpp', 'src\open\shortcut.cpp', 'src\open\spots.cpp', 'src\shell\apps.cpp', 'src\shell\live.cpp'); Link = @('/SUBSYSTEM:WINDOWS') + $hardened; About = 'Taskbar Folders pin' }
+    @{ Out = 'TbfOpen.exe';          Flags = $release; Sources = $common + @('src\open\open.cpp', 'src\open\change.cpp', 'src\open\find.cpp', 'src\open\jump.cpp', 'src\open\list.cpp', 'src\open\shortcut.cpp', 'src\open\spots.cpp', 'src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp'); Link = @('/SUBSYSTEM:WINDOWS') + $hardened; About = 'Taskbar Folders pin' }
     @{ Out = 'TbfShellTest_d.dll';   Flags = $debug + '/DTBF_TEST'; Sources = $panel; Dll = $true; Link = $late }
     @{ Out = 'TbfControl.dll';       Flags = $release; Sources = , 'tests\controltest_dll.cpp'; Dll = $true }
     @{ Out = 'leaktest.exe';         Flags = $release; Sources = , 'tests\leaktest.cpp'; Link = 'oleacc.lib', '/MANIFEST:EMBED', "/MANIFESTINPUT:$root\tests\explorer.manifest" }

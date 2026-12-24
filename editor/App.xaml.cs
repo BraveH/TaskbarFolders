@@ -75,6 +75,7 @@ public partial class App : Application
         }
         if (arguments.Contains("--sync-taskbar") || arguments.Contains("--unpin-all"))
         {
+            if (arguments.Contains("--later")) await Task.Delay(2000);  // after a window that has just asked for a pin
             try { Shutdown(arguments.Contains("--unpin-all") ? UnpinAll(store) : await SyncTaskbar(store)); }
             catch (Exception error)
             {
@@ -192,9 +193,13 @@ public partial class App : Application
             if (TaskbarSync.Notice(config, pins.Select(pin => pin.AppId))) store.Save(config);
             // The installer has only just loaded folders into the taskbar: give their window a moment.
             for (var i = 0; i < 100 && !TaskbarSync.Running; i++) await Task.Delay(100);
-            var (awaited, unasked) = TaskbarSync.Apply(store, config, pins);
-            if (await TaskbarSync.Confirm(awaited)) store.Save(config);
-            if (awaited.Count > 0 || unasked) code = 1;
+            for (List<(string, string)>? here = pins; here != null;)
+            {
+                var (awaited, unasked) = TaskbarSync.Apply(store, config, here);
+                if (await TaskbarSync.Confirm(awaited)) store.Save(config);
+                code = awaited.Count > 0 || unasked ? 1 : 0;
+                here = await TaskbarSync.Settle(config, all: true) ? PinnedList.Pins() : null;
+            }
         }
         Library.Tidy(store, config);
         return code;

@@ -77,7 +77,7 @@ bool Panel::Describe(int id, reader::Element& element) {
             box = BackBox();
             break;
         case Part::Search:
-            element.name = Say(L"Search every folder");
+            element.name = Say(L"Search in {0}", {page.folder->name});
             box = Painter::SearchButton(page.layout);
             break;
         case Part::Action:

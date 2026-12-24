@@ -24,20 +24,9 @@ bool Split(std::wstring_view line, std::wstring_view* parts, int count) {
     return false;
 }
 
-}  // namespace
-
-std::wstring DirectoryFor(const std::wstring& dataDirectory, const std::wstring& live) {
-    unsigned long long hash = 1469598103934665603ull;  // FNV-1a
-    for (const wchar_t c : live) hash = (hash ^ static_cast<unsigned long long>(towlower(c))) * 1099511628211ull;
-    wchar_t key[17] = {};
-    swprintf_s(key, L"%016llx", hash);
-    return dataDirectory + L"\\live\\" + key;
-}
-
-Known Read(const std::wstring& dataDirectory, Item& folder) {
-    folder.items.clear();
-    const std::wstring directory = DirectoryFor(dataDirectory, folder.live);
-    const std::wstring path = directory + L"\\" + kListFile;
+// One of the two files there is for a directory, with its first line.
+Known ReadLines(const std::wstring& directory, const wchar_t* name, const Item& folder, std::wstring (&first)[3], std::vector<Item>& items) {
+    const std::wstring path = directory + L"\\" + name;
     const auto open = [&path] {
         return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, 0, nullptr);
@@ -57,24 +46,20 @@ Known Read(const std::wstring& dataDirectory, Item& folder) {
         return Known::Nothing;
     text.resize(read / sizeof(wchar_t));
 
-    bool first = true, readable = false;
-    int total = 0;
-    std::wstring self;
+    bool begun = false;
     for (size_t start = 0; start < text.size();) {
         size_t end = text.find(L'\n', start);
         if (end == std::wstring::npos) end = text.size();
         const std::wstring_view line(text.data() + start, end - start);
         start = end + 1;
         std::wstring_view parts[5];
-        if (first) {
-            first = false;
+        if (!begun) {
+            begun = true;
             if (!Split(line, parts, 3)) return Known::Nothing;
-            readable = parts[0] == L"ok";
-            total = _wtoi(std::wstring(parts[1]).c_str());
-            self = parts[2];
+            for (int i = 0; i < 3; ++i) first[i] = parts[i];
             continue;
         }
-        if (!Split(line, parts, 5) || parts[2].empty() || folder.items.size() >= 200) continue;
+        if (!Split(line, parts, 5) || parts[2].empty() || items.size() >= 200) continue;
         Item item;
         item.isFolder = parts[0] == L"d";
         item.name = parts[1].substr(0, 260);
@@ -83,18 +68,47 @@ Known Read(const std::wstring& dataDirectory, Item& folder) {
         if (!parts[4].empty()) item.icon = directory + L"\\" + std::wstring(parts[4]);
         item.most = folder.most;
         item.byName = folder.byName;
-        folder.items.push_back(std::move(item));
+        items.push_back(std::move(item));
     }
-    if (first) return Known::Nothing;
-    if (!readable) return Known::Unreadable;
+    return !begun ? Known::Nothing : first[0] == L"ok" ? Known::Listed : first[0] == L"part" ? Known::Partly : Known::Unreadable;
+}
+
+}  // namespace
+
+std::wstring DirectoryFor(const std::wstring& dataDirectory, const std::wstring& live) {
+    unsigned long long hash = 1469598103934665603ull;  // FNV-1a
+    for (const wchar_t c : live) hash = (hash ^ static_cast<unsigned long long>(towlower(c))) * 1099511628211ull;
+    wchar_t key[17] = {};
+    swprintf_s(key, L"%016llx", hash);
+    return dataDirectory + L"\\live\\" + key;
+}
+
+Known Read(const std::wstring& dataDirectory, Item& folder) {
+    folder.items.clear();
+    const std::wstring directory = DirectoryFor(dataDirectory, folder.live);
+    std::wstring first[3];  // "ok", how many files there are, the directory's path
+    const Known known = ReadLines(directory, kListFile, folder, first, folder.items);
+    if (known != Known::Listed) {
+        folder.items.clear();
+        return known;
+    }
     Item whole;
     whole.name = words::Say(L"Open in File Explorer");
-    whole.target = self;
+    whole.target = first[2];
     whole.icon = directory + L"\\" + kOwnPicture;
-    if (const int more = total - static_cast<int>(folder.items.size()); more > 0)
+    if (const int more = _wtoi(first[1].c_str()) - static_cast<int>(folder.items.size()); more > 0)
         whole.note = words::Count(L"{0} more|{0} more", more);
     folder.items.push_back(std::move(whole));
     return Known::Listed;
+}
+
+Known ReadFound(const std::wstring& dataDirectory, Item& folder, const std::wstring& typed) {
+    std::wstring first[3];
+    std::vector<Item> found;
+    const Known known = ReadLines(DirectoryFor(dataDirectory, folder.live), kFoundFile, folder, first, found);
+    if (known == Known::Nothing || first[2] != typed) return Known::Nothing;
+    folder.items = std::move(found);
+    return known;
 }
 
 }  // namespace tbf::live
