@@ -42,7 +42,7 @@ Value Parse(const std::string& text) {
 }
 
 bool Same(const Item& a, const Item& b) {
-    return a.name == b.name && a.target == b.target && a.isFolder == b.isFolder && a.icon == b.icon && a.unasked == b.unasked &&
+    return a.name == b.name && a.target == b.target && a.isFolder == b.isFolder && a.icon == b.icon && a.unasked == b.unasked && a.markDirect == b.markDirect &&
            a.live == b.live && std::equal(a.items.begin(), a.items.end(), b.items.begin(), b.items.end(), Same);
 }
 

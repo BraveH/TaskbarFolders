@@ -44,6 +44,8 @@ public sealed class Node : INotifyPropertyChanged
     [JsonPropertyName("liveOrder")] public string? LiveOrder { get; set; }  // "name"; null: the newest first
     // Everything in it opens at once without the question whether it should.
     [JsonPropertyName("openAllUnasked")] public bool? OpenAllUnasked { get; set; }
+    // The bar under it is for open programs right in it only, not for those in folders inside.
+    [JsonPropertyName("markDirect")] public bool? MarkDirect { get; set; }
     // Folders: what their picture is (FolderArt); null is the usual one, made from what is inside.
     [JsonPropertyName("iconStyle")] public string? IconStyle { get; set; }
     [JsonPropertyName("picture")] public string? Picture { get; set; }  // the user's own, a file in icons\

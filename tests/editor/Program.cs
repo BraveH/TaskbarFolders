@@ -299,7 +299,7 @@ static class Program
         var changed = With("One", "Two");
         changed.Folders[0].Live = "shell:Downloads";
         changed.Folders[0].LiveCount = 7;
-        changed.Folders[1].OpenAllUnasked = true;
+        changed.Folders[1].OpenAllUnasked = changed.Folders[1].MarkDirect = true;
         changed.Settings.MarkFolders = false;
         changed.Settings.Language = "ar";
         other.Save(changed);
@@ -308,7 +308,7 @@ static class Program
         var shown = config.Folders;
         config.Become(store.Load());
         Check(ReferenceEquals(shown, config.Folders) && Names(config) == "One,Two" && !store.ChangedElsewhere(), "taken over, in the list that is shown");
-        Check(config.Folders[0] is { IsLive: true, TakesItems: false, LiveCount: 7 } && config.Folders[1].OpenAllUnasked == true && !config.Settings.MarkFolders, "with all that is new");
+        Check(config.Folders[0] is { IsLive: true, TakesItems: false, LiveCount: 7 } && config.Folders[1] is { OpenAllUnasked: true, MarkDirect: true } && !config.Settings.MarkFolders, "with all that is new");
         Check(store.Language() == "ar" && new Store(Fresh()).Language() == null, "the language, without reading the folders");
         // Two at once: neither's file is ever half of anything.
         var writers = Enumerable.Range(0, 4).Select(which => Task.Run(() =>

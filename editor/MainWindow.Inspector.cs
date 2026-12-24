@@ -113,14 +113,25 @@ public partial class MainWindow
         into.Children.Add(button);
     }
 
-    // A number with a button either side.
-    void Stepper(Panel into, string label, int value, int least, int most, Func<int, string> say, Action<int> set)
+    // A number with a button either side, and if it is `typed` one that can be written too.
+    void Stepper(Panel into, string label, int value, int least, int most, Func<int, string> say, Action<int> set, bool typed = false)
     {
         label = T(label);
         var line = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(controls, Dock.Right);
         var shown = new TextBlock { Text = say(value), MinWidth = 72, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var written = new TextBox { Text = say(value), Width = 56, Margin = new Thickness(8, 0, 8, 0), TextAlignment = TextAlignment.Center, MaxLength = 4 };
+        System.Windows.Automation.AutomationProperties.SetName(written, label);
+        written.TextChanged += (_, _) =>
+        {
+            // What is not a number yet, or too large a one, changes nothing until it is.
+            if (!int.TryParse(written.Text, out var next) || next < least || next > most || next == value) return;
+            value = next;
+            set(value);
+            Changed();
+        };
+        written.LostKeyboardFocus += (_, _) => written.Text = say(int.TryParse(written.Text, out var wanted) ? Math.Clamp(wanted, least, most) : value);
         Button Step(string glyph, int by, string named)
         {
             var button = new Button
@@ -133,14 +144,14 @@ public partial class MainWindow
                 var next = Math.Clamp(value + by, least, most);
                 if (next == value) return;
                 value = next;
-                shown.Text = say(value);
+                shown.Text = written.Text = say(value);
                 set(value);
                 Changed();
             };
             return button;
         }
         controls.Children.Add(Step("\uE738", -1, T("{0}: fewer", label)));
-        controls.Children.Add(shown);
+        controls.Children.Add(typed ? written : shown);
         controls.Children.Add(Step("\uE710", 1, T("{0}: more", label)));
         line.Children.Add(controls);
         line.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
@@ -252,6 +263,15 @@ public partial class MainWindow
                 Changed();
             });
             Caption(Inspector, "In the panel, a middle click on a folder, Ctrl+Enter or its right-click menu starts everything in it at once.");
+
+            Section(Inspector, "Bar for open programs");
+            Segments(Inspector, "marks", new[] { "Anything inside", "Only what is directly in it" }, folder.MarkDirect == true ? 1 : 0, chosen =>
+            {
+                folder.MarkDirect = chosen == 1 ? true : null;
+                Changed();
+            });
+            Caption(Inspector, config.Settings.MarkFolders ? "What has to be open for this folder to have the bar under it: any program in it or in the folders inside, however deep, or only one that is directly in it."
+                : "The bars are switched off for all folders, under Settings › Open programs.");
         }
 
         Inspector.Children.Add(new Separator { Margin = new Thickness(-8, 18, -8, 4) });
@@ -287,8 +307,10 @@ public partial class MainWindow
             folder.Live = dialog.FolderName;
             Resource(folder);
         });
-        Stepper(Inspector, "Files at most", folder.LiveCount ?? 23, 1, 200, n => n.ToString(), n => folder.LiveCount = n);
-        Text(Inspector, "", null, new Thickness(0, 4, 0, 0));
+        Section(Inspector, "How many files it shows");
+        Stepper(Inspector, "Files at most", folder.LiveCount ?? 23, 1, 200, n => n.ToString(), n => folder.LiveCount = n, typed: true);
+        Caption(Inspector, "When there are more, the last icon says how many, and opens the directory in File Explorer.");
+        Section(Inspector, "Which come first");
         Segments(Inspector, "order", new[] { "Newest first", "By name" }, folder.LiveOrder == "name" ? 1 : 0, chosen =>
         {
             folder.LiveOrder = chosen == 1 ? "name" : null;

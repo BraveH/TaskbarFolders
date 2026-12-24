@@ -5,7 +5,8 @@ a macOS Dock folder: a grid of icons with their names, folders inside folders, a
 scrollbar or pages when there is too much to fit. A folder can also show what is in a directory at the
 moment, such as Downloads; typing finds anything in the folder, however deep; and Ctrl and the mouse
 rearrange them.
-It works from the Dock of [RustyFiles](#with-rustyfiles) too.
+It works from the Dock of [RustyFiles](#with-rustyfiles) too, and takes on the look of a taskbar
+[styled with Windhawk](#on-a-styled-taskbar).
 In English and Arabic, and [open to other languages](languages/README.md).
 
 ![A folder opens from the taskbar, a folder inside it opens in the same panel, typing finds a program
@@ -198,7 +199,11 @@ with its picture and time. Choose **Downloads, live**, **Screenshots, live** or 
 live…** in the File or Add menu, or switch a folder under **What is in it**. Click a file to open it, or
 drag it out of the panel into a mail, a browser or another directory, which gets a copy. A directory
 among the files opens in the panel in the same way. Typing finds any file in the directory, shown or not,
-and in the directories inside it. The last icon opens the whole directory in File Explorer.
+and in the directories inside it.
+
+**How many files it shows**, on the folder's page in the settings window, is a number from 1 to 200 (23 unless you
+change it). When there are more, the last icon, **Open in File Explorer**, says how many, and opens the whole
+directory.
 
 The directory is read each time the folder opens, and never watched. `TbfOpen.exe` reads it and has
 Windows make the files' pictures, so that a slow disk, and the code of other programs that draws those
@@ -217,8 +222,9 @@ Programs behave as their taskbar buttons do, **whether or not they are pinned to
 A folder never pins anything:
 
 - A bar under an icon means the program has a window open. A folder has one when anything in it does,
-  at any depth, and so has the folder's own button on the taskbar. (**Settings › Open programs** turns
-  the bars under folders off.)
+  at any depth, and so has the folder's own button on the taskbar. **Bar for open programs**, on the folder's
+  page in the settings window, makes that only for programs directly in it, folder by folder. (**Settings › Open
+  programs** turns the bars under folders off altogether.)
 - Resting the pointer on it shows its windows above it. Click one to go to it, or close it there.
 - Right-click opens the taskbar's own list for it, right on the icon: the program's tasks and
   recent files, pin or unpin, end task, close window.
@@ -263,6 +269,27 @@ What is not as on the Dock: the panel has a plain background where the Dock's gl
 lists leave out the rows for moving a window to another screen. A Dock that hides by itself does so while a folder is
 open too; the folder stays. The folders need Explorer to be running, so they do
 not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
+
+## On a styled taskbar
+
+With the Windhawk mod [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) the folders
+follow the look you gave the taskbar, by one of its themes or by rules of your own. There is nothing to set up, and
+another theme is taken up at the next click:
+
+- the panel, its right-click menu and the pictures of open windows have the colour of the bar, or of the islands the
+  buttons and the clock stand on where there is no bar, with dark or light writing to go with it; and the bar's
+  frame and corners
+- what is under the pointer in the panel is as round as the taskbar's buttons
+- the bar under a folder with an open program has the shape, colour and height that the theme gives running programs
+- above a taskbar that stands free, the panel does too
+
+It is read off the taskbar's elements at each click, in about 2 ms; nothing here knows any theme by name. Where a
+theme leaves something as Windows has it, so does the panel. Contrast themes come first, as ever.
+
+What is not as on the taskbar: glass, blur and pictures. Behind those the panel has one plain colour, the one the
+taskbar shows at that moment. Where a theme marks running programs with a frame or a plate behind the icon, or not at all,
+the folder's mark is Windows' bar, in the theme's colour if there is one. Tried with version 1.11.2 of the mod and
+16 of its themes, on Windows 11 23H2; the DLLs of 24H2 have been checked for what this needs.
 
 ## Taskbars on other sides
 
@@ -329,7 +356,7 @@ instead. `tests\updates.ps1` tries all of this against a stand-in for GitHub on 
 `targets.tsv` (what the taskbar files each item under), `jump\` (a shortcut for each program named by
 its path, so that the right-click list can name and pin it), with RustyFiles `dock.json` (which folders its Dock
 has had) and `entries\` (the recent files of a program whose list is open, cleared after a week) and, after a Windows update,
-`offsets.txt` and `jump.txt`.
+`offsets.txt`, `jump.txt` and `look.txt`.
 
 Your folders are all in `config.json`. It is written whole or not at all, and there are copies of it:
 `config.bak.json`, the one before, and in `backups\` the first of each day and any that another
@@ -351,6 +378,10 @@ replace on their own. Its places are built in for build 22631.6199; for any othe
 looks each function up by its full name in that DLL's public symbols and writes `jump.txt`, which
 only `TbfOpen.exe` reads. Without it, right-click gives the plain menu and folders work as ever.
 `TbfLoader --refresh-offsets` does both by hand.
+
+Where the taskbar's elements are, for [the look of a styled one](#on-a-styled-taskbar), is worked out from the same
+symbols (`look.txt`), and fetched for on its own only where Windhawk is on the computer. Without it the panel looks as
+beside Windows' own taskbar.
 
 This follows things that move, not things that change. An update can also change more than
 addresses; then a newer build is needed.

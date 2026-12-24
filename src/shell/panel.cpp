@@ -1751,9 +1751,9 @@ void Panel::FindTargets() {
 }
 
 bool Panel::IsOpen(const Item& item) const {
-    if (!item.isFolder) return open_programs_.Has(targets_.Of(item));
-    if (config_ && !config_->settings.markFolders) return false;
-    return std::any_of(item.items.begin(), item.items.end(), [this](const Item& inside) { return IsOpen(inside); });
+    const auto open = [this](const Item& program) { return open_programs_.Has(targets_.Of(program)); };
+    if (!item.isFolder) return open(item);
+    return (!config_ || config_->settings.markFolders) && Marked(item, open);
 }
 
 bool Panel::Mark(Page& page) {
@@ -1779,13 +1779,10 @@ void Panel::MarkPins() {
     }
     FindTargets();
     LookForWindows();
-    const auto open = [this](const auto& self, const Item& item) -> bool {
-        if (!item.isFolder) return open_programs_.Has(targets_.Of(item));
-        return std::any_of(item.items.begin(), item.items.end(), [&](const Item& inside) { return self(self, inside); });
-    };
+    const auto open = [this](const Item& program) { return open_programs_.Has(targets_.Of(program)); };
     std::vector<std::wstring> folders;
     for (const Folder& folder : config->folders)
-        if (open(open, folder)) folders.push_back(folder.id.empty() ? folder.appId : folder.id);
+        if (Marked(folder, open)) folders.push_back(folder.id.empty() ? folder.appId : folder.id);
     marks_.Set(std::move(folders), marks_.Now());
     TellHelper();
     if (open_) {

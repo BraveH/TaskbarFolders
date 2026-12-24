@@ -40,6 +40,14 @@ Only if [RustyFiles](https://github.com/gelenmedya/rustyfiles) is on the compute
   program's recent and pinned files from where Windows keeps them. They are shown and go nowhere else.
 - **End task** in that list ends the program's processes that have a window there, as the Dock's own does.
 
+Only if the Windhawk mod Windows 11 Taskbar Styler has styled the taskbar:
+
+- When a folder opens, and when the taskbar's buttons have moved, the DLL reads the colours and sizes of the taskbar's
+  elements inside Explorer. It changes none of them, and does not touch Windhawk or the mod.
+- Where the taskbar is see-through, its colour is taken from two rows of pixels of the taskbar itself, at its upper and
+  lower edge, as they are on the screen at that moment. They become one colour, which `shell.log` on your computer
+  names; the pixels are not kept, and nothing of this goes anywhere.
+
 Security software may flag a program that loads a DLL into Explorer. That is what this one does, in
 the way described here; all of it is in this repository.
 
@@ -49,7 +57,7 @@ the way described here; all of it is in this repository.
 |---|---|---|
 | the settings window opens (can be switched off) | `api.github.com`, `github.com` | asks for the latest release |
 | you click **Update** | `github.com` and the download servers it redirects to | the installer and its checksum |
-| after a Windows update changes the taskbar | `msdl.microsoft.com` and the storage it redirects to | Microsoft's public symbol files |
+| after a Windows update changes the taskbar, or for a styled taskbar | `msdl.microsoft.com` and the storage it redirects to | Microsoft's public symbol files |
 | the setup program finds no .NET 10 | `builds.dotnet.microsoft.com` | Microsoft's .NET installer |
 
 All of it is HTTPS. Nothing about you or your folders is sent.

@@ -1,6 +1,7 @@
 // The folders, as the editor saves them in config.json. Read-only here: nothing in explorer
 // writes the file.
 #pragma once
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,9 +24,23 @@ struct Item {
     int most = 23;            // live folders: so many of the files
     bool byName = false;      // and in this order; else the newest first
     bool unasked = false;     // folders: everything in it opens without the question
+    bool markDirect = false;  // folders: the bar under it is for the programs right in it, not for those in folders inside
     bool ownPicture = false;  // folders: the picture is not made from what is inside
     std::wstring note;        // a second line under the name, where the panel makes the item itself
 };
+
+// Whether something in the folder is open, however deep unless it is `direct`; `open` says it of one program.
+template <class Open>
+bool AnyOpen(const Item& folder, bool direct, const Open& open) {
+    return std::any_of(folder.items.begin(), folder.items.end(),
+                       [&](const Item& inside) { return inside.isFolder ? !direct && AnyOpen(inside, false, open) : open(inside); });
+}
+
+// Whether the bar for open programs belongs under the folder. How the folders inside have theirs does not matter for it.
+template <class Open>
+bool Marked(const Item& folder, const Open& open) {
+    return AnyOpen(folder, folder.markDirect, open);
+}
 
 // A folder that is pinned to the taskbar. How its panel lays itself out goes for every folder inside.
 struct Folder : Item {

@@ -99,8 +99,10 @@ Look LookOf(const Reading& reading) {
 
     if (plain) look.plate = plain->plate.corner;
     if (on) {
-        look.body = on->fill.colour;
-        if (!Solid(on->fill)) look.bare = on->at;
+        if (!on->fill.own) {
+            look.body = on->fill.colour;
+            if (!Solid(on->fill)) look.bare = on->at;
+        }
         float corner = on->corner;
         const auto frame = [&look](const Paint& line) {
             if (!look.line && Seen(line)) look.line = line.colour;
@@ -220,6 +222,12 @@ Paint Run(media::IGradientBrush* brush, double strength) {
     return paint;
 }
 
+// The colour that goes with the taskbar's own blur: #1C1C1C where the taskbar is dark, and nearly white where it is light.
+bool WindowsOwn(UINT32 colour) {
+    const auto [least, most] = std::minmax({colour & 0xFF, colour >> 8 & 0xFF, colour >> 16 & 0xFF});
+    return Alpha(colour) == 0xFF && ((least >= 0x1A && most <= 0x1E) || (least >= 0xEB && most <= 0xF7));
+}
+
 Paint PaintOf(media::IBrush* brush, double strength = 1.0) {
     if (!brush) return {};
     double opacity = 1.0;
@@ -241,7 +249,7 @@ Paint PaintOf(media::IBrush* brush, double strength = 1.0) {
         if (SUCCEEDED(brush->QueryInterface(IID_PPV_ARGS(&base)))) base->get_FallbackColor(&plain);
         if (!plain.A) plain = tint, strength *= tinted;
         Paint paint;
-        if (const UINT32 colour = Packed(plain, strength); Alpha(colour)) paint = {Paint::Mixed, colour};
+        if (const UINT32 colour = Packed(plain, strength); Alpha(colour)) paint = {Paint::Mixed, colour, WindowsOwn(colour)};
         return paint;
     }
     ComPtr<media::IGradientBrush> run;

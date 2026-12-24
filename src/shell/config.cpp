@@ -53,6 +53,7 @@ void ReadItem(const json::Value& object, Item& item, size_t& count) {
     item.most = most >= 1 && most <= 200 ? static_cast<int>(most) : 23;
     item.byName = Text(object, L"liveOrder") == L"name";
     item.unasked = Flag(object, L"openAllUnasked", false);
+    item.markDirect = Flag(object, L"markDirect", false);
     const std::wstring style = Text(object, L"iconStyle");
     item.ownPicture = !style.empty() && style != L"contents";
     if (item.live.empty()) ReadItems(object, item, count);

@@ -191,6 +191,23 @@ void Configuration() {
               !config->Find(L"TaskbarFolders.Folder..c") && !config->Find(L"Other.Folder.c"),
           "but no other identity does");
     Check(!tbf::ParseConfig("[]", 2, &error), "a list is not a configuration");
+
+    // The bar under a folder: for anything inside, or only for what is right in it.
+    const char* nested =
+        "{\"folders\":[{\"id\":\"a\",\"items\":[{\"name\":\"top\",\"target\":\"t\"},{\"name\":\"In\",\"kind\":\"folder\",\"markDirect\":true,"
+        "\"items\":[{\"name\":\"middle\",\"target\":\"m\"},{\"name\":\"Deep\",\"kind\":\"folder\",\"items\":[{\"name\":\"low\",\"target\":\"l\"}]}]}]}]}";
+    const auto marks = tbf::ParseConfig(nested, std::strlen(nested), &error);
+    Check(marks && marks->folders.size() == 1 && !marks->folders[0].markDirect && marks->folders[0].items[1].markDirect, "which bar a folder has is read");
+    if (marks) {
+        tbf::Folder root = marks->folders[0];
+        const tbf::Item inside = root.items[1], deep = inside.items[1];
+        const auto only = [](const wchar_t* name) { return [name](const tbf::Item& program) { return program.name == name; }; };
+        Check(Marked(root, only(L"top")) && Marked(root, only(L"middle")) && Marked(root, only(L"low")) && !Marked(root, only(L"none")),
+              "any program inside, whatever the folders on the way have");
+        Check(Marked(inside, only(L"middle")) && !Marked(inside, only(L"low")) && Marked(deep, only(L"low")), "or only one right in it");
+        root.markDirect = true;
+        Check(Marked(root, only(L"top")) && !Marked(root, only(L"middle")) && !Marked(root, only(L"low")), "also for a folder on the taskbar");
+    }
 }
 
 // Where the panel goes for what the taskbar says of a click.
@@ -388,6 +405,19 @@ void StyledTaskbars() {
     placed.tray = bar;
     placed = LookOn(placed, other);
     Check(placed.bare.left == -2560 && placed.bare.right == -1280 && placed.bare.top == 0 && placed.bare.bottom == 72, "on another screen's taskbar");
+
+    reading = {};  // the bar is as Windows has it, and something else is not
+    reading.bar = {{{Paint::Mixed, 0xFF1C1C1C, true}, {}, 0, bar}, {}, {}};
+    reading.edge = plain(0x66757575);
+    reading.buttons = {pin({}, 4), running(plain(0xFFFF8800), {}, 20, 2, 18)};
+    look = LookOf(reading);
+    Check(!look.body && IsRectEmpty(&look.bare) && EqualRect(&look.bar, &bar) && look.corner < 0 && look.mark.colour == 0xFFFF8800, "only the marks are styled");
+    {
+        const Theme plainly = MakeTheme(false, false, nullptr);
+        Theme only = StyledTheme(plainly, look, kNoColour);
+        Check(only.mark == 0xFF8800 && only.body == plainly.body && only.edge == plainly.edge && only.corner == plainly.corner && only.wash == plainly.wash,
+              "then all else of the panel is as ever");
+    }
 
     reading = {};  // the line along the edge, as tall as the bar, over what Windows has there
     reading.bar = {{mixed(0xFF265FDA), {}, 0, bar}, {mixed(0xFF1C1C1C), {}, 0, bar}, {}, {}};

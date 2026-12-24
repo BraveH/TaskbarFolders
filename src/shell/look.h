@@ -20,6 +20,7 @@ struct Paint {
     };
     Kind kind = None;
     UINT32 colour = 0;
+    bool own = false;  // Windows' own blur, which nobody has changed
 };
 
 // Something with a background: the bar, the part with the clock, the plate behind a button.
@@ -54,7 +55,7 @@ struct Reading {
 
 struct Look {
     bool styled = false;
-    UINT32 body = 0;           // what the icons are on, 0xAARRGGBB; 0: that cannot be told
+    UINT32 body = 0;           // what the icons are on, 0xAARRGGBB; 0: that cannot be told, or is as Windows has it
     RECT bare = {};            // a part of the screen that shows it, where the colour alone does not say
     RECT bar = {};             // the bar as it is seen, if it is
     RECT tray = {};            // the taskbar's window all this is about
