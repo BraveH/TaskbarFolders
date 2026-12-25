@@ -95,10 +95,15 @@ Mark MarkOf(const std::vector<Button>& buttons, bool& sure, bool& touched) {
         // it takes a folder, or a second program that looks the same.
         const auto same = [&](const Button& other) {
             return &other != running && other.runs && !other.touched && other.plate.fill.colour == running->plate.fill.colour &&
-                   other.plate.line.colour == running->plate.line.colour;
+                   other.plate.fill.tint == running->plate.fill.tint && other.plate.line.colour == running->plate.line.colour;
         };
         sure = running->folder || std::any_of(buttons.begin(), buttons.end(), same);
-        const auto its = [](const Paint& on, const Paint& off) { return Seen(on) && on.colour != off.colour ? on.colour : 0; };
+        const auto its = [](const Paint& on, const Paint& off) {
+            if (Seen(on) && on.colour != off.colour) return on.colour;
+            // Two blurs that would be of one colour without it: the mark is that one is tinted more than the other.
+            const UINT32 more = Alpha(on.tint) > Alpha(off.tint) + 0x18 ? Alpha(on.tint) - Alpha(off.tint) : 0;
+            return more ? more << 24 | (on.tint & 0xFFFFFF) : 0;
+        };
         if (sure) {
             mark.plate = its(running->plate.fill, still->plate.fill);
             mark.frame = its(running->plate.line, still->plate.line);
@@ -169,10 +174,11 @@ Look LookAfter(const Look& before, Look now) {
         now.mark = before.mark;
         now.sure = before.sure;
         now.touched = before.touched;
-    } else if (!now.sure && before.sure && before.mark.bar && now.mark.colour == before.mark.colour) {
+    } else if (!now.sure && before.sure && now.mark.colour == before.mark.colour) {
         now.mark.plate = before.mark.plate;
         now.mark.frame = before.mark.frame;
         now.mark.corner = before.mark.corner;
+        now.mark.bar = before.mark.bar;
         now.sure = true;
     }
     return now;
@@ -285,9 +291,10 @@ Paint PaintOf(media::IBrush* brush, double strength = 1.0) {
         acrylic->get_TintOpacity(&tinted);
         ComPtr<media::IXamlCompositionBrushBase> base;
         if (SUCCEEDED(brush->QueryInterface(IID_PPV_ARGS(&base)))) base->get_FallbackColor(&plain);
-        if (!plain.A) plain = tint, strength *= tinted;
         Paint paint;
-        if (const UINT32 colour = Packed(plain, strength); Alpha(colour)) paint = {Paint::Mixed, colour, WindowsOwn(colour)};
+        const double whole = strength;
+        if (!plain.A) plain = tint, strength *= tinted;
+        if (const UINT32 colour = Packed(plain, strength); Alpha(colour)) paint = {Paint::Mixed, colour, WindowsOwn(colour), Packed(tint, whole * tinted)};
         return paint;
     }
     ComPtr<media::IGradientBrush> run;
@@ -397,6 +404,7 @@ Look LookUnder(xaml::IDependencyObject* frame, HWND island) {
         const auto child = tree.Child(row.Get(), i);
         const auto panel = tree.Find(child.Get(), L"IconPanel");
         if (!panel) continue;  // Start, the search box
+        if (Tree::Strength(child.Get()) < 0.01) continue;  // hidden, and as big as it was before another theme
         Box at = {};
         if (!tree.Place(panel.Get(), at) || at.left < -1000.0f) continue;  // kept for later use, far out of sight
         Button button = ButtonOf(tree, panel.Get());

@@ -434,6 +434,18 @@ void StyledTaskbars() {
         for (Button& one : bare.buttons) one.mark = {0, 38, 38, 0, 0};
         const Look none = LookOf(bare);
         Check(none.mark.plate == 0x50102030 && !none.mark.bar && !StyledTheme(MakeTheme(false, false, nullptr), none, 0x202020).markBar, "no bar where the theme has none");
+        Reading blurs = bare;  // plates that are told apart by how much they are tinted, and by nothing else
+        blurs.buttons[0].plate.fill = {Paint::Mixed, 0xDD222222, false, 0x33222222};
+        blurs.buttons[2].plate = {{Paint::Mixed, 0xDD222222, false, 0xB3000000}, {}, 5, button};
+        const Look tinted = LookOf(blurs);
+        Check(tinted.sure && tinted.mark.plate == 0x80000000 && !tinted.mark.bar && tinted.mark.corner == 5, "a stronger tint is a plate as well");
+        blurs.buttons[2].plate.fill.tint = 0x33000000;
+        Check(!LookOf(blurs).mark.plate && LookOf(blurs).mark.bar, "and one like the others is none");
+        bare.buttons.pop_back();  // only the one in front is left
+        bare.buttons[1].mark.wide = 16;
+        bare.buttons[1].mark.tall = 3;
+        const Look less = LookOf(bare);
+        Check(!less.sure && less.mark.bar && LookAfter(none, less).mark.plate == 0x50102030 && !LookAfter(none, less).mark.bar, "what was seen for sure stays");
         plates.buttons[2].plate = plates.buttons[0].plate;
         look = LookAfter(look, LookOf(plates));
         Check(look.sure && !look.mark.plate && !look.mark.frame, "and none any more once that is seen");

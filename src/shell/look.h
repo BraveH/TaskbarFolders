@@ -21,6 +21,7 @@ struct Paint {
     Kind kind = None;
     UINT32 colour = 0;
     bool own = false;  // Windows' own blur, which nobody has changed
+    UINT32 tint = 0;   // of a blur, with how strong it is
 };
 
 // Something with a background: the bar, the part with the clock, the plate behind a button.
