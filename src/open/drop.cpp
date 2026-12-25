@@ -292,34 +292,17 @@ public:
             if (const HANDLE thread = CreateThread(nullptr, 0, run, this, 0, nullptr)) CloseHandle(thread);
     }
     void Look() { SetEvent(wanted_); }
-    // The folder's at a point of this bar: its identity, and its corner on the screen. For what it could pin the taskbar opens
-    // a gap wherever the pointer is, so that it is never on a button: then the one is meant that was there before. The buttons
-    // on both sides have made room by half of it each, so that is the nearest; but where they begin at the edge only those
-    // further on have, and it is the next.
+    // The folder's at a point of this bar: its identity, and its corner on the screen.
     bool At(HWND bar, POINT point, std::wstring& appId, POINT& corner) {
         RECT all = {};
         if (!GetWindowRect(bar, &all)) return false;
         point.x -= all.left;
         point.y -= all.top;
         Lock lock(lock_);
-        LONG first = LONG_MAX, last = LONG_MIN;
-        for (const Spot& spot : spots_)
-            if (spot.bar == bar) first = (std::min)(first, spot.at.left), last = (std::max)(last, spot.at.right);
-        const bool mirrored = first > all.right - all.left - last;  // they begin at the right edge
-        const Spot* nearest = nullptr;
-        LONG least = LONG_MAX;
-        for (const Spot& spot : spots_) {
-            if (spot.bar != bar || point.y < spot.at.top || point.y >= spot.at.bottom) continue;
-            const LONG after = spot.at.left - point.x, before = point.x - spot.at.right + 1;  // the pointer
-            if (atTheEdge_ && (mirrored ? after : before) > 0) continue;
-            const LONG by = (std::max)((std::max)(after, before), 0L);
-            if (by >= least) continue;
-            least = by;
-            nearest = &spot;
-        }
-        if (!nearest || !nearest->appId[0] || least > (nearest->at.right - nearest->at.left) * (atTheEdge_ ? 4 : 3) / 4) return false;
-        appId = nearest->appId;
-        corner = {all.left + nearest->at.left, all.top + nearest->at.top};
+        const Spot* const meant = drag::MeantAt(spots_, bar, all.right - all.left, point, atTheEdge_);
+        if (!meant || !meant->appId[0]) return false;
+        appId = meant->appId;
+        corner = {all.left + meant->at.left, all.top + meant->at.top};
         return true;
     }
 

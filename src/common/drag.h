@@ -4,7 +4,12 @@
 #pragma once
 #include <windows.h>
 
+#include <algorithm>
+#include <climits>
 #include <cwchar>
+#include <vector>
+
+#include "product.h"
 
 namespace tbf::drag {
 
@@ -28,6 +33,30 @@ inline HWND TaskbarAt(POINT at) {
     const bool is = root && GetClassNameW(root, name, ARRAYSIZE(name)) &&
                     (wcscmp(name, L"Shell_TrayWnd") == 0 || wcscmp(name, L"Shell_SecondaryTrayWnd") == 0);
     return is ? root : nullptr;
+}
+
+// The button that is meant at a point of a taskbar `wide` pixels wide, or null. For what it could pin the taskbar opens a gap
+// wherever the pointer is, so that it is never on a button: then the one is meant that was there before. The buttons on both
+// sides have made room by half of it each, so that is the nearest; but where they begin at the edge only those further on
+// have, and it is the next.
+inline const Spot* MeantAt(const std::vector<Spot>& spots, HWND bar, LONG wide, POINT point, bool atTheEdge) {
+    LONG first = LONG_MAX, last = LONG_MIN;
+    for (const Spot& spot : spots)
+        if (spot.bar == bar) first = (std::min)(first, spot.at.left), last = (std::max)(last, spot.at.right);
+    if (first > last) return nullptr;
+    const bool mirrored = first > wide - last;  // they begin at the right edge
+    const Spot* nearest = nullptr;
+    LONG least = LONG_MAX;
+    for (const Spot& spot : spots) {
+        if (spot.bar != bar || point.y < spot.at.top || point.y >= spot.at.bottom) continue;
+        const LONG after = spot.at.left - point.x, before = point.x - spot.at.right + 1;  // the pointer
+        if (atTheEdge && (mirrored ? after : before) > 0) continue;
+        const LONG by = (std::max)((std::max)(after, before), 0L);
+        if (by >= least) continue;
+        least = by;
+        nearest = &spot;
+    }
+    return nearest && least <= (nearest->at.right - nearest->at.left) * (atTheEdge ? 4 : 3) / 4 ? nearest : nullptr;
 }
 
 }  // namespace tbf::drag

@@ -53,9 +53,10 @@ constexpr unsigned kListMessage = 0x8000 + 13;  // WM_APP + 13
 constexpr wchar_t kFindSpots[] = L"--spots";
 constexpr wchar_t kJump[] = L"--jump";
 // Something is being dragged (open\drop.h): --drop, the data directory, the panel's window, a token and the window that has the
-// mouse meanwhile (common\drag.h), the language. It asks for the folder whose pin the pointer rests on, and takes what is dropped on the panel (common\product.h, kDropClass).
+// mouse meanwhile (common\drag.h). It asks for the folder whose pin the pointer rests on, and takes what is dropped on the
+// panel (common\product.h, kDropClass).
 constexpr wchar_t kDrop[] = L"--drop";
-constexpr int kDropArguments = 7;  // the program's name included
+constexpr int kDropArguments = 6;  // the program's name included
 // What the taskbar's list of a program has in it, for the panel's own menu (open\entries.h): --entries, the data directory,
 // the panel's window and a token, the pictures' side in pixels, the language, the item's target, arguments and working
 // directory. The answer is a WM_COPYDATA message of kEntriesFound (common\product.h).

@@ -170,6 +170,12 @@ static class Program
             Console.WriteLine("  no Settings app here: its picture is not looked at");
             return;
         }
+        var pictures = Environment.ExpandEnvironmentVariables(@"%SystemRoot%\ImmersiveControlPanel\images");
+        if (!Directory.Exists(pictures) || !Directory.EnumerateFiles(pictures, "logo.*unplated*.png").Any())
+        {
+            Console.WriteLine("  the Settings app has no plain picture here: not looked at");
+            return;
+        }
         var corner = new byte[4];
         gear.CopyPixels(new System.Windows.Int32Rect(0, 0, 1, 1), corner, 4, 0);
         Check(gear.PixelWidth >= 48 && corner[3] == 0, "an app's picture has nothing around it");

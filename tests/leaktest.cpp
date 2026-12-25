@@ -2209,13 +2209,17 @@ void OpenAndDrop(HWND window, int cycle) {
     Expect(Ask(window, tbf::Query::Open) == 1, L"which opens the folder");
 
     Expect(on(over(Ask(window, tbf::Query::Cell, 4))) == tbf::DropOn::Folder, L"over a folder in it");
-    if (cycle % 5 == 0) {
-        for (int i = 0; i < 200 && !Ask(window, tbf::Query::Depth); ++i) Sleep(10);
-        Expect(Ask(window, tbf::Query::Depth) == 1, L"which opens when the pointer rests on it");
-        Expect(on(over(Ask(window, tbf::Query::Back))) == tbf::DropOn::Folder, L"as the one above does on the way back");
-        for (int i = 0; i < 200 && Ask(window, tbf::Query::Depth); ++i) Sleep(10);
-        Expect(Ask(window, tbf::Query::Depth) == 0, L"to it");
+    for (int i = 0; i < 200 && !Ask(window, tbf::Query::Depth); ++i) Sleep(10);
+    Expect(Ask(window, tbf::Query::Depth) == 1, L"which opens when the pointer rests on it");
+    if (cycle % 2) {  // let go somewhere else, in the folder further in: it is as large as the first until then
+        SendMessageW(window, tbf::kDragMessage, token, tbf::kDragOver);
+        Expect(!dragging() && Ask(window, tbf::Query::Open) == 1 && Ask(window, tbf::Query::Depth) == 1, L"one that is kept open stays where it is");
+        ++token;
+        Expect(rest(target, token, L"") == 1 && rest(target, token, kEight) == 1, L"and is there for the next");
     }
+    Expect(on(over(Ask(window, tbf::Query::Back))) == tbf::DropOn::Folder, L"the way back takes things for the one above");
+    for (int i = 0; i < 200 && Ask(window, tbf::Query::Depth); ++i) Sleep(10);
+    Expect(Ask(window, tbf::Query::Depth) == 0, L"and leads to it");
     SendMessageW(window, tbf::kDragMessage, token, tbf::kDragAway);
     Expect(SendMessageW(window, tbf::kDropAsk, token, 0) == 0, L"nothing is dropped beside it");
 
@@ -2248,6 +2252,10 @@ void OpenAndDrop(HWND window, int cycle) {
     for (int i = 0; i < 2000 && Ask(window, tbf::Query::Items) == 8; ++i) Sleep(i < 1000 ? 0 : 1);
     Expect(on(over(Ask(window, tbf::Query::Cell, 0), -36)) == tbf::DropOn::Directory, L"a live one");
     Expect(SendMessageW(window, tbf::kDropAsk, token, 0) == 1 && g_dropInto.on == tbf::DropOn::Directory, L"says which directory it is");
+    if (cycle % 4 < 2) {  // with the right button
+        SendMessageW(window, tbf::kDragMessage, token, tbf::kDragAsking);
+        Expect(dragging() && Ask(window, tbf::Query::Open) == 1, L"while it is asked what to do, the panel waits");
+    }
     SendMessageW(window, tbf::kDragMessage, token, tbf::kDragDropped);
     dropped = {token, tbf::DropOn::Directory, cycle % 3, L"found.tsv"};
     send(target, tbf::kDropped, &dropped, sizeof(dropped));

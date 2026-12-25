@@ -611,9 +611,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (FAILED(OleInitialize(nullptr))) return 1;
         const tbf::drop::Request request = {arguments[2], reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3]))),
                                             wcstoul(arguments[4], nullptr, 10), reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[5])))};
-        tbf::words::Use(arguments[6]);
         LocalFree(arguments);
         tbf::LogOpen(request.data);
+        {  // the panel knows its language once it has been open
+            tbf::ConfigStore store;
+            const std::shared_ptr<const tbf::Config> config = store.Load(request.data);
+            tbf::words::Use(config ? config->settings.language : L"");
+        }
         // What Windows shows and asks while files are copied is on File Explorer's button, as when it copies them itself. Without
         // a name of its own this program would be taken for one of the folders, whose pins start it.
         SetCurrentProcessExplicitAppUserModelID(L"Microsoft.Windows.Explorer");

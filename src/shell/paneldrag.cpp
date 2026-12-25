@@ -17,7 +17,11 @@ namespace tbf::panel {
 namespace {
 
 constexpr UINT kDragMs = 40, kOnTheWayMs = 100;
+#ifdef TBF_TEST
+constexpr ULONGLONG kRestMs = 60;        // so that it can be done each time
+#else
 constexpr ULONGLONG kRestMs = 650;       // on a folder in the panel, and it opens
+#endif
 constexpr ULONGLONG kAwayMs = 2000;      // a panel that was opened for the drag, once the pointer has gone elsewhere
 constexpr ULONGLONG kComeMs = 6000;      // for TbfOpen.exe to say that it is there
 
@@ -61,7 +65,7 @@ void Panel::LookForDrag() {
     launch::Request request;
     request.verb = launch::Verb::Drop;
     request.command = {run::kDrop, options_.dataDirectory, std::to_wstring(reinterpret_cast<INT_PTR>(window_)), std::to_wstring(dragToken_),
-                       std::to_wstring(reinterpret_cast<INT_PTR>(dragger_)), words::Language()};
+                       std::to_wstring(reinterpret_cast<INT_PTR>(dragger_))};
     launch::Post(std::move(request));
     SetTimer(window_, kDragTimer, kDragMs, nullptr);
     Log(L"panel: something is being dragged");

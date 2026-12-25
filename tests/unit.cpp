@@ -13,6 +13,7 @@
 #include "../src/open/dockplace.h"
 #include "../src/open/patience.h"
 
+#include "../src/common/drag.h"
 #include "../src/common/inject.h"
 #include "../src/common/jumplayout.h"
 #include "../src/common/route.h"
@@ -999,6 +1000,48 @@ void Patience() {
     }
 }
 
+// Which button a thing is held on that the taskbar could pin, for which it opens a gap under the pointer.
+void HeldOn() {
+    const HWND bar = reinterpret_cast<HWND>(1), other = reinterpret_cast<HWND>(2);
+    constexpr LONG kWide = 1920, kButton = 44;
+    // Five of them from `from` on, with a gap in front of the one numbered `gap` (5: after the last; 6: none).
+    const auto row = [&](LONG from, int gap) {
+        std::vector<tbf::Spot> spots;
+        for (int i = 0; i < 5; ++i) {
+            const LONG left = from + (i + (i >= gap ? 1 : 0)) * kButton;
+            tbf::Spot spot = {bar, {left, 0, left + kButton, 48}};
+            spot.appId[0] = static_cast<wchar_t>(L'a' + i);
+            spots.push_back(spot);
+        }
+        spots.push_back({other, {900, 0, 944, 48}, L"x"});
+        return spots;
+    };
+    const auto at = [&](const std::vector<tbf::Spot>& spots, LONG x, bool edge) {
+        const tbf::Spot* const meant = tbf::drag::MeantAt(spots, bar, kWide, {x, 20}, edge);
+        return meant ? meant->appId[0] : L'-';
+    };
+    bool plain = true, middle = true, left = true, right = true;
+    for (int i = 0; i < 5; ++i) {
+        const wchar_t name = static_cast<wchar_t>(L'a' + i);
+        for (LONG in = 1; in < kButton; in += 6) {
+            plain = plain && at(row(850, 6), 850 + i * kButton + in, false) == name && at(row(12, 6), 12 + i * kButton + in, true) == name;
+            // From the middle the gap moves both sides by half of it; whether it is in front of the button or after it, the button is meant.
+            const LONG held = 850 + i * kButton + in;
+            for (const int gap : {i, i + 1})
+                if (at(row(850 - kButton / 2, gap), held, false) != name) middle = middle && (in < kButton / 2) == (gap == i + 1);
+            left = left && at(row(12, i), 12 + i * kButton + in, true) == name;
+            // Mirrored: the last of these is the first there, and those on the left of the gap have moved.
+            const LONG from = kWide - 12 - 5 * kButton;
+            right = right && at(row(from - kButton, i + 1), from + i * kButton + in, true) == name;
+        }
+    }
+    Check(plain, "a button that something is held on");
+    Check(middle, "one that has made room for it, on a taskbar with its icons in the middle");
+    Check(left, "and at the left edge");
+    Check(right, "and at the right edge, as in Arabic");
+    Check(at(row(12, 6), 700, true) == L'-' && at(row(850, 6), 600, false) == L'-' && at({}, 600, false) == L'-', "and nothing where there is none");
+}
+
 int main(int argc, char** argv) {
     if (argc == 2 && (std::strcmp(argv[1], "--stuck") == 0 || std::strcmp(argv[1], "--slow") == 0)) {
         tbf::patience::Watch(700);
@@ -1014,6 +1057,7 @@ int main(int argc, char** argv) {
     if (argc < 2 || std::strcmp(argv[1], "--no-desktop") != 0) BusyPoolThread();
     CopyWindows();
     ListsOfButtons();
+    HeldOn();
     CommandLines();
     Json();
     Configuration();
