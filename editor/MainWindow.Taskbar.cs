@@ -65,7 +65,6 @@ public partial class MainWindow
                 if (TaskbarSync.Notice(config, pins.Select(pin => pin.AppId))) store.Save(config);
                 var (awaited, unasked) = TaskbarSync.Apply(store, config, pins);
                 RustyDock.Sync(store, config);
-                AskUser();
                 UpdatePin();
                 if (await TaskbarSync.Confirm(config, awaited)) store.Save(config);
                 if (await TakeOver(awaited))
@@ -81,8 +80,10 @@ public partial class MainWindow
                     syncAgain = true;
                     continue;
                 }
+                var missing = awaited.Concat(unasked).Where(folder => !TaskbarSync.WantsQuestion(folder)).ToList();
+                AskUser();
                 UpdatePin();
-                SayUnpinned(awaited.Concat(unasked).ToList());
+                SayUnpinned(missing);
             } while (syncAgain);
         }
         finally
@@ -92,12 +93,12 @@ public partial class MainWindow
         }
     }
 
-    // The folders that were there as this window opened, by id, until their pin is asked for in it. If one of these has no
+    // The folders that were there as this window opened, by id, until their pin is asked for in it. If one of these gets no
     // pin, Windows only asks about it after a click: nobody is met with a row of questions on opening this window.
     readonly HashSet<string> older;
     readonly System.Threading.SemaphoreSlim question = new(1);  // Windows shows one at a time
 
-    // Since version 24H2 Windows is to ask about each new pin, or we say that it will.
+    // Where Explorer has made no pin Windows is to ask about it, or we say that it will.
     void AskUser()
     {
         var waiting = config.Folders.Where(TaskbarSync.WantsQuestion).ToList();
@@ -233,6 +234,13 @@ public partial class MainWindow
     async void SetShown(Node folder, bool shown)
     {
         if (question.CurrentCount > 0) HideToast();  // what it says may be of the time before; not that Windows is asking
+        if (shown && TaskbarSync.WantsQuestion(folder))  // Explorer has tried before in this window
+        {
+            toldUnpinned.Remove(folder.Id ?? "");
+            older.Remove(folder.Id ?? "");
+            await AskUser(folder);
+            return;
+        }
         if (!shown && ManagesTaskbar)
         {
             foreach (var identity in OwnPins(folder)) PinnedList.Unpin(identity);

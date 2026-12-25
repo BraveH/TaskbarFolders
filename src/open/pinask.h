@@ -1,5 +1,5 @@
-// Asks Windows to pin a folder, as Windows 11 wants it since version 24H2, and lets any program do since its updates of the
-// beginning of 2026. A program can only ask for a pin of itself, so this one takes on the folder's identity for it, and Windows
+// Asks Windows to pin a folder, for where Explorer has not made the pin (shell\pins.h). Windows 11 can be asked since version
+// 24H2, and by any program since its updates of the beginning of 2026. A program can only ask for a pin of itself, so this one takes on the folder's identity for it, and Windows
 // asks the user, with the name and the picture that identity has in the Start menu (editor\Pins.cs puts it there).
 //
 //   TbfOpen.exe --pin <identity> <window of the settings>

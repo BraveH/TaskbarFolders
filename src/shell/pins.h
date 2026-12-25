@@ -1,6 +1,6 @@
 // Putting a folder's pin on the taskbar for the editor. It is done in here, in Explorer, because a pin
-// asked for by any other program waits until the user answers a prompt. Since version 24H2 the editor has Windows ask the
-// user about a new one (open\pinask.h), and only asks for it here where Windows cannot do that. So only ever a pin of one of
+// asked for by any other program waits until the user answers a prompt. Where none comes of it, the editor has
+// Windows ask the user (open\pinask.h). So only ever a pin of one of
 // the user's own folders is made: whoever can send our window a message gets no more than that.
 #pragma once
 #include <windows.h>

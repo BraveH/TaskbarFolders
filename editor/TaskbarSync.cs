@@ -1,9 +1,8 @@
 // The folders' pins. A folder at the top is on the taskbar unless it is switched off, and unpinning it
 // there switches it off. Explorer is asked to do the pinning (src\shell\pins.h), so that Windows does
 // not prompt for each one; reading the list and unpinning need nothing of it.
-// Since version 24H2 Windows can be asked to ask the user about a new pin (src\open\pinask.h), once it has the updates of the
-// beginning of 2026. Then it is; Explorer only makes a new one where that cannot be. A pin that is there is replaced without a
-// question on any.
+// Nobody is asked about a pin of their own folder if it can be helped. Only where Explorer does not make it, Windows is asked
+// to ask the user (src\open\pinask.h), which it can since version 24H2 with the updates of the beginning of 2026.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -64,7 +63,7 @@ public static class TaskbarSync
     // Brings the taskbar to what the folders say: asks for the pins that are missing or out of date, and
     // takes away those of folders that are gone. The configuration must be saved first, since Explorer
     // reads it before it pins. Returns the folders whose new pin is on its way, and those whose pin could
-    // not be asked for. Those that Windows is to ask the user about are in neither: WantsQuestion.
+    // not be asked for.
     public static (List<Node> awaited, List<Node> unasked) Apply(Store store, Config config,
         IEnumerable<(string AppId, string Path)> pins)
     {
@@ -80,7 +79,6 @@ public static class TaskbarSync
                 Forget(folder);
                 continue;
             }
-            wanting.Remove(key);
             if (asking.Contains(key)) continue;  // Windows is asking the user
             var (shortcut, identity) = Pins.Write(store, folder);
             // The pin that already has the identity wanted is kept, else one of an earlier identity is
@@ -98,12 +96,7 @@ public static class TaskbarSync
                 continue;
             }
             if (present && old.Length == 0) continue;  // asking without it would pin a second
-            if (!present && PinsNeedAnswer)
-            {
-                if (!answers.TryGetValue(key, out var said)) wanting.Add(key);
-                if (said is Answer.Unknown or Answer.Yes or Answer.No or Answer.None) continue;
-                // Windows could not ask, whatever its version says: then as on the versions before.
-            }
+            if (!present && answers.ContainsKey(key)) continue;  // Explorer has tried and the user was asked: that is how it is
             // Every change of a pin costs Explorer a few KB it does not get back, so the same one is not
             // asked for again while nothing about it differs: a pin that will not change stays.
             var wanted = $"{identity}|{old}";
@@ -144,26 +137,26 @@ public static class TaskbarSync
         failures.Remove(folder.Id ?? "");
         asked.Remove(folder.Id ?? "");
         unsettled.Remove(folder.Id ?? "");
-        wanting.Remove(folder.Id ?? "");
         answers.Remove(folder.Id ?? "");
     }
 
     // ---- asking Windows, which asks the user ----------------------------------------------
 
-    // Whether Windows is to ask the user about a new pin. Tests set it.
-    internal static bool PinsNeedAnswer { get; set; } = CanAsk(Environment.OSVersion.Version.Build,
+    // Whether this Windows can ask the user about a new pin. Tests set it.
+    internal static bool AsksForPins { get; set; } = CanAsk(Environment.OSVersion.Version.Build,
         Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR", null) as int? ?? int.MaxValue);
 
     // Any program may have it ask since KB5074105, of January 2026: 26100.7705 for 24H2, 26200.7705 for 25H2. Before, it was
     // for those with a permission from Microsoft.
     internal static bool CanAsk(int build, int revision) => build >= 26100 && (build > 26200 || revision >= 7705);
 
-    // The folders the user is to be asked about, those the user is being asked about, and what came of it.
-    static readonly HashSet<string> wanting = new(StringComparer.OrdinalIgnoreCase), asking = new(StringComparer.OrdinalIgnoreCase);
+    // The folders the user is being asked about, and what came of it.
+    static readonly HashSet<string> asking = new(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, Answer> answers = new(StringComparer.OrdinalIgnoreCase);
 
-    // Whether Windows is to ask the user about this folder's pin: Apply has found that it has none.
-    public static bool WantsQuestion(Node folder) => wanting.Contains(folder.Id ?? "") && !folder.Off;
+    // Whether Windows is to ask the user about this folder's pin: Explorer was to make it, and there is none.
+    public static bool WantsQuestion(Node folder) => AsksForPins && !folder.Off && !asking.Contains(folder.Id ?? "") &&
+        !answers.ContainsKey(folder.Id ?? "") && WhyNot(folder).What is Outcome.NotThere or Outcome.Refused or Outcome.NoList;
 
     // Has the user asked by Windows, and says what came of it. The folder's shortcut stays as it is until then. `turn`: one
     // question at a time. `begin` is called before it is put: it says which window to go back to, or null if the pin is no
@@ -172,10 +165,9 @@ public static class TaskbarSync
     {
         var key = folder.Id ?? "";
         var (_, identity) = Pins.Write(store, folder);
-        wanting.Remove(key);
         asking.Add(key);
         Pins.Held.Add(key);
-        failures.Remove(key);
+        failures.Remove(key, out var why);
         try
         {
             var answer = Answer.Unknown;
@@ -195,7 +187,8 @@ public static class TaskbarSync
             for (var i = 0; answer == Answer.Yes && i < 50 && !IsThere(folder); i++) await Task.Delay(100);
             if (answer == Answer.Yes && IsThere(folder)) return answer;
             answers[key] = answer;
-            if (answer is Answer.Yes or Answer.None) failures[key] = (answer == Answer.None ? Outcome.Unanswered : Outcome.NotThere, 0);
+            if (answer != Answer.No)
+                failures[key] = answer == Answer.None ? (Outcome.Unanswered, 0) : answer == Answer.Yes || why.What == Outcome.Unknown ? (Outcome.NotThere, 0) : why;
             return answer;
         }
         finally
