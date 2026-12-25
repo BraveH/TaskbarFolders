@@ -352,7 +352,10 @@ public partial class MainWindow
             }
             else
             {
-                content.Children.Add(new Image { Source = FolderArt.Draw(store, folder, 72, style), Width = 36, Height = 36 });
+                var picture = new Image { Width = 36, Height = 36 };
+                if (style == FolderArt.Initials) picture.SetBinding(Image.SourceProperty, FolderArt.InitialsOf(folder, 72));
+                else picture.Source = FolderArt.Draw(store, folder, 72, style);
+                content.Children.Add(picture);
             }
             content.Children.Add(new TextBlock { Text = T(label), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
             var choice = new RadioButton
@@ -623,7 +626,7 @@ public partial class MainWindow
         {
             try { Logbook.On = value; }
             catch (Exception e) when (Files.IsTrouble(e)) { ShowToast(e.Message); }
-            if (Logbook.On) _ = Task.Run(() => Logbook.Report(store, config));
+            Logbook.ReportSoon(store, config);
             Dispatcher.BeginInvoke(ShowSettings);
         });
         Caption(help, T("For when something does not work and you are asked for a log. Switch this on, do what does not work once more, and send the file {0}. It says what the app does and when, with the names and places of your folders and of what is in them, which Windows this is, which antivirus programs it has and what else is loaded in Windows Explorer. It stays on this PC until you send it to somebody.",

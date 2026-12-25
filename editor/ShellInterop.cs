@@ -299,6 +299,82 @@ public static class ShellInterop
         finally { Marshal.ReleaseComObject(link); }
     }
 
+    // ---- the list of a pin ------------------------------------------------------------------
+
+    [ComImport, Guid("77F10CF0-3DB5-4966-B520-B7C54FD35ED6")]
+    class DestinationList { }
+
+    [ComImport, Guid("2D3468C1-36A7-43B6-AC24-D3F02FD9607A")]
+    class ObjectCollection { }
+
+    [ComImport, Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ICustomDestinationList
+    {
+        void SetAppID([MarshalAs(UnmanagedType.LPWStr)] string appId);
+        [return: MarshalAs(UnmanagedType.IUnknown)] object BeginList(out uint slots, ref Guid wanted);
+        void AppendCategory([MarshalAs(UnmanagedType.LPWStr)] string name, [MarshalAs(UnmanagedType.IUnknown)] object items);
+        void AppendKnownCategory(int category);
+        void AddUserTasks([MarshalAs(UnmanagedType.Interface)] IObjectCollection tasks);
+        void CommitList();
+        [return: MarshalAs(UnmanagedType.IUnknown)] object GetRemovedDestinations(ref Guid wanted);
+        void DeleteList([MarshalAs(UnmanagedType.LPWStr)] string appId);
+        void AbortList();
+    }
+
+    [ComImport, Guid("5632B1A4-E38A-400A-928A-D4CD63230295"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IObjectCollection
+    {
+        void GetCount(out uint count);  // the first two are IObjectArray's
+        void GetAt(uint index, ref Guid wanted, [MarshalAs(UnmanagedType.IUnknown)] out object item);
+        void AddObject([MarshalAs(UnmanagedType.IUnknown)] object item);
+        void AddFromArray([MarshalAs(UnmanagedType.IUnknown)] object items);
+        void RemoveObjectAt(uint index);
+        void Clear();
+    }
+
+    // Gives the pins of this identity one task in the list Windows shows for a right click.
+    public static void WritePinMenu(string appId, string title, string program, string arguments)
+    {
+        var list = (ICustomDestinationList)new DestinationList();
+        var tasks = (IObjectCollection)new ObjectCollection();
+        var link = (IShellLinkW)new ShellLink();
+        try
+        {
+            link.SetPath(program);
+            link.SetArguments(arguments);
+            link.SetWorkingDirectory(Path.GetDirectoryName(program)!);
+            link.SetIconLocation(program, 0);
+            var store = (IPropertyStore)link;
+            var key = new PropertyKey { Format = new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), Id = 2 };  // its title
+            var value = new PropVariant { Type = 31 /* VT_LPWSTR */, Pointer = Marshal.StringToCoTaskMemUni(title) };
+            try
+            {
+                store.SetValue(ref key, ref value);
+                store.Commit();
+            }
+            finally { PropVariantClear(ref value); }
+            tasks.AddObject(link);
+            list.SetAppID(appId);
+            var array = new Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9");
+            Marshal.ReleaseComObject(list.BeginList(out _, ref array));
+            list.AddUserTasks(tasks);
+            list.CommitList();
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(link);
+            Marshal.ReleaseComObject(tasks);
+            Marshal.ReleaseComObject(list);
+        }
+    }
+
+    public static void RemovePinMenu(string appId)
+    {
+        var list = (ICustomDestinationList)new DestinationList();
+        try { list.DeleteList(appId); }
+        finally { Marshal.ReleaseComObject(list); }
+    }
+
     [DllImport("shell32.dll")] static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);
 

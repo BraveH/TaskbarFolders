@@ -304,6 +304,7 @@
     "Folders are not running in the taskbar.": "Folders are not running in the taskbar.",
     "Your folders were read from a copy of {0}, because config.json was damaged. It is kept as {1}.": "Your folders were read from a copy of {0}, because config.json was damaged. It is kept as {1}.",
     "Your folders were read from a copy of {0}, because config.json was missing.": "Your folders were read from a copy of {0}, because config.json was missing.",
+    "Edit folder…": "Edit folder…",
     "Version {0} is available.": "Version {0} is available.",
     "This is the latest version.": "This is the latest version.",
     "No release has been published yet.": "No release has been published yet.",

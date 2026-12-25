@@ -305,6 +305,7 @@
     "Folders are not running in the taskbar.": "المجلدات لا تعمل في شريط المهام.",
     "Your folders were read from a copy of {0}, because config.json was damaged. It is kept as {1}.": "قُرئت مجلداتك من نسخة بتاريخ {0} لأن الملف config.json كان تالفًا. وهو محفوظ باسم {1}.",
     "Your folders were read from a copy of {0}, because config.json was missing.": "قُرئت مجلداتك من نسخة بتاريخ {0} لأن الملف config.json كان مفقودًا.",
+    "Edit folder…": "تحرير المجلد…",
     "Version {0} is available.": "الإصدار {0} متوفر.",
     "This is the latest version.": "هذا أحدث إصدار.",
     "No release has been published yet.": "لم يُنشر أي إصدار بعد.",

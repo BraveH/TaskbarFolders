@@ -529,6 +529,53 @@ static class Program
         Directory.Delete(directory, true);
     }
 
+    // The picture with the initials to choose from is that of the name as it is now.
+    static void InitialsFollowTheName()
+    {
+        static byte[] Pixels(System.Windows.Controls.Image image)
+        {
+            var source = (System.Windows.Media.Imaging.BitmapSource)image.Source;
+            var pixels = new byte[source.PixelWidth * source.PixelHeight * 4];
+            source.CopyPixels(pixels, source.PixelWidth * 4, 0);
+            return pixels;
+        }
+        var folder = Node.NewFolder("New folder");
+        var shown = new System.Windows.Controls.Image();
+        shown.SetBinding(System.Windows.Controls.Image.SourceProperty, FolderArt.InitialsOf(folder, 72));
+        var before = Pixels(shown);
+        folder.Name = "Games";
+        var after = Pixels(shown);
+        Check(!before.SequenceEqual(after), "another name, another picture, at once");
+        folder.IconStyle = FolderArt.Initials;
+        var drawn = new System.Windows.Controls.Image { Source = FolderArt.Draw(new Store(Fresh()), folder, 72) };
+        Check(after.SequenceEqual(Pixels(drawn)), "the one the folder gets");
+        folder.Name = "";
+        Check(Pixels(shown).Length == after.Length, "a name that has been emptied has one too");
+    }
+
+    // "Edit folder…" in the list of each pin, and of no pin that has gone.
+    static void MenusOfThePins()
+    {
+        var directory = Fresh();
+        var store = new Store(directory);
+        var said = new List<string>();
+        var refuse = false;
+        PinMenus.Give = (identity, title) => said.Add($"+{identity} {title}");
+        PinMenus.Take = identity => { if (refuse) throw new System.Runtime.InteropServices.COMException("no"); said.Add("-" + identity); };
+        string Keep(params string[] identities) { said.Clear(); PinMenus.Keep(store, identities); return string.Join(", ", said); }
+        Check(Keep("a.1", "b.1") == "+a.1 Edit folder…, +b.1 Edit folder…", "each pin gets it");
+        Check(Keep("a.1", "B.1") == "", "once");
+        Check(Keep("a.2", "a.1", "b.1") == "+a.2 Edit folder…", "one that is being replaced keeps it until then");
+        refuse = true;
+        Check(Keep("a.2", "b.1") == "", "what cannot be taken away now");
+        refuse = false;
+        Check(Keep("a.2", "b.1") == "-a.1", "is the next time");
+        Check(Keep() == "-a.2, -b.1", "none is left when the folders go");
+        Check(Keep() == "", "and nothing is left to do then");
+        Check(Keep("a.2") == "+a.2 Edit folder…", "one that comes back gets it again");
+        Directory.Delete(directory, true);
+    }
+
     // Explorer makes the pins, on any Windows. Only where it does not, and Windows can ask, the user is asked.
     static void PinsWindowsAsksAbout()
     {
@@ -712,6 +759,8 @@ static class Program
         Check(lines.Length == 202 && Enumerable.Range(0, 200).All(i => lines.Count(line => line.EndsWith($" line {i}.")) == 1), "all lines are there");
         Logbook.Report(store, With("Apps"));
         var said = File.ReadAllText(Logbook.FilePath);
+        Check(!said.Contains("Taskbar.dll: MISSING") && System.Text.RegularExpressions.Regex.IsMatch(said, @"Taskbar\.dll: [0-9A-F]+ [0-9A-F]+, .* bytes"),
+            "Windows' taskbar is looked for where it is");
         Check(said.Contains("build ") && said.Contains("antivirus: ") && said.Contains("Apps, ") && !said.Contains(home, StringComparison.OrdinalIgnoreCase),
             "what this computer is like");
         File.WriteAllBytes(Logbook.FilePath, new byte[(4 << 20) + 1]);
@@ -733,6 +782,8 @@ static class Program
         OnTheDock();
         PinsThatDoNotCome();
         PicturesThatLookTheSame();
+        InitialsFollowTheName();
+        MenusOfThePins();
         PinsWithAReason();
         PinsWindowsAsksAbout();
         TheLog();

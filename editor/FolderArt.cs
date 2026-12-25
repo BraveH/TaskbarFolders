@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -154,6 +155,16 @@ public static class FolderArt
         var letters = words.Length == 1 && words[0].Length <= 2 ? words[0]
             : string.Concat(words.Take(2).Select(w => StringInfo.GetNextTextElement(w)));
         return letters.ToUpper(CultureInfo.CurrentCulture);
+    }
+
+    // The folder's initials for a window, following its name as that is typed.
+    public static Binding InitialsOf(Node folder, int size) =>
+        new(nameof(Node.Name)) { Source = folder, Mode = BindingMode.OneWay, Converter = new Letters(), ConverterParameter = size };
+
+    sealed class Letters : IValueConverter
+    {
+        public object Convert(object value, Type target, object parameter, CultureInfo culture) => Lettered((string)value, (int)parameter);
+        public object ConvertBack(object value, Type target, object parameter, CultureInfo culture) => Binding.DoNothing;
     }
 
     static BitmapSource Lettered(string name, int size) => Paint(size, drawing =>

@@ -70,6 +70,7 @@ public static class TaskbarSync
         var here = pins.ToList();
         var awaited = new List<Node>();
         var unasked = new List<Node>();
+        var menus = new List<string>();
         foreach (var orphan in Pins.Orphans(config)) PinnedList.Unpin(orphan);
         foreach (var folder in config.Folders)
         {
@@ -79,7 +80,11 @@ public static class TaskbarSync
                 Forget(folder);
                 continue;
             }
-            if (asking.Contains(key)) continue;  // Windows is asking the user
+            if (asking.Contains(key))  // Windows is asking the user
+            {
+                menus.Add(Pins.Write(store, folder).Identity);  // which stays as it is meanwhile
+                continue;
+            }
             var (shortcut, identity) = Pins.Write(store, folder);
             // The pin that already has the identity wanted is kept, else one of an earlier identity is
             // replaced; a folder has no use for a second.
@@ -88,6 +93,8 @@ public static class TaskbarSync
             foreach (var extra in mine.Where(pin => !pin.AppId.Equals(mine[keep].AppId, StringComparison.OrdinalIgnoreCase)))
                 PinnedList.Unpin(extra.AppId);
             var present = mine.Count > 0;
+            menus.Add(identity);
+            if (present) menus.Add(mine[keep].AppId);  // until it has been replaced
             var old = present ? mine[keep].Path : "";
             // A name being typed is empty for a moment: the pin keeps the one it has.
             if (present && (folder.Name.Trim().Length == 0 || UpToDate(mine[keep], identity, shortcut)))
@@ -115,6 +122,7 @@ public static class TaskbarSync
             unsettled[key] = (DateTime.UtcNow, unsettled.TryGetValue(key, out var before) ? before.Times + 1 : 1);
             if (!present) awaited.Add(folder);
         }
+        PinMenus.Keep(store, menus);
         return (awaited, unasked);
     }
 

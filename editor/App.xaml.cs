@@ -219,6 +219,7 @@ public partial class App : Application
         RustyDock.Clear(store);
         // Every pin of ours, whether the configuration can be read or not.
         foreach (var identity in Pins.Orphans(new Config())) PinnedList.Unpin(identity);
+        PinMenus.Keep(store, []);
         Pins.RemoveStale(store, new Config());  // and every folder's shortcut in the Start menu
         var config = store.Load();
         foreach (var folder in config.Folders) folder.Pinned = null;  // else they would count as unpinned
