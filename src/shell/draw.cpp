@@ -562,9 +562,10 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
         Icon(target, item, {iconLeft, iconTop, iconLeft + layout.icon, iconTop + layout.icon}, view.scale, icons, wic,
              iconDirectory, brush.Get(), strength);
         if (runs && theme.markBar) {
-            const float middle = (cell.left + cell.right) / 2, top = iconTop + layout.icon + 2.5f;
+            const float middle = (cell.left + cell.right) / 2, half = theme.markWide / 2;
+            const float top = (theme.markAbove ? iconTop - 4.0f : iconTop + layout.icon + 4.0f) - theme.markTall / 2;
             brush->SetColor(D2D1::ColorF(theme.mark, strength));
-            Fill(target, {middle - 3.5f, top, middle + 3.5f, top + 3.0f}, 1.5f, brush.Get());
+            Fill(target, {middle - half, top, middle + half, top + theme.markTall}, theme.markRound, brush.Get());
         }
         if (i == view.landing.into) {
             brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));

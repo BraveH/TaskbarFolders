@@ -5,6 +5,9 @@
 
 namespace tbf {
 
+// This process' taskbar on that monitor: the primary one, or one of the secondary ones.
+HWND TaskbarOn(HMONITOR monitor);
+
 // Calls `work` with `tray` on the thread of that window, a taskbar of this process, and waits for it. False if that thread
 // did not get to it within half a second. For one thread at a time, the panel's.
 bool OnBar(HWND tray, void (*work)(HWND tray));

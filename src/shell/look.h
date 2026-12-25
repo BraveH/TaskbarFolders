@@ -102,7 +102,12 @@ bool Styled();
 // Reads what the taskbar looks like, on its own thread. Nothing is kept of its elements.
 void Read();
 
-// The same from the panel's thread, which waits for it, unless it was read this very moment.
+// `at`, where Windows says that the clicked button of that identity begins, put right: from left to right the elements
+// themselves say where it is. In themes with a taskbar in the middle of the screen Windows can leave that out and be half a
+// screen off, and it takes every button to be as wide as its own are. On the taskbar's own thread.
+POINT Corner(const wchar_t* appId, POINT at);
+
+// The same as Read from the panel's thread, which waits for it, unless it was read this very moment.
 void Ask();
 
 // What was read last; not styled if that mod is gone.
@@ -113,6 +118,7 @@ Look Latest();
 UINT32 Seen(const RECT& bare);
 #ifdef TBF_TEST
 long Looked();  // how often its picture was taken
+RECT Found();   // where the button of the test's folder was, at the last reading
 #endif
 
 }  // namespace look

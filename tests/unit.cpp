@@ -480,6 +480,19 @@ void StyledTaskbars() {
         Theme only = StyledTheme(plainly, look, kNoColour);
         Check(only.mark == 0xFF8800 && only.body == plainly.body && only.edge == plainly.edge && only.corner == plainly.corner && only.wash == plainly.wash,
               "then all else of the panel is as ever");
+        Check(only.markWide == 20 && only.markTall == 2 && only.markRound == 1 && !only.markAbove, "and the bar has the size it has on the taskbar");
+        Look odd = look;
+        odd.mark.wide = 300, odd.mark.tall = 11, odd.mark.down = -20;
+        only = StyledTheme(plainly, odd, kNoColour);
+        Check(only.markWide == 44 && only.markTall == 5 && only.markAbove, "as far as there is room for it, and over the icon if it is there");
+        odd.mark.wide = odd.mark.tall = 6, odd.mark.round = 3, odd.mark.down = 20;
+        only = StyledTheme(plainly, odd, kNoColour);
+        Check(only.markWide == 5 && only.markTall == 5 && only.markRound == 2.5f && !only.markAbove, "a dot stays a dot");
+        odd.mark.wide = 6, odd.mark.tall = 3;
+        Check(StyledTheme(plainly, odd, kNoColour).markWide == 7, "Windows' own size there is the panel's own here");
+        odd.mark.wide = 30, odd.mark.colour = 0x08FFFFFF;
+        only = StyledTheme(plainly, odd, kNoColour);
+        Check(only.markWide == 7 && only.markTall == 3 && !only.markAbove, "one that is not to be seen has the usual size");
     }
     for (const bool light : {false, true})  // the mod is there, and has changed nothing
         for (const bool accent : {false, true}) {

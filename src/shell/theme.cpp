@@ -49,7 +49,9 @@ DWORD Setting(const wchar_t* name, DWORD otherwise) {
 bool operator==(const Theme& a, const Theme& b) {
     return a.light == b.light && a.body == b.body && a.edge == b.edge && a.ink == b.ink && a.accent == b.accent &&
            a.onAccent == b.onAccent && a.mark == b.mark && a.markPlate == b.markPlate && a.markFrame == b.markFrame &&
-           a.markCorner == b.markCorner && a.markBar == b.markBar && a.bar == b.bar && a.rim == b.rim && a.line == b.line &&
+           a.markCorner == b.markCorner && a.markBar == b.markBar && a.markWide == b.markWide &&
+           a.markTall == b.markTall && a.markRound == b.markRound && a.markAbove == b.markAbove && a.bar == b.bar &&
+           a.rim == b.rim && a.line == b.line &&
            a.text == b.text && a.quiet == b.quiet && a.hover == b.hover && a.press == b.press && a.rule == b.rule &&
            a.lined == b.lined && a.corner == b.corner && a.wash == b.wash;
 }
@@ -142,6 +144,17 @@ Theme StyledTheme(const Theme& system, const Look& look, UINT32 body) {
         theme.edge = Mix(theme.body, theme.ink, theme.line);
     }
     if (look.mark.colour && look.mark.colour != system.bar) theme.mark = Mix(theme.body, look.mark.colour, (look.mark.colour >> 24) / 255.0f);
+    if (look.mark.colour >> 24 >= 0x10) {
+        // The icons here are as big as the taskbar's. A bar of the size Windows has there keeps the one it has here, and any
+        // other is as it is there, if it fits between an icon and its name: a dot that is too big for that stays a dot.
+        const float most = 5.0f, tall = look.mark.tall, less = tall > most ? most / tall : 1.0f;
+        if (look.mark.wide != Mark().wide || tall != Mark().tall) {
+            theme.markWide = (std::max)(2.0f, (std::min)(look.mark.wide < 2 * tall ? look.mark.wide * less : look.mark.wide, 44.0f));
+            theme.markTall = (std::max)(1.0f, tall * less);
+        }
+        theme.markRound = (std::max)(0.0f, (std::min)({look.mark.round, theme.markWide / 2, theme.markTall / 2}));
+        theme.markAbove = look.mark.down < 0;
+    }
     // Only where it is to be seen on this body: a bar there is in any case.
     const auto shown = [&theme](UINT32 colour) {
         if (!(colour >> 24)) return kNoColour;

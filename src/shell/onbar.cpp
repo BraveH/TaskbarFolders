@@ -1,5 +1,7 @@
 #include "onbar.h"
 
+#include <initializer_list>
+
 namespace tbf {
 namespace {
 
@@ -25,6 +27,19 @@ LRESULT CALLBACK Hook(int code, WPARAM wParam, LPARAM lParam) {
 }
 
 }  // namespace
+
+HWND TaskbarOn(HMONITOR monitor) {
+    for (const wchar_t* name : {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"}) {
+        for (HWND bar = FindWindowExW(nullptr, nullptr, name, nullptr); bar;
+             bar = FindWindowExW(nullptr, bar, name, nullptr)) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(bar, &process);
+            if (process == GetCurrentProcessId() && MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST) == monitor)
+                return bar;
+        }
+    }
+    return nullptr;
+}
 
 bool OnBar(HWND tray, void (*work)(HWND)) {
     const DWORD thread = GetWindowThreadProcessId(tray, nullptr);

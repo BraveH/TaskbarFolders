@@ -57,7 +57,11 @@ HRESULT LaunchHook(void* self, void* group, const POINT* point, int options) {
             request.anchorX = at.x + 1;  // Launch reports the button's left edge minus one
             request.anchorY = at.y;
             StringCchCopyW(request.appId, ARRAYSIZE(request.appId), appId);
-            if (tbf::look::Styled()) tbf::look::Read();  // this is the thread to do it on
+            if (tbf::look::Styled()) {  // this is the thread to do it on
+                tbf::look::Read();
+                const POINT corner = tbf::look::Corner(request.appId, {request.anchorX, request.anchorY});
+                request.anchorX = corner.x;
+            }
             tbf::panel::Toggle(request);
             suppress = true;
         }

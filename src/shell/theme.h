@@ -19,6 +19,8 @@ struct Theme {
     UINT32 markPlate = kNoColour, markFrame = kNoColour;
     float markCorner = 4.0f;
     bool markBar = true;
+    float markWide = 7.0f, markTall = 3.0f, markRound = 1.5f;  // that bar, and whether it is over the icon instead
+    bool markAbove = false;
     UINT32 bar = 0x8BFFFFFF;     // the same bar on the taskbar itself, as Windows has it: 0xAARRGGBB, over what is there
     UINT32 rim = 0x8C8C96;       // the edge of the disc a folder's page comes out in
     float line = 0.17f;          // how strong the line around the bubble is

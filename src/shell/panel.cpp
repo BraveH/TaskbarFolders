@@ -78,20 +78,6 @@ bool IsTaskbar(HWND window) {
     return wcscmp(name, L"Shell_TrayWnd") == 0 || wcscmp(name, L"Shell_SecondaryTrayWnd") == 0;
 }
 
-// The taskbar on this monitor: the primary one, or one of the secondary ones.
-HWND TaskbarOn(HMONITOR monitor) {
-    for (const wchar_t* name : {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"}) {
-        for (HWND bar = FindWindowExW(nullptr, nullptr, name, nullptr); bar;
-             bar = FindWindowExW(nullptr, bar, name, nullptr)) {
-            DWORD process = 0;
-            GetWindowThreadProcessId(bar, &process);
-            if (process == GetCurrentProcessId() && MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST) == monitor)
-                return bar;
-        }
-    }
-    return nullptr;
-}
-
 }  // namespace
 
 bool Panel::CreateDevices(HWND window) {

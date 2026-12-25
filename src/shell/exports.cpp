@@ -56,6 +56,11 @@ extern "C" __declspec(dllexport) void TbfTestLook(unsigned long* body, unsigned 
     *looked = tbf::look::Looked();
 }
 
+// Where the button of the folder "eight" was then.
+extern "C" __declspec(dllexport) void TbfTestFound(RECT* place) {
+    *place = tbf::look::Found();
+}
+
 extern "C" __declspec(dllexport) long TbfTestRecolours() {
     return tbf::panel::Recolours();
 }

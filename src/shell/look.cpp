@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include <roapi.h>
+#include <shellscalingapi.h>
 #include <windowsx.h>
 #include <winstring.h>
 #include <wrl/client.h>
@@ -38,6 +39,7 @@ using ABI::Windows::UI::Color;
 namespace tbf {
 namespace {
 
+constexpr float kFarOutside = -1000;  // where Windows keeps buttons for later use
 constexpr UINT32 kOpaque = 0xE6;
 
 UINT32 Alpha(UINT32 colour) { return colour >> 24; }
@@ -406,7 +408,7 @@ Look LookUnder(xaml::IDependencyObject* frame, HWND island) {
         if (!panel) continue;  // Start, the search box
         if (Tree::Strength(child.Get()) < 0.01) continue;  // hidden, and as big as it was before another theme
         Box at = {};
-        if (!tree.Place(panel.Get(), at) || at.left < -1000.0f) continue;  // kept for later use, far out of sight
+        if (!tree.Place(panel.Get(), at) || at.left < kFarOutside) continue;
         Button button = ButtonOf(tree, panel.Get());
         running.Says(child.Get(), button.runs);  // some themes have no mark that could tell
         Text name;
@@ -420,18 +422,57 @@ Look LookUnder(xaml::IDependencyObject* frame, HWND island) {
     return LookOf(reading);
 }
 
+HWND IslandOf(HWND tray) {
+    const HWND island = FindWindowExW(tray, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr);
+    return island ? island : tray;
+}
+
 Look ReadNow(HWND tray) {
     std::shared_ptr<void> host;
     IUnknown* const element = elements::Of(tray, host);
     ComPtr<xaml::IDependencyObject> frame;
     if (!element || FAILED(element->QueryInterface(IID_PPV_ARGS(&frame)))) return {};
-    const HWND island = FindWindowExW(tray, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr);
-    Look look = LookUnder(frame.Get(), island ? island : tray);
+    Look look = LookUnder(frame.Get(), IslandOf(tray));
     GetWindowRect(tray, &look.tray);
     return look;
 }
 
-// In a function of its own: one with a handler for faults has no room for objects.
+// The button of that identity, on the screen; empty if it is not there.
+RECT PlaceNow(HWND tray, const wchar_t* appId) {
+    std::shared_ptr<void> host;
+    IUnknown* const element = elements::Of(tray, host);
+    ComPtr<xaml::IDependencyObject> frame;
+    ComPtr<xaml::Automation::IAutomationPropertiesStatics> names;
+    elements::Statics(L"Windows.UI.Xaml.Automation.AutomationProperties", names);
+    if (!element || !names || FAILED(element->QueryInterface(IID_PPV_ARGS(&frame)))) return {};
+    Tree tree(IslandOf(tray));
+    tree.Root(frame.Get());
+    const auto row = tree.Find(tree.Find(frame.Get(), L"RootGrid").Get(), L"TaskbarFrameRepeater");
+    for (int i = 0, count = (std::min)(tree.Count(row.Get()), 4 * kMostButtons); i < count; ++i) {
+        const auto button = tree.Child(row.Get(), i);
+        Text name;
+        Box at = {};
+        if (!button || FAILED(names->GetAutomationId(button.Get(), &name)) ||
+            wcsncmp(name.Get(), elements::kNamed, ARRAYSIZE(elements::kNamed) - 1) != 0 ||
+            _wcsicmp(name.Get() + ARRAYSIZE(elements::kNamed) - 1, appId) != 0 ||
+            !tree.Place(button.Get(), at) || at.left < kFarOutside)
+            continue;
+        return tree.OnScreen(button.Get());
+    }
+    return {};
+}
+
+// In functions of their own: one with a handler for faults has no room for objects.
+bool TryPlace(HWND tray, const wchar_t* appId, RECT& place) {
+    __try {
+        place = PlaceNow(tray, appId);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log(L"look: fault while looking for a button (0x%08lX)", GetExceptionCode());
+        return false;
+    }
+}
+
 bool TryRead(HWND tray, Look& look) {
     __try {
         look = ReadNow(tray);
@@ -443,6 +484,9 @@ bool TryRead(HWND tray, Look& look) {
 }
 
 volatile LONG g_faults;
+#ifdef TBF_TEST
+RECT g_found;
+#endif
 ULONGLONG g_readAt;
 
 void ReadOf(HWND tray) {
@@ -450,11 +494,18 @@ void ReadOf(HWND tray) {
     LARGE_INTEGER began, ended, second;
     QueryPerformanceCounter(&began);
     if (g_faults < 3 && !TryRead(tray, look)) InterlockedIncrement(&g_faults);
+#ifdef TBF_TEST
+    RECT found = {};
+    TryPlace(tray, L"TaskbarFolders.Folder.eight", found);
+#endif
     QueryPerformanceCounter(&ended);
     QueryPerformanceFrequency(&second);
     look.took = static_cast<float>((ended.QuadPart - began.QuadPart) * 1000.0 / second.QuadPart);
     Lock lock(g_lock);
     g_look = LookAfter(g_look, look);
+#ifdef TBF_TEST
+    g_found = found;
+#endif
     g_readAt = GetTickCount64();
 }
 
@@ -504,6 +555,20 @@ void Read() {
     if (const HWND tray = MainBar(); tray && GetWindowThreadProcessId(tray, nullptr) == GetCurrentThreadId()) ReadOf(tray);
 }
 
+POINT Corner(const wchar_t* appId, POINT at) {
+    const HMONITOR monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+    const HWND tray = TaskbarOn(monitor);
+    RECT place = {};
+    if (!tray || GetWindowThreadProcessId(tray, nullptr) != GetCurrentThreadId() || g_faults >= 3) return at;
+    if (!TryPlace(tray, appId, place)) InterlockedIncrement(&g_faults);
+    if (IsRectEmpty(&place)) return at;
+    UINT dpi = 96, same = 96;
+    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &same);
+    const LONG left = (place.left + place.right - std::lround(metrics::kButtonWidth * dpi / 96)) / 2;
+    if (std::abs(left - at.x) > 1) Detail(L"look: the button begins at %ld, not at %ld", left, at.x);
+    return {left, at.y};
+}
+
 void Ask() {
 #ifndef TBF_TEST
     {
@@ -523,6 +588,11 @@ Look Latest() {
 #ifdef TBF_TEST
 volatile LONG g_looked;
 long Looked() { return g_looked; }
+
+RECT Found() {
+    Lock lock(g_lock);
+    return g_found;
+}
 #endif
 
 UINT32 Seen(const RECT& bare) {

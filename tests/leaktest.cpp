@@ -2098,6 +2098,7 @@ void OpenOnIcons(HWND window, int cycle) {
         Sleep(125);
     }
     const int wanted = buttons.frame ? !first : 1 << first;  // the second taskbar has one button
+    const bool wantsEight = !buttons.frame || first;
     const wchar_t* const colour = buttons.frame ? L"TaskbarFolders.Mark FF8BE9FD " : L"TaskbarFolders.Mark FFEBBCBA ";
     // For a moment after any window has come up, here or in a run beside this one, the DLL waits for its name before it
     // looks again (Marks::Heard). So a second look, and a third.
@@ -2111,6 +2112,14 @@ void OpenOnIcons(HWND window, int cycle) {
     }
     if (!right) wprintf(L"  %d: marked %d, running %d, wanted %d: %s\n", cycle, buttons.marked, buttons.running, wanted, buttons.layer);
     Expect(right, L"the mark is on the folder's icon, as the taskbar has its own, and on no other");
+    if (const auto found = reinterpret_cast<void (*)(RECT*)>(GetProcAddress(
+            reinterpret_cast<HMODULE>(GetWindowLongPtrW(window, GWLP_HINSTANCE)), "TbfTestFound"))) {
+        RECT place = {};
+        found(&place);
+        const bool there = !IsRectEmpty(&place);
+        if (there != wantsEight) wprintf(L"  %d: eight at %ld,%ld to %ld,%ld\n", cycle, place.left, place.top, place.right, place.bottom);
+        Expect(there == wantsEight, L"the folder's button is found, and only if it is there");
+    }
     Expect(LOWORD(Ask(window, tbf::Query::Marks)) == (wanted ? 1 : 0), L"and there is no window for it besides");
     if (cycle % 10 == 0) {
         Toggle(window, true, L"TaskbarFolders.Folder.windows");
