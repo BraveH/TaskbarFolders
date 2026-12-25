@@ -232,7 +232,7 @@ public partial class MainWindow
     // Switched on, a folder is pinned; switched off, it stays here without a pin.
     async void SetShown(Node folder, bool shown)
     {
-        HideToast();  // what it says may be of the time before
+        if (question.CurrentCount > 0) HideToast();  // what it says may be of the time before; not that Windows is asking
         if (!shown && ManagesTaskbar)
         {
             foreach (var identity in OwnPins(folder)) PinnedList.Unpin(identity);
