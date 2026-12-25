@@ -27,9 +27,9 @@ which starts it and ends at once, so that nothing from starting programs stays b
 ## Requirements
 
 - Windows 11 on an Intel or AMD (x64) processor. Built and run on 23H2 (build 22631), and tried
-  on a fresh 26H2 (build 26300). The DLLs of 24H2 and 25H2 have been checked for what the program needs, but it has not
-  been run on them. It cannot work on Windows on Arm, and the installer says so. The way folders are
-  pinned from 24H2 on has been tried on 26H2 only.
+  on a fresh 24H2 as it first came out (build 26100.1742) and on a fresh 26H2 (build 26300). The DLLs of 25H2 have
+  been checked for what the program needs, but it has not been run on it. It cannot work on Windows on Arm, and the
+  installer says so.
 - The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64), for the
   settings window. The setup program installs it if it is missing.
 
@@ -163,7 +163,8 @@ takes on the folder's identity for a moment and has Windows ask you, which it ca
 picture changes gets its pin replaced in place, on any version without a question, under a new identity: Windows holds a button's name by
 its identity for as long as Explorer runs. Any change to the taskbar's pins (by this or by anything
 else) leaves a few KB behind in Explorer until it restarts; that is Windows' own code, and folders only
-change a pin when you change a folder.
+change a pin when you change a folder. On 24H2 as it first came out, Windows' command for a new pin leaves another 32 bytes or so
+for each pin there is; on 26H2 it leaves none, and builds between them have not been measured.
 
 In the panel: click an icon to open it, click a folder to step in, the arrow at the top left (or
 Backspace) to go back, Esc or a click anywhere else to close. Arrows move, Enter opens,

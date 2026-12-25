@@ -60,8 +60,12 @@ bool SameFile(const std::wstring& one, const std::wstring& other) {
 }
 
 // Since version 24H2 the list says yes to a new pin and does not make it. What the user would choose in Explorer still
-// does, and is only there in Explorer: "Pin to taskbar" in the menu of the shortcut. (Not before: up to 23H2 Windows itself
-// leaves a block of memory behind for every pin there is each time it is asked for that menu. Build 26300 leaves none.)
+// does, and is only there in Explorer: "Pin to taskbar" in the menu of the shortcut. (Not before: 22631 and also 26100.1742
+// leave a word of 22 bytes behind for every pin there is each time they are asked for that menu, in Windows' own list of
+// pins; 26300 leaves none. The leak test for pins fails on 26100.1742 by just these. It is once for a folder that gets a pin,
+// and up to three times whenever the settings window starts for one that gets none. What was tried against it there: the
+// command does nothing unless asked for the menu first, every flag with which it pins leaves the same, given a second
+// shortcut it forgets what it was asked, and the list makes no new pin with any of its numbers from 0 to 45.)
 bool ListMakesNew() {
     static const bool makes = [] {
         using Version = LONG(WINAPI*)(OSVERSIONINFOW*);
