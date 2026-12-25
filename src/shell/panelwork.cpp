@@ -314,6 +314,7 @@ void Panel::Press(Part part) {
         case Part::Back:
         case Part::Cancel: return Back(false);
         case Part::Search: return StartSearch(0);
+        case Part::Settings: return Edit(kNothing);
         case Part::Action: return PutBack();
         case Part::Check:
             ticked_ = !ticked_;
@@ -342,7 +343,9 @@ Part Panel::PartAt(POINTF point) {
         return ask.cancel.Has(point.x, point.y) ? Part::Cancel : Part::None;
     }
     if (noticeAction_) return painter_.ActionButton(noticeAction_, page.layout).Has(point.x, point.y) ? Part::Action : Part::None;
-    return notice_.empty() && Painter::SearchButton(page.layout).Has(point.x, point.y) ? Part::Search : Part::None;
+    if (!notice_.empty()) return Part::None;
+    if (Painter::SettingsButton(page.layout).Has(point.x, point.y)) return Part::Settings;
+    return Painter::SearchButton(page.layout).Has(point.x, point.y) ? Part::Search : Part::None;
 }
 
 // ---- changing the folders ------------------------------------------------------------------------

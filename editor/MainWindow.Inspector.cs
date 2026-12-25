@@ -14,7 +14,7 @@ namespace TbfSettings;
 
 public partial class MainWindow
 {
-    static string Pictures => T("Pictures and programs") + "|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.ico;*.exe;*.lnk;*.dll|" + T("All files") + "|*.*";
+    static string Pictures => T("Pictures and programs") + "|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.ico;*.exe;*.lnk;*.dll;*.icl;*.cpl;*.ocx;*.scr|" + T("All files") + "|*.*";
 
     // ---- small parts ------------------------------------------------------------------------
 
@@ -391,16 +391,36 @@ public partial class MainWindow
         ShowInspector();
     }
 
-    bool ChoosePicture(Node folder)
+    // A file to take a picture from and, where it is a program or library with several icons, which of them. Null if the
+    // user thinks better of it, or there is none.
+    (string File, int? Icon)? AskForPicture()
     {
         var dialog = new OpenFileDialog { Filter = Pictures };
-        return dialog.ShowDialog(this) == true && TakePicture(folder, dialog.FileName);
+        if (dialog.ShowDialog(this) != true) return null;
+        var file = dialog.FileName;
+        switch (ShellInterop.IconsIn(file))
+        {
+            case null: return (file, null);
+            // A program without one has the picture Windows gives it; a library's would be that of any library.
+            case 0 when Path.GetExtension(file).Equals(".exe", StringComparison.OrdinalIgnoreCase): return (file, null);
+            case 0:
+                NoPicture(file);
+                return null;
+            case 1: return (file, 0);
+            case { } count:
+                var picker = new IconPicker(file, count) { Owner = this };
+                return picker.ShowDialog() == true ? (file, picker.Chosen) : null;
+        }
     }
 
-    bool TakePicture(Node folder, string file)
+    void NoPicture(string file) => ShowToast(T("No picture could be read from {0}", Path.GetFileName(file)));
+
+    bool ChoosePicture(Node folder) => AskForPicture() is { } from && TakePicture(folder, from.File, from.Icon);
+
+    bool TakePicture(Node folder, string file, int? icon = null)
     {
-        if (FolderArt.Choose(store, folder, file)) return true;
-        ShowToast(T("No picture could be read from {0}", Path.GetFileName(file)));
+        if (FolderArt.Choose(store, folder, file, icon)) return true;
+        NoPicture(file);
         return false;
     }
 
@@ -437,8 +457,7 @@ public partial class MainWindow
         var icons = Line(Inspector);
         Action(icons, "Choose…", () =>
         {
-            var dialog = new OpenFileDialog { Filter = Pictures };
-            if (dialog.ShowDialog(this) == true) TakeIcon(item, dialog.FileName);
+            if (AskForPicture() is { } from) TakeIcon(item, from.File, from.Icon);
         });
         Action(icons, "Reset", () =>
         {
@@ -473,10 +492,10 @@ public partial class MainWindow
         Action(Line(Inspector), "Remove", () => Remove(item), "Danger");
     }
 
-    void TakeIcon(Node item, string file)
+    void TakeIcon(Node item, string file, int? icon = null)
     {
-        Library.Refresh(store, item, file);
-        Changed();
+        if (Library.Refresh(store, item, file, icon)) Changed();
+        else NoPicture(file);
     }
 
     // ---- the settings page --------------------------------------------------------------------

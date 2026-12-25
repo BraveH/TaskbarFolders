@@ -1701,7 +1701,7 @@ void OpenAndWork(HWND window, int cycle) {
     const auto depth = [&] { return Ask(window, tbf::Query::Depth); };
     const auto kind = [&] { return Ask(window, tbf::Query::Kind); };
     const auto part = [&](int which) { return Ask(window, tbf::Query::Part, which); };
-    constexpr int kSearch = 2, kAction = 3, kCheck = 4, kOpen = 5, kCancel = 6;  // shell\draw.h, Part
+    constexpr int kSearch = 2, kAction = 3, kCheck = 4, kOpen = 5, kCancel = 6, kSettings = 7;  // shell\draw.h, Part
     // A folder of eight, the fifth a folder: all of it is drawn anew some sixty times in an opening, and the
     // rows that run beside this one wait for the same compositor.
     constexpr wchar_t kEight[] = L"TaskbarFolders.Folder.eight";
@@ -1789,7 +1789,8 @@ void OpenAndWork(HWND window, int cycle) {
         else Key(window, VK_RETURN);
         Expect(Ask(window, tbf::Query::Open) == 0, L"everything opened, and the panel closes");
     } else {
-        Toggle(window, false, kEight);
+        Click(window, part(kSettings));  // a dry run: nothing is started
+        Expect(Ask(window, tbf::Query::Open) == 0, L"the cog goes to the settings, and the panel closes");
     }
 }
 

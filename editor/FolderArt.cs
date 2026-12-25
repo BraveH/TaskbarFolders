@@ -43,10 +43,11 @@ public static class FolderArt
         folder.Image = picture;
     }
 
-    // Takes the user's picture in. False if the file holds nothing that can be shown.
-    public static bool Choose(Store store, Node folder, string file)
+    // Takes the user's picture in. False if the file holds nothing that can be shown. `icon`: which of those in the file.
+    public static bool Choose(Store store, Node folder, string file, int? icon = null)
     {
-        var picture = Library.IsPicture(file) ? Library.LoadPicture(file, users: true) : ShellInterop.Picture(file, PictureSize);
+        var picture = icon is { } one ? ShellInterop.IconIn(file, one, PictureSize)
+            : Library.IsPicture(file) ? Library.LoadPicture(file, users: true) : ShellInterop.Picture(file, PictureSize);
         if (picture == null) return false;
         folder.Picture = Save(store, Fitted(picture, PictureSize), "picture-");
         return true;

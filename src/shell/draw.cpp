@@ -4,6 +4,7 @@
 #include <cwchar>
 
 #include "../common/words.h"
+#include "signs.h"
 #include "theme.h"
 
 using Microsoft::WRL::ComPtr;
@@ -386,14 +387,14 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
         return;
     }
 
-    float inset = 10.0f;
+    float before = 10.0f, after = 10.0f;  // what the buttons take on either side
     const auto wash = [&](const Box& box) {
         brush->SetColor(D2D1::ColorF(theme.ink, 0.12f));
         Fill(target, flip(box), 6.0f, brush);
     };
     if (view.back) {
         const Box button = BackButton(view.back, layout);
-        inset = button.right + 4.0f;
+        before = button.right + 4.0f;
         if (view.over == Part::Back) wash(button);
         brush->SetColor(D2D1::ColorF(theme.ink, 0.85f));
         const float x = button.left + 9.0f, y = (button.top + button.bottom) / 2;
@@ -405,24 +406,30 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
     }
     if (view.action) {
         const Box button = ActionButton(view.action, layout);
-        inset = (std::max)(inset, layout.width - button.left + 4.0f);
+        after = layout.width - button.left + 4.0f;
         brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Action ? 0.20f : 0.12f));
         Fill(target, flip(button), 6.0f, brush);
         brush->SetColor(D2D1::ColorF(theme.ink, 0.95f));
         Text(target, view.action, back_.Get(), flip(button), brush);
     } else if (!view.asked && !view.hint) {
-        const Box button = SearchButton(layout);
-        inset = (std::max)(inset, layout.width - button.left + 2.0f);
+        const Box button = SearchButton(layout), settings = SettingsButton(layout);
+        after = layout.width - button.left + 2.0f;
         if (view.over == Part::Search) wash(button);
         glass((button.left + button.right) / 2, (button.top + button.bottom) / 2, view.over == Part::Search ? 0.9f : 0.42f);
+        if (view.over == Part::Settings) wash(settings);
+        constexpr float kCog = 15.0f;
+        const Box cog = flip(settings);
+        brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Settings ? 0.9f : 0.42f));
+        DrawSign(target, Sign::Settings, (cog.left + cog.right - kCog) / 2, (cog.top + cog.bottom - kCog) / 2, kCog, brush);
     }
-    // In the middle of the panel, and so as far from one side as from the other.
-    const float room = layout.width - 2 * inset;
-    if (room <= 24.0f) return;
+    // In the middle of the panel where it fits there, and else in the middle of what the buttons leave.
     const wchar_t* const said = view.hint ? view.hint : view.title;
     IDWriteTextFormat* const format = view.hint ? label_.Get() : title_.Get();
+    if (const float most = (std::max)(before, after); Measure(said, format) <= layout.width - 2 * most) before = after = most;
+    const float room = layout.width - before - after;
+    if (room <= 24.0f) return;
     brush->SetColor(D2D1::ColorF(theme.ink, view.hint ? 0.75f : 0.96f));
-    Text(target, Shorten(said, format, room), format, {inset, 8.0f, layout.width - inset, 30.0f}, brush);
+    Text(target, Shorten(said, format, room), format, flip({before, 8.0f, layout.width - after, 30.0f}), brush);
 }
 
 void Painter::DrawQuestion(ID2D1RenderTarget* target, const PageView& view, IconCache& icons, IWICImagingFactory* wic,

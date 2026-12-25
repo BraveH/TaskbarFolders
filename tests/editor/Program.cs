@@ -175,6 +175,27 @@ static class Program
         Check(node.Icon == before, "a damaged picture changes nothing");
         Check(Library.LoadPicture(bad) == null && Library.LoadPicture(Path.Combine(directory, "none.png")) == null, "and is not an error");
 
+        // Of a library's icons, the one that was chosen.
+        var library = Path.Combine(Environment.SystemDirectory, "shell32.dll");
+        Check(ShellInterop.IconsIn(library) > 100, "the icons in a library are counted");
+        Check(ShellInterop.IconsIn(Path.Combine(Environment.SystemDirectory, "kernel32.dll")) == 0, "one without any has none");
+        Check(ShellInterop.IconsIn(file) == null && ShellInterop.IconsIn(@"C:\no\such\thing.dll") == null, "a picture is no library, nor is what is not there");
+        byte[] IconOf(int icon) => Library.Refresh(store, node, library, icon) ? File.ReadAllBytes(Path.Combine(store.IconDirectory, node.Icon)) : [];
+        byte[] first = IconOf(0), other = IconOf(3), again = IconOf(3);
+        Check(first.Length > 0 && other.Length > 0 && !FolderArt.LookAlike(first, other), "an item gets the icon that was chosen, not the first");
+        Check(FolderArt.LookAlike(other, again), "and the same one again");
+        before = node.Icon;
+        Check(!Library.Refresh(store, node, library, 60000) && node.Icon == before, "one that is not there changes nothing");
+        var chosen = Node.NewFolder("Chosen");
+        byte[] PictureOf(int? icon) => FolderArt.Choose(store, chosen, library, icon) ? File.ReadAllBytes(Path.Combine(store.IconDirectory, chosen.Picture!)) : [];
+        byte[] plain = PictureOf(null), third = PictureOf(3);
+        Check(plain.Length > 0 && third.Length > 0 && !FolderArt.LookAlike(plain, third), "so does a folder");
+        var row = ShellInterop.IconsIn(library, 2, 3, ShellInterop.IconSize);
+        Check(row.Length == 3 && row.All(icon => icon != null), "several are read at once");
+        ShellInterop.SavePng(row[1]!, Path.Combine(directory, "row.png"));
+        Check(FolderArt.LookAlike(File.ReadAllBytes(Path.Combine(directory, "row.png")), other), "each in its place");
+        Check(ShellInterop.IconsIn(library, ShellInterop.IconsIn(library)!.Value - 1, 4, 32)[1] == null, "with nothing past the last");
+
         // Pictures that a copy of the configuration still uses stay.
         var config = With("Folder");
         config.Folders[0].Items!.Add(node);

@@ -150,6 +150,7 @@ private:
     static bool IsFile(const Item& item);
     bool CanRunAsAdmin(int index);
     std::wstring WhereAt(int index);
+    void Edit(int index);  // in Settings: this item, or with none the folder shown
     Page& Current() { return pages_.back(); }
     // A page of a folder, laid out but not yet placed.
     Page PageOf(const Item& folder, const edit::Address& at);

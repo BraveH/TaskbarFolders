@@ -1,4 +1,4 @@
-// Choosing installed apps, what to bring over from App Group, and the small questions.
+// Choosing installed apps, one of the icons in a file, what to bring over from App Group, and the small questions.
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
@@ -233,6 +233,79 @@ public sealed class AppPicker : Dialog
         Chosen.AddRange(list.SelectedItems.Cast<Row>().Select(row => row.App));
         return Chosen.Count > 0;
     }
+}
+
+// The icons in a program or library, to choose one of them, as Windows asks for a shortcut's.
+public sealed class IconPicker : Dialog
+{
+    sealed class Cell(int index) : INotifyPropertyChanged
+    {
+        BitmapSource? picture;
+        public int Index => index;
+        public BitmapSource? Picture
+        {
+            get => picture;
+            set
+            {
+                picture = value;
+                PropertyChanged?.Invoke(this, new(nameof(Picture)));
+            }
+        }
+        public event PropertyChangedEventHandler? PropertyChanged;
+        public override string ToString() => T("Icon {0}", index + 1);  // what screen readers say
+    }
+
+    const int Side = 32;  // as large as Windows shows them there
+    readonly string file;
+    readonly List<Cell> cells;
+    readonly ListBox list = new() { SelectionMode = SelectionMode.Single, Padding = new Thickness(6) };
+    int pictured;
+
+    public int Chosen => (list.SelectedItem as Cell)?.Index ?? 0;
+
+    public IconPicker(string file, int count) : base("Choose an icon", 540, 520, "OK")
+    {
+        this.file = file;
+        cells = Enumerable.Range(0, count).Select(index => new Cell(index)).ToList();
+        var about = Words(Count("{0} icon in {1}|{0} icons in {1}", count, System.IO.Path.GetFileName(file)), "Muted", new Thickness(0, 0, 0, 10));
+        DockPanel.SetDock(about, Dock.Top);
+        Body.Children.Add(about);
+
+        var picture = new FrameworkElementFactory(typeof(Image));
+        picture.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(nameof(Cell.Picture)));
+        picture.SetValue(WidthProperty, (double)Side);
+        picture.SetValue(HeightProperty, (double)Side);
+        picture.SetValue(MarginProperty, new Thickness(2, 5, 2, 5));
+        list.ItemTemplate = new DataTemplate { VisualTree = picture };
+        list.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(WrapPanel)));
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        System.Windows.Automation.AutomationProperties.SetName(list, T("Icons"));
+        list.ItemsSource = cells;
+        list.SelectedIndex = 0;
+        list.MouseDoubleClick += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject on && ItemsControl.ContainerFromElement(list, on) != null) DialogResult = true;
+        };
+        Body.Children.Add(list);
+        Loaded += (_, _) =>
+        {
+            (list.ItemContainerGenerator.ContainerFromIndex(0) as UIElement)?.Focus();
+            Picture();
+        };
+        Closed += (_, _) => pictured = cells.Count;
+    }
+
+    // Some at a time, so that the window is there at once however many there are.
+    void Picture()
+    {
+        var some = Math.Min(24, cells.Count - pictured);
+        if (some <= 0) return;
+        var pictures = ShellInterop.IconsIn(file, pictured, some, (int)Math.Round(Side * VisualTreeHelper.GetDpi(this).DpiScaleX));
+        foreach (var picture in pictures) cells[pictured++].Picture = picture;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, Picture);
+    }
+
+    protected override bool Accept() => list.SelectedItem != null;
 }
 
 public sealed class ImportDialog : Dialog

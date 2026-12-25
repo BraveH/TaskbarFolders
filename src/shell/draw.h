@@ -53,7 +53,7 @@ struct Typing {
 bool WrittenRightToLeft(const std::wstring& text);
 
 // What can be pressed besides the items.
-enum class Part { None, Back, Search, Action, Check, Open, Cancel };
+enum class Part { None, Back, Search, Action, Check, Open, Cancel, Settings };
 
 struct PageView {
     const std::vector<Item>* items = nullptr;
@@ -103,9 +103,11 @@ public:
     HRESULT DrawPage(ID2D1RenderTarget* target, const PageView& view, IconCache& icons, IWICImagingFactory* wic,
                      const std::wstring& iconDirectory, std::vector<std::wstring>& labels);
 
-    // The buttons of the head: back, for a page with that parent name; what looks for things; and one more.
+    // The buttons of the head: back, for a page with that parent name; what looks for things; the folder's settings;
+    // and, in the place of those two, one more.
     Box BackButton(const wchar_t* parent, const Layout& layout);
-    static Box SearchButton(const Layout& layout) { return {layout.width - 32.0f, 7.0f, layout.width - 8.0f, 31.0f}; }
+    static Box SearchButton(const Layout& layout) { return {layout.width - 58.0f, 7.0f, layout.width - 34.0f, 31.0f}; }
+    static Box SettingsButton(const Layout& layout) { return {layout.width - 32.0f, 7.0f, layout.width - 8.0f, 31.0f}; }
     Box ActionButton(const wchar_t* text, const Layout& layout);
 
 private:

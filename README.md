@@ -152,7 +152,7 @@ and behaves on the right](docs/settings.png)
 | Make and edit folders | open **Taskbar Folders Settings** from the Start menu |
 | Add to a folder | drag programs, shortcuts, files, directories, Store apps (from the Start menu's app list) or web addresses into the window, or use **Add** |
 | Rearrange | drag tiles to reorder them, or onto a folder (in the page or the side list) to move them into it |
-| Give something a picture | drag an image onto its tile, or choose one under **Icon** |
+| Give something a picture | drag an image onto its tile, or choose one under **Icon**: a picture, or a program or library (`shell32.dll`, say), which then shows all its icons to choose from |
 | Bring over App Group's groups | **Import from App Group…** (as folders of their own, or inside one folder) |
 | Put a folder on the taskbar | nothing to do: every folder at the top of the list is pinned there by itself |
 | Take one off | unpin it on the taskbar, or right-click it in the list and choose **Unpin from taskbar** (it is kept, dimmed, and **Pin to taskbar** puts it back) |
@@ -174,9 +174,11 @@ Ctrl+Shift+Enter opens as administrator.
 
 **Finding things.** Type, and the panel shows what matches in the folder it shows and in the folders
 inside that, at any depth, with where each is; Enter opens the first. The first letters of the words do
-too: *vsc* finds Visual Studio Code. The glass at the top right, or Ctrl+F, starts the same. In a live
+too: *vsc* finds Visual Studio Code. The glass beside the cog, or Ctrl+F, starts the same. In a live
 folder, such as Downloads, every file in the directory and in the directories inside it is looked at, not
 only those that are shown; in a large one the results come as they are found.
+
+**The cog** at the top right opens the settings window at the folder that is shown, however deep it is.
 
 **Changing the folders.** Hold **Ctrl** and drag an icon: to another place, onto a folder to put it in,
 or onto the way back at the top left to put it in the folder above. Without Ctrl nothing can be moved by
@@ -232,7 +234,8 @@ pictures, stay out of explorer.
 On its taskbar pin and inside another folder, a folder shows a picture made from the first four
 things in it, remade whenever the settings window saves a change to them. Each folder can instead be
 set (select it, under **Icon**) to a plain folder, a picture of your own, or the initials of its
-name.
+name. A picture of your own can be any one of the icons in a program or library (`.exe`, `.dll`, `.icl`,
+`.cpl`, `.ocx`, `.scr`), and so can the icon of anything in a folder.
 
 ## In the panel
 
@@ -248,7 +251,7 @@ A folder never pins anything:
   recent files, pin or unpin, end task, close window.
 - **Shift** or **Ctrl**+right-click opens the plain menu: open, run as administrator, open the file's
   location, rename, remove, edit folder. A right-click on a folder or on the panel's background gives this menu too. **Edit
-  folder…** opens the settings window at that very folder, however deep, with the item picked. The list Windows shows
+  folder…** opens the settings window at that very folder, however deep, with the item picked, and for the folder that is shown the cog does the same. The list Windows shows
   for a right-click on a folder's own pin has **Edit folder…** too.
 
 The folder asks Windows the same questions the taskbar does: what each program is filed under, and

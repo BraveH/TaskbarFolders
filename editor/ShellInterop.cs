@@ -49,7 +49,10 @@ public static class ShellInterop
     static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint start, uint lines, byte[] bits, ref BitmapInfoHeader info, uint usage);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    static extern uint PrivateExtractIcons(string file, int index, int width, int height, out IntPtr icon, out uint id, uint count, uint flags);
+    static extern uint PrivateExtractIcons(string file, int index, int width, int height, [Out] IntPtr[] icons, [Out] uint[] ids, uint count, uint flags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);
 
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
 
@@ -58,9 +61,34 @@ public static class ShellInterop
     static BitmapSource? Extracted(string file, int index, int size)
     {
         var extension = Path.GetExtension(file).ToLowerInvariant();
-        if (extension is not (".exe" or ".ico" or ".dll") || !File.Exists(file)) return null;
-        var count = PrivateExtractIcons(file, index, size, size, out var icon, out _, 1, 0);
-        if (count == 0 || count == uint.MaxValue || icon == IntPtr.Zero) return null;
+        return extension is ".exe" or ".ico" or ".dll" && File.Exists(file) ? IconIn(file, index, size) : null;
+    }
+
+    // What programs and libraries of icons are called. Each can hold any number.
+    static readonly string[] Libraries = { ".exe", ".dll", ".icl", ".cpl", ".ocx", ".scr", ".mun" };
+
+    // How many icons there are in it; null for a file of another kind.
+    public static int? IconsIn(string file) =>
+        !Libraries.Contains(Path.GetExtension(file).ToLowerInvariant()) || !File.Exists(file) ? null
+        : Math.Max(0, (int)ExtractIconEx(file, -1, IntPtr.Zero, IntPtr.Zero, 0));
+
+    // One of them, the first being 0; null if there is none there.
+    public static BitmapSource? IconIn(string file, int index, int size) => IconsIn(file, index, 1, size)[0];
+
+    // So many of them in a row, which takes the file in hand once and not for each.
+    public static BitmapSource?[] IconsIn(string file, int index, int count, int size)
+    {
+        var icons = new IntPtr[count];
+        var pictures = new BitmapSource?[count];
+        if (PrivateExtractIcons(file, index, size, size, icons, new uint[count], (uint)count, 0) is 0 or uint.MaxValue) return pictures;
+        for (var i = 0; i < count; i++)
+            if (icons[i] != IntPtr.Zero) pictures[i] = Pictured(icons[i]);
+        return pictures;
+    }
+
+    // The icon is let go of with this.
+    static BitmapSource Pictured(IntPtr icon)
+    {
         try
         {
             var source = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon, System.Windows.Int32Rect.Empty,

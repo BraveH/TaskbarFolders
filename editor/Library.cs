@@ -93,8 +93,9 @@ public static class Library
         return node;
     }
 
-    // Takes the picture of the item's target and keeps it beside the configuration.
-    public static void Refresh(Store store, Node node, string? pictureFrom = null)
+    // Takes the picture of the item's target, or of another file, and keeps it beside the configuration. `icon`: which of
+    // those in that file. False if there is none to be had, and the item keeps the one it has.
+    public static bool Refresh(Store store, Node node, string? pictureFrom = null, int? icon = null)
     {
         node.Problem = ProblemWith(node);
         var source = pictureFrom ?? Environment.ExpandEnvironmentVariables(node.Target);
@@ -104,16 +105,18 @@ public static class Library
         {
             // A picture of one's own is shown itself (the shell would give its file type's icon), whole and
             // no larger than the panel takes.
-            if (pictureFrom != null && IsPicture(pictureFrom))
+            if (icon is { } one) picture = ShellInterop.IconIn(source, one, ShellInterop.IconSize);
+            else if (pictureFrom != null && IsPicture(pictureFrom))
                 picture = LoadPicture(pictureFrom, users: true) is { } own ? FolderArt.Fitted(own, FolderArt.PictureSize) : null;
             else
                 picture = ShellInterop.Picture(source);
         }
-        if (picture == null) return;
+        if (picture == null) return false;
         var file = Guid.NewGuid().ToString("N") + ".png";
         ShellInterop.SavePng(picture, Path.Combine(store.IconDirectory, file));
         node.Icon = file;
         node.Image = picture;
+        return true;
     }
 
     // `users`: a file of the user's, which may be another by now under the name it had. Those kept here go by their content.

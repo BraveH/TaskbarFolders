@@ -1331,6 +1331,13 @@ std::wstring Panel::WhereAt(int index) {
     return line.size() < 16000 ? line : std::wstring();  // a command line has an end
 }
 
+void Panel::Edit(int index) {
+    const std::wstring where = WhereAt(index);
+    AllowSetForegroundWindow(ASFW_ANY);  // while we still have the foreground to give
+    launch::Post({options_.moduleDirectory + L"\\TbfSettings.exe", where, L"", launch::Verb::Open});
+    Close(L"editing");
+}
+
 // The menu of an item, or of the folder where there is none under the pointer. From the Dock it has what the Dock's menu
 // of an icon has: the item's name, which opens it, and at the end what is done to its windows.
 void Panel::OpenMenu(int index, POINT screen) {
@@ -1448,8 +1455,7 @@ void Panel::MenuChosen(int command, unsigned token) {
         case kMenuRunAsAdmin: return Activate(asked.index, false, launch::Verb::RunAsAdmin);
         case kMenuShow: return start({asked.target, L"", L"", launch::Verb::ShowInExplorer, {}, docked_}, L"location shown");
         case kMenuProperties: return start({asked.target, L"", L"", launch::Verb::Properties}, L"properties shown");
-        case kMenuEdit:
-            return start({options_.moduleDirectory + L"\\TbfSettings.exe", WhereAt(asked.index), L"", launch::Verb::Open}, L"editing");
+        case kMenuEdit: return Edit(asked.index);
         case kMenuOpenAll: return OpenAll(asked.at, asked.index);
         case kMenuExplore: return start({asked.directory, L"", L"", launch::Verb::Open, {}, docked_}, L"opened in the file manager");
         case kMenuRename: return StartRename(asked.index);
@@ -1948,6 +1954,7 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
                             : part == Part::Cancel ? ask.cancel
                             : part == Part::Action && noticeAction_ ? painter_.ActionButton(noticeAction_, page.layout)
                             : part == Part::Search ? Painter::SearchButton(page.layout)
+                            : part == Part::Settings ? Painter::SettingsButton(page.layout)
                                                    : Box{};
             if (box.right <= box.left) return -1;
             const POINT at = ClientPoint(page, (box.left + box.right) / 2, (box.top + box.bottom) / 2);

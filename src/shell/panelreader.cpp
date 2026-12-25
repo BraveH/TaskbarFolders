@@ -34,7 +34,10 @@ std::vector<int> Panel::Elements() {
         return all;
     }
     for (int i = 0; i < ItemCount(); ++i) all.push_back(i);
-    if (page.kind == Kind::Folder) part(noticeAction_ ? Part::Action : Part::Search);
+    if (page.kind == Kind::Folder) {
+        part(noticeAction_ ? Part::Action : Part::Search);
+        if (!noticeAction_) part(Part::Settings);
+    }
     return all;
 }
 
@@ -94,6 +97,11 @@ bool Panel::Describe(int id, reader::Element& element) {
         case Part::Search:
             element.name = Say(L"Search in {0}", {page.folder->name});
             box = Painter::SearchButton(page.layout);
+            break;
+        case Part::Settings:
+            if (page.kind != Kind::Folder || noticeAction_) return false;
+            element.name = Say(L"Edit folder\x2026");
+            box = Painter::SettingsButton(page.layout);
             break;
         case Part::Action:
             if (!noticeAction_) return false;
