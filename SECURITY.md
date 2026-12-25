@@ -18,8 +18,11 @@ It installs for one user, without administrator rights, into
   folder's pin opens the folder. No Windows file is changed. It refuses if the entry is not what it
   expects, and stops loading after three crashes in a row. A fault in the panel's own code is
   contained: the panel closes, and after three it steps aside until it is repaired.
-- Explorer draws the panel and makes the pins, so Windows does not ask you to confirm each pin.
-  Explorer is asked to pin only shortcuts that open one of your folders.
+- Explorer draws the panel and makes the pins. Up to Windows 11 23H2 you are not asked to confirm each pin; from 24H2 on
+  Windows asks you about each new one, through its public `TaskbarManager`. Explorer is asked to pin only shortcuts that
+  open one of your folders.
+- After that question the panel lets the settings window come to the front again. It does so only while the one in front is
+  an unseen window of Explorer's own.
 - While a program in a folder is open, the DLL tells the taskbar's button of that folder that it is running, inside Explorer,
   and Windows draws it as it does any running program. It changes nothing else of the button, and no other button. For that
   it reads the names of the taskbar's buttons, every four seconds while a folder has something open in it, and it sets the

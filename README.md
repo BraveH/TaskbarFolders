@@ -156,8 +156,9 @@ and behaves on the right](docs/settings.png)
 | Take one off | unpin it on the taskbar, or right-click it in the list and choose **Unpin from taskbar** (it is kept, dimmed, and **Pin to taskbar** puts it back) |
 | Rename, reorder or nest folders | in the side list: right-click a folder, or drag it above, below or into another; the taskbar follows |
 
-Explorer itself makes the pins, so Windows does not ask you to confirm each one. A folder whose name or
-picture changes gets its pin replaced in place, under a new identity: Windows holds a button's name by
+Up to Windows 11 23H2 Explorer itself makes the pins, and you are not asked. From 24H2 on it says yes to a new pin and makes
+none, so there `TbfOpen.exe` takes on the folder's identity for a moment and has Windows ask you. A folder whose name or
+picture changes gets its pin replaced in place, on any version without a question, under a new identity: Windows holds a button's name by
 its identity for as long as Explorer runs. Any change to the taskbar's pins (by this or by anything
 else) leaves a few KB behind in Explorer until it restarts; that is Windows' own code, and folders only
 change a pin when you change a folder.
@@ -308,8 +309,9 @@ one that could not be seen there, it is Windows' bar. With **Combine taskbar but
 *Always*, the folder's button is not told that it runs, because Windows would then write the folder's name beside it: there
 the mark is a bar put on the icon, in the theme's colour and shape.
 
-Tried with version 1.11.2 of the mod and 16 of its themes, on Windows 11 23H2. It has not been run on 24H2: there only
-the taskbar's files have been checked, and have what this needs.
+Tried with version 1.11.2 of the mod on Windows 11 23H2 and 26H2, with every one of its styles but TaskbarToStatusbar, which
+hides all the taskbar's buttons and so the folders too: [pictures of all of them](docs/STYLES.md). It has not been run on
+24H2 and 25H2: there only the taskbar's files have been checked, and have what this needs.
 
 ## Taskbars on other sides
 
