@@ -492,10 +492,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         g_fromDock = true;
         --count;
     }
+    tbf::LogOpen(tbf::DefaultDataDirectory());
+    tbf::Detail(L"open: %s", PathGetArgsW(GetCommandLineW()));
     if (arguments && count == 6 && wcscmp(arguments[1], tbf::run::kSwitch) == 0) {
         // Something chosen in the panel: start it and end.
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
-        tbf::LogOpen(tbf::DefaultDataDirectory());  // written to only if it cannot be started
         Start(arguments[2], arguments[3], arguments[4], arguments[5]);
         CoUninitialize();
         LocalFree(arguments);
@@ -659,7 +660,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             why = L"Windows was updated: install Taskbar Folders again";
         }
     } else {
-        const tbf::inject::Result result = tbf::inject::Load(tbf::ModuleDirectory(nullptr) + L"\\TbfShell.dll");
+        DWORD error = 0;
+        const tbf::inject::Result result = tbf::inject::Load(tbf::ModuleDirectory(nullptr) + L"\\TbfShell.dll", error);
+        if (error) tbf::Log(L"open: TbfShell.dll could not be loaded, error %lu", error);
         if (result == tbf::inject::Result::WrongProcessor) why = L"Folders need a computer with an x64 processor";
         if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
             tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process))

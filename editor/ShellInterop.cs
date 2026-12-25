@@ -305,6 +305,18 @@ public static class ShellInterop
     // Tells the shell a file changed, so that it forgets the old icon. Done when this returns.
     public static void Changed(string path) => SHChangeNotify(0x00002000 /* UPDATEITEM */, 0x1005 /* PATHW, FLUSH */, path, IntPtr.Zero);
 
+    // Opens the directory the file is in, with the file marked.
+    public static void ShowInExplorer(string path)
+    {
+        if (SHParseDisplayName(path, IntPtr.Zero, out var item, 0, out _) != 0) return;
+        try { _ = SHOpenFolderAndSelectItems(item, 0, IntPtr.Zero, 0); }
+        finally { Marshal.FreeCoTaskMem(item); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHParseDisplayName(string name, IntPtr bind, out IntPtr item, uint wanted, out uint found);
+    [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr items, uint flags);
+
     // ---- installed apps -------------------------------------------------------------------
 
     public sealed record InstalledApp(string Name, string AppId)

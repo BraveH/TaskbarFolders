@@ -618,6 +618,32 @@ public partial class MainWindow
         });
         check.IsEnabled = !updating;
 
+        var help = Card("Help with a problem");
+        Switch(help, "Keep a detailed log", Logbook.On, value =>
+        {
+            try { Logbook.On = value; }
+            catch (Exception e) when (Files.IsTrouble(e)) { ShowToast(e.Message); }
+            if (Logbook.On) _ = Task.Run(() => Logbook.Report(store, config));
+            Dispatcher.BeginInvoke(ShowSettings);
+        });
+        Caption(help, T("For when something does not work and you are asked for a log. Switch this on, do what does not work once more, and send the file {0}. It says what the app does and when, with the names and places of your folders and of what is in them, which Windows this is, which antivirus programs it has and what else is loaded in Windows Explorer. It stays on this PC until you send it to somebody.",
+            Path.GetFileName(Logbook.FilePath)));
+        if (Logbook.On || Logbook.Any)
+        {
+            var logs = Line(help);
+            Action(logs, "Show the file", () =>
+            {
+                if (File.Exists(Logbook.FilePath)) ShellInterop.ShowInExplorer(Logbook.FilePath);
+                else ShowToast("There is nothing in it yet.");
+            }, Logbook.On ? "Primary" : null);
+            Action(logs, "Delete it", () =>
+            {
+                try { Logbook.Delete(); }
+                catch (Exception e) when (Files.IsTrouble(e)) { ShowToast(e.Message); }
+                ShowSettings();
+            });
+        }
+
         var about = Card("About");
         Text(about, $"Taskbar Folders {Updates.Current}", null, new Thickness(0, 6, 0, 0));
         Caption(about, "Your folders on the taskbar open a panel of their contents, and folders can hold folders.");

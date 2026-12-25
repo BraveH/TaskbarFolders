@@ -490,12 +490,85 @@ static class Program
         Directory.Delete(directory, true);
     }
 
+    // Explorer says why a pin is not made: then nothing is waited for or asked again.
+    static void PinsWithAReason()
+    {
+        var directory = Fresh();
+        Pins.Pinned = Path.Combine(directory, "taskbar");
+        Directory.CreateDirectory(Pins.Pinned);
+        var store = new Store(Path.Combine(directory, "data"));
+        var config = With("Apps");
+        var apps = config.Folders[0];
+        int asked = 0, looked = 0;
+        var says = (TaskbarSync.Outcome.Waiting, 0);
+        TaskbarSync.Ask = (_, _, _) => ++asked > 0;
+        TaskbarSync.Told = _ =>
+        {
+            if (++looked == 3) says = (TaskbarSync.Outcome.Refused, unchecked((int)0x80070005));
+            return says;
+        };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var (awaited, _) = TaskbarSync.Apply(store, config, PinnedList.Pins()!);
+        Check(!TaskbarSync.Confirm(config, awaited).Result && awaited.SequenceEqual([apps]), "a pin that is turned down has not come");
+        Check(!TaskbarSync.Settle(config, all: false).Result && asked == 1 && !TaskbarSync.Awaits(apps), "it is not asked for again");
+        Check(watch.ElapsedMilliseconds < 2000, $"and that is known soon ({watch.ElapsedMilliseconds} ms)");
+        Check(TaskbarSync.WhyNot(apps) == (TaskbarSync.Outcome.Refused, unchecked((int)0x80070005)), "with the reason");
+        Check(Pins.ShortcutOf(store, apps) is { } file && File.Exists(file), "there is a shortcut to pin by hand");
+
+        // Told that it was made, and it is nowhere: also a reason.
+        TaskbarSync.Forget(apps);
+        Check(TaskbarSync.WhyNot(apps).What == TaskbarSync.Outcome.Unknown, "asked for anew, the old reason counts no more");
+        TaskbarSync.Told = _ => (TaskbarSync.Outcome.Done, 0);
+        for (var again = true; again;)
+        {
+            TaskbarSync.Apply(store, config, PinnedList.Pins()!);
+            again = TaskbarSync.Settle(config, all: false).Result;
+        }
+        Check(asked == 4 && TaskbarSync.WhyNot(apps).What == TaskbarSync.Outcome.NotThere, "made, and yet not there");
+        Check(TaskbarSync.NumberOf("TaskbarFolders.Folder.6C8FA91b25e5.0a23cf57").ToInt64() == -3597649989441720726, "a folder's number, as Explorer has it");
+        TaskbarSync.Told = _ => default;
+        Directory.Delete(directory, true);
+    }
+
+    static void TheLog()
+    {
+        var directory = Fresh();
+        var store = new Store(directory);
+        Logbook.Use(store);
+        Logbook.Write("not kept");
+        Check(!Logbook.On && !Logbook.Any, "no log is kept unless it is switched on");
+        Logbook.On = true;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Logbook.Write($"one\ntwo at {home.ToUpperInvariant()}\\there");
+        var lines = File.ReadAllLines(Logbook.FilePath);
+        Check(lines.Length == 2 && lines[0].EndsWith(" one") && lines[1].EndsWith(@"two at %USERPROFILE%\there"), "a line for each, without the user's name");
+        // Several at once: none is written over another.
+        Parallel.For(0, 200, i => Logbook.Write($"line {i}."));
+        lines = File.ReadAllLines(Logbook.FilePath);
+        Check(lines.Length == 202 && Enumerable.Range(0, 200).All(i => lines.Count(line => line.EndsWith($" line {i}.")) == 1), "all lines are there");
+        Logbook.Report(store, With("Apps"));
+        var said = File.ReadAllText(Logbook.FilePath);
+        Check(said.Contains("build ") && said.Contains("antivirus: ") && said.Contains("Apps, ") && !said.Contains(home, StringComparison.OrdinalIgnoreCase),
+            "what this computer is like");
+        File.WriteAllBytes(Logbook.FilePath, new byte[(4 << 20) + 1]);
+        Logbook.Write("begun anew");
+        Check(new FileInfo(Logbook.FilePath).Length < 100 && Logbook.Any, "it does not grow without end");
+        Logbook.On = false;
+        Logbook.Delete();
+        Logbook.Write("not kept");
+        Check(!Logbook.Any, "and it can be deleted");
+        Logbook.Use(new Store(Fresh()));
+        Directory.Delete(directory, true);
+    }
+
     [STAThread]
     static int Main()
     {
         Places();
         OnTheDock();
         PinsThatDoNotCome();
+        PinsWithAReason();
+        TheLog();
         Speaking();
         Meanwhile();
         Saving();

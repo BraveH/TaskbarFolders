@@ -81,6 +81,7 @@ public partial class MainWindow : Window
                 await SyncTaskbar();
             }
             var started = Start();
+            if (Logbook.On) _ = Task.Run(() => Logbook.Report(store, config));
             // What came of an update, if one was installing: said after the check, which would otherwise
             // cover it with its own news.
             var outcome = Updates.TakeOutcome(store.Directory, final: AfterUpdate);
@@ -739,6 +740,7 @@ public partial class MainWindow : Window
     void ShowToast(string text, string? action = null, Action? clicked = null)
     {
         ToastText.Text = T(text);
+        Logbook.Write($"says: {ToastText.Text}");
         toastAction = clicked;
         ToastButton.Content = action == null ? null : T(action);
         ToastButton.Visibility = action == null ? Visibility.Collapsed : Visibility.Visible;
@@ -903,16 +905,20 @@ public partial class MainWindow : Window
         })!;
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit(90000);
-        return (process.HasExited ? process.ExitCode : -1, output.Trim());
+        var code = process.HasExited ? process.ExitCode : -1;
+        Logbook.Write($"loader {arguments}: {code}, {output.Trim()}");
+        return (code, output.Trim());
     }
 
     // Folders are on while the app is installed; there is nothing to switch. The editor makes sure
     // of it when it opens, and says something only when they cannot run.
     async Task KeepRunning(bool repair)
     {
-        if (!File.Exists(LoaderPath))
+        if (Logbook.Programs.FirstOrDefault(name => !File.Exists(Path.Combine(AppContext.BaseDirectory, name))) is { } missing)
         {
-            Fault("Part of Taskbar Folders is missing. Install it again.", canRepair: false);
+            Logbook.Write($"{missing} is MISSING");
+            Fault(T("Part of Taskbar Folders is missing ({0}). An antivirus program may have taken it away: allow the folder {1} in it, and install Taskbar Folders again.",
+                missing, AppContext.BaseDirectory.TrimEnd('\\')), canRepair: false);
             return;
         }
         RepairButton.IsEnabled = false;
@@ -945,6 +951,7 @@ public partial class MainWindow : Window
     {
         FaultCard.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
         FaultText.Text = T(text ?? "");
+        if (text != null) Logbook.Write($"says: {FaultText.Text}");
         RepairButton.Visibility = canRepair ? Visibility.Visible : Visibility.Collapsed;
     }
 

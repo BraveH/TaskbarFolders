@@ -469,28 +469,54 @@ LRESULT Panel::TakePin(const COPYDATASTRUCT& data) {
     if (data.cbData != sizeof(PinRequest) || !data.lpData || pinsWaiting_.size() >= kMostPinsWaiting ||
         g_faults >= kMostFaults)
         return FALSE;
-    PinRequest request = *static_cast<const PinRequest*>(data.lpData);
-    request.appId[ARRAYSIZE(request.appId) - 1] = L'\0';
-    request.shortcut[ARRAYSIZE(request.shortcut) - 1] = L'\0';
-    request.replaces[ARRAYSIZE(request.replaces) - 1] = L'\0';
-    pinsWaiting_.push_back(request);
+    PinWait pin = {*static_cast<const PinRequest*>(data.lpData), 0};
+    pin.request.appId[ARRAYSIZE(pin.request.appId) - 1] = L'\0';
+    pin.request.shortcut[ARRAYSIZE(pin.request.shortcut) - 1] = L'\0';
+    pin.request.replaces[ARRAYSIZE(pin.request.replaces) - 1] = L'\0';
+    Detail(L"pins: asked for %s%s", pin.request.appId, pin.request.replaces[0] ? L", in the place of another" : L"");
+    NotePin(pin.request.appId, {PinOutcome::Waiting, S_OK});
+    pinsWaiting_.push_back(pin);
     PostMessageW(window_, kPinMessage, 0, 0);
     return TRUE;
 }
 
-void Panel::PinWaiting() {
-    std::vector<PinRequest> waiting;
+void Panel::PinsWaiting() {
+    KillTimer(window_, kPinTimer);
+    std::vector<PinWait> waiting;
     waiting.swap(pinsWaiting_);
-    for (const PinRequest& request : waiting) {
-        if (pins::Put(request.appId, request.shortcut, request.replaces, options_.moduleDirectory,
-                      options_.dataDirectory) == pins::Result::Done)
-            ++pinsMade_;
-        else
-            ++pinsNot_;
+    bool again = false;
+    for (PinWait& pin : waiting) {
+        const pins::Result result =
+            pins::Put(pin.request.appId, pin.request.shortcut, pin.request.replaces, options_.moduleDirectory, options_.dataDirectory);
 #ifdef TBF_TEST
         if (g_leakOnPurpose == 11) CoTaskMemAlloc(64);
 #endif
+        if (result.Passing() && ++pin.tries < kMostPinTries) {
+            pinsWaiting_.push_back(pin);
+            again = true;
+            continue;
+        }
+        NotePin(pin.request.appId, result);
+        ++(result.outcome == PinOutcome::Done ? pinsMade_ : pinsNot_);
     }
+    if (again) SetTimer(window_, kPinTimer, kPinAgainMs, nullptr);
+}
+
+void Panel::NotePin(const wchar_t* appId, pins::Result result) {
+    const LPARAM folder = NumberOf(appId);
+    PinAnswer* answer = std::find_if(std::begin(pinAnswers_), std::end(pinAnswers_), [&](const PinAnswer& known) { return known.folder == folder; });
+    if (answer == std::end(pinAnswers_)) {
+        answer = &pinAnswers_[nextPinAnswer_];
+        nextPinAnswer_ = (nextPinAnswer_ + 1) % ARRAYSIZE(pinAnswers_);
+    }
+    *answer = {folder, result};
+}
+
+LRESULT Panel::OutcomeOfPin(LPARAM folder) const {
+    for (const PinAnswer& answer : pinAnswers_)
+        if (folder && answer.folder == folder)
+            return static_cast<LRESULT>(static_cast<ULONGLONG>(answer.result.outcome) << 32 | static_cast<DWORD>(answer.result.error));
+    return 0;
 }
 
 void Panel::OnToggle() {
@@ -500,6 +526,8 @@ void Panel::OnToggle() {
         request = g_pending;
     }
     request.appId[ARRAYSIZE(request.appId) - 1] = L'\0';
+    Detail(L"panel: asked for %s at %ld,%ld%s", request.appId, request.anchorX, request.anchorY,
+           g_faults >= kMostFaults ? L", which has stood down" : request.docked ? L", by the Dock" : L"");
     if (g_faults >= kMostFaults) return;
     const bool same = appId_ == request.appId;
     if (waitingToOpen_ && wcscmp(waiting_.appId, request.appId) == 0) {  // pressed twice before it opened
@@ -1956,7 +1984,8 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case kMenuMessage:  // not for another page than the one that asked
             if (open_ && wParam == generation_) OpenMenu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);
             return 0;
-        case kPinMessage: PinWaiting(); return 0;
+        case kPinMessage: PinsWaiting(); return 0;
+        case kPinOutcome: return OutcomeOfPin(lParam);
         case kStandInMessage: return TakeStandIn(reinterpret_cast<HWND>(wParam), static_cast<DWORD>(lParam));
         case kHelperMessage: return TakeHelper(reinterpret_cast<HWND>(wParam));
         case kTakeFocus:
@@ -2378,6 +2407,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     Open(waiting_);
                 }
             }
+            if (wParam == kPinTimer) PinsWaiting();
             if (wParam == kFindTimer && open_ && Current().kind == Kind::Results) AskForFound(Current());
             if (wParam == kHoverTimer && open_) ShowPreview(previewItem_);
             if (wParam == kJumpTimer && open_ && listOpen_) OpenMenu(listItem_ < ItemCount() ? listItem_ : kNothing, listClick_);

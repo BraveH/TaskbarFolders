@@ -88,8 +88,10 @@ inline bool RightProcessor() {
 }
 
 // Loads the DLL through a message hook on the taskbar's thread, then removes the hook; the DLL
-// keeps itself mapped. Returns once it has said it is in, or after ten seconds.
-inline Result Load(const std::wstring& dll) {
+// keeps itself mapped. Returns once it has said it is in, or after ten seconds. `error` is Windows' own when the DLL's
+// file could not be loaded here or the hook not be set, neither of which has to do with Explorer.
+inline Result Load(const std::wstring& dll, DWORD& error) {
+    error = 0;
     // A full path or nothing: "\TbfShell.dll", which a caller's failure to find its own folder would
     // give, names whatever is at the root of the current drive.
     if (dll.size() < 3 || (dll[1] != L':' && dll.compare(0, 2, L"\\\\") != 0)) return Result::Refused;
@@ -101,8 +103,10 @@ inline Result Load(const std::wstring& dll) {
     if (FindWindowW(L"OperationStatusWindow", nullptr)) return Result::Busy;
 
     const HMODULE module = LoadLibraryW(dll.c_str());
+    if (!module) error = GetLastError();
     const auto procedure = module ? reinterpret_cast<HOOKPROC>(GetProcAddress(module, "TbfHookProc")) : nullptr;
     const HHOOK hook = procedure ? SetWindowsHookExW(WH_GETMESSAGE, procedure, module, taskbar.thread) : nullptr;
+    if (procedure && !hook) error = GetLastError();
     Result result = Result::Refused;
     if (hook) {
         PostThreadMessageW(taskbar.thread, WM_NULL, 0, 0);  // makes the taskbar thread run the hook

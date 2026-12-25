@@ -10,6 +10,7 @@
 //   TbfLoader.exe --status     say whether it is loaded and works
 //   TbfLoader.exe --repair     reset the crash-loop breaker and load afresh, whatever is there now
 //   TbfLoader.exe --close <directory>  close the programs installed there (Setup and uninstall)
+//   TbfLoader.exe --log on|off         keep the detailed log, or no longer: for one whose Settings does not open
 //   TbfLoader.exe --refresh-offsets    work out where things are in this Windows build's taskbar,
 //                                      and in the DLL behind its right-click list
 //   TbfLoader.exe --refresh-look       work out where the taskbar's elements are, for the folders' marks and
@@ -38,6 +39,7 @@
 namespace {
 
 void Say(const wchar_t* text) {
+    tbf::Detail(L"loader: says \"%s\"", text);
     // A windows program, so that nothing flashes at sign-in; talk to the console if there is one.
     const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     if (!out || out == INVALID_HANDLE_VALUE) return;
@@ -205,7 +207,9 @@ int Load(bool patient) {
     tbf::inject::Result result = tbf::inject::Result::NoTaskbar;
     // At sign-in the taskbar may not be there yet.
     for (int i = 0; i < 60; ++i) {
-        result = tbf::inject::Load(dll);
+        DWORD error = 0;
+        result = tbf::inject::Load(dll, error);
+        if (error) tbf::Log(L"loader: TbfShell.dll could not be loaded, error %lu", error);
         if (result != tbf::inject::Result::NoTaskbar) break;
         Sleep(1000);
     }
@@ -341,6 +345,18 @@ int Close(const std::wstring& where) {
     return 1;
 }
 
+// The same as the switch in Settings (editor\Logbook.cs).
+int KeepLog(const std::wstring& data, bool on) {
+    const std::wstring mark = data + L"\\" + tbf::kDetailedMark;
+    tbf::state::Create(data);
+    if (on) tbf::Handle(CreateFileW(mark.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr));
+    else DeleteFileW(mark.c_str());
+    const bool is = GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES;
+    Say(is ? L"the detailed log is kept" : L"no detailed log is kept");
+    if (is) Say((data + L"\\" + tbf::kDetailedLog).c_str());
+    return is == on ? 0 : 1;
+}
+
 int Status() {
     tbf::inject::Taskbar taskbar;
     const bool loaded = tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process);
@@ -358,12 +374,15 @@ int wmain(int argc, wchar_t** argv) {
     AttachConsole(ATTACH_PARENT_PROCESS);
     const std::wstring command = argc > 1 ? argv[1] : L"";
     const std::wstring data = tbf::DefaultDataDirectory();
+    tbf::LogOpen(data);
+    tbf::Detail(L"loader: %s", command.empty() ? L"at sign-in, or without a command" : command.c_str());
     if (command.empty() || command == L"--load-patiently") return Load(true);
     if (command == L"--load") return Load(false);
     if (command == L"--unload") return Unload();
     if (command == L"--unload-for-setup") return UnloadForSetup(argc > 2 ? _wtoi(argv[2]) : 2);
     if (command == L"--reload") return Unload() == 0 ? Load(false) : 1;
     if (command == L"--status") return Status();
+    if (command == L"--log" && argc > 2) return KeepLog(data, wcscmp(argv[2], L"on") == 0);
     if (command == L"--close" && argc > 2) return Close(argv[2]);
     if (command == L"--repair") {
         tbf::state::Create(data);
@@ -395,6 +414,6 @@ int wmain(int argc, wchar_t** argv) {
         bool worthRetrying = false;
         return MakeJump(argv[2], argv[3], true, worthRetrying) ? 0 : 1;
     }
-    Say(L"usage: TbfLoader [--load | --unload | --reload | --status | --repair | --refresh-offsets]");
+    Say(L"usage: TbfLoader [--load | --unload | --reload | --status | --repair | --log on|off | --refresh-offsets]");
     return 2;
 }

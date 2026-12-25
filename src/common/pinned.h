@@ -12,9 +12,9 @@ namespace tbf::pinned {
 
 class List {
 public:
-    bool Open() {
-        return SUCCEEDED(CoCreateInstance(kClass, nullptr, CLSCTX_INPROC_SERVER, kInterface,
-                                          reinterpret_cast<void**>(list_.ReleaseAndGetAddressOf())));
+    HRESULT Open() {
+        return CoCreateInstance(kClass, nullptr, CLSCTX_INPROC_SERVER, kInterface,
+                                reinterpret_cast<void**>(list_.ReleaseAndGetAddressOf()));
     }
 
     // Windows keeps a block of memory per pin every time the list is gone through (measured on 22631):

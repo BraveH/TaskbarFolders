@@ -67,6 +67,11 @@ public partial class MainWindow
                 RustyDock.Sync(store, config);
                 UpdatePin();
                 if (await TaskbarSync.Confirm(config, awaited)) store.Save(config);
+                if (await TakeOver(awaited))
+                {
+                    syncAgain = true;
+                    continue;
+                }
                 UpdatePin();
                 var all = !looked;
                 looked = true;
@@ -86,6 +91,21 @@ public partial class MainWindow
         }
     }
 
+    bool tookOver;
+
+    // The DLL in Explorer may be that of another copy of this program, which only makes pins that open by that one. Then
+    // this copy's goes in its place, once. True if the pins are to be asked for again.
+    async Task<bool> TakeOver(List<Node> awaited)
+    {
+        var others = awaited.Where(folder => TaskbarSync.WhyNot(folder).What == TaskbarSync.Outcome.OtherProgram).ToList();
+        if (others.Count == 0 || tookOver || !File.Exists(LoaderPath)) return false;
+        tookOver = true;
+        var (code, _) = await Task.Run(() => Loader("--reload"));
+        if (code != 0) return false;
+        foreach (var folder in others) TaskbarSync.Forget(folder);
+        return true;
+    }
+
     // Folders whose pin did not come. Each is told of once, until it is asked for again: not at every change that
     // is made to something else afterwards.
     readonly HashSet<string> toldUnpinned = new();
@@ -95,11 +115,42 @@ public partial class MainWindow
         TaskbarSync.Unwanted(config, folders);  // removed while it was being waited for
         folders.RemoveAll(folder => !toldUnpinned.Add(folder.Id ?? ""));
         if (folders.FirstOrDefault(folder => folder == current) is not { } folder && (folder = folders.FirstOrDefault()) == null) return;
-        ShowToast(TaskbarSync.Running ? T("“{0}” could not be pinned to the taskbar.", folder.Name)
-            : T("Folders are not running in the taskbar, so nothing could be pinned."), "Try again", () =>
+        if (!TaskbarSync.Running)
         {
-            if (!folder.Off && config.Folders.Contains(folder)) SetShown(folder, true);
+            ShowToast("Folders are not running in the taskbar, so nothing could be pinned.", "Try again", () => PinAgain(folder));
+            return;
+        }
+        var (why, blocked) = WhyNotPinned(folder);
+        ShowToast(T("“{0}” could not be pinned to the taskbar.", folder.Name) + " " + why, T("What to do"), () =>
+        {
+            var help = new NotPinned(folder.Name, why, blocked ? new[] { AppContext.BaseDirectory, store.Directory } : null,
+                Pins.ShortcutOf(store, folder)) { Owner = this };
+            if (help.ShowDialog() == true) PinAgain(folder);
         });
+    }
+
+    void PinAgain(Node folder)
+    {
+        if (config.Folders.Contains(folder)) SetShown(folder, true);
+    }
+
+    // Why Windows has no pin of this folder, in words, and whether a program against viruses is a likely reason.
+    static (string Why, bool Blocked) WhyNotPinned(Node folder)
+    {
+        var (what, error) = TaskbarSync.WhyNot(folder);
+        if (Logbook.Programs.FirstOrDefault(name => !File.Exists(Path.Combine(AppContext.BaseDirectory, name))) is { } missing)
+            return (T("{0} is missing. An antivirus program may have taken it away.", missing), true);
+        if (TaskbarSync.Policy() is { } policy) return (T("A rule of this PC does not allow it ({0}).", policy), false);
+        return what switch
+        {
+            TaskbarSync.Outcome.NoConfiguration or TaskbarSync.Outcome.NoShortcut or TaskbarSync.Outcome.NoItem or TaskbarSync.Outcome.NotItsPin
+                => (T("Windows Explorer could not read the folder's files. An antivirus program may be holding them."), true),
+            TaskbarSync.Outcome.OtherProgram => (T("The taskbar is running another copy of Taskbar Folders."), false),
+            TaskbarSync.Outcome.Refused or TaskbarSync.Outcome.NoList => (T("Windows did not make the pin (error {0}).", $"0x{error:X8}"), true),
+            TaskbarSync.Outcome.NotThere => (T("Windows took it and then did not show it."), true),
+            TaskbarSync.Outcome.NoAnswer => (T("Windows Explorer did not answer."), false),
+            _ => (T("The reason is not known ({0}).", what), false),
+        };
     }
 
     // As the window goes: what is asked for now is still done after it has gone, and a copy without a window

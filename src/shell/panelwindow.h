@@ -2,6 +2,7 @@
 // drawing, going into folders and the messages; panelwork.cpp the rest.
 #pragma once
 #include "panel.h"
+#include "pins.h"
 
 #include <d2d1_1.h>
 #include <d3d11.h>
@@ -55,6 +56,9 @@ constexpr double kUnfoldSeconds = 0.18;
 constexpr UINT kFollowAfterMs = 400;     // after the opening animation, and not for a passing look
 constexpr double kFollowSeconds = 0.22;  // the callout's slide after the button
 constexpr size_t kMostPinsWaiting = 64;
+constexpr UINT_PTR kPinTimer = 16;      // a pin whose files something else had to itself: another try
+constexpr UINT kPinAgainMs = 300;
+constexpr int kMostPinTries = 10;       // the editor waits a second longer than all of them take
 constexpr UINT kUseMessage = WM_APP + 14;  // wParam: what a screen reader has pressed; lParam: on which page
 constexpr UINT kMenuMessage = WM_APP + 10;  // the list could not be had: the plain menu
 // The list sits right on the icon it belongs to, as on the taskbar, so the pointer has no way to
@@ -265,7 +269,9 @@ private:
     void Deactivated();
     LRESULT Answer(Query question, LPARAM extra);
     LRESULT TakePin(const COPYDATASTRUCT& data);  // the editor asking for a folder to be pinned
-    void PinWaiting();
+    void PinsWaiting();
+    void NotePin(const wchar_t* appId, pins::Result result);
+    LRESULT OutcomeOfPin(LPARAM folder) const;
     // The open windows of the folder's programs: found afresh, and marked under the icons.
     void LookForWindows();
     void FindTargets();
@@ -416,7 +422,17 @@ private:
     HWND standIn_ = nullptr;   // the window that has the folder's identity meanwhile (common\product.h)
     HWND helper_ = nullptr;    // the one to tell of what is open, if the Dock is there
     bool waitingToOpen_ = false;
-    std::vector<PinRequest> pinsWaiting_;  // asked for, not yet done
+    struct PinWait {
+        PinRequest request;
+        int tries;
+    };
+    struct PinAnswer {
+        LPARAM folder;  // NumberOf its identity
+        pins::Result result;
+    };
+    std::vector<PinWait> pinsWaiting_;  // asked for, not yet done
+    PinAnswer pinAnswers_[kMostPinsWaiting] = {};  // what came of those asked for last, one for each folder
+    size_t nextPinAnswer_ = 0;
     WORD pinsMade_ = 0, pinsNot_ = 0;
     unsigned long paints_ = 0;
     apps::Targets targets_;

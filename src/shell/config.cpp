@@ -128,7 +128,10 @@ std::shared_ptr<const Config> ConfigStore::Load(const std::wstring& dataDirector
     const std::wstring path = dataDirectory + L"\\config.json";
     const Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!file) return config_;
+    if (!file) {
+        if (const DWORD error = GetLastError(); error != ERROR_FILE_NOT_FOUND) Log(L"config: could not be opened, error %lu", error);
+        return config_;
+    }
     BY_HANDLE_FILE_INFORMATION information;
     if (!GetFileInformationByHandle(file.Get(), &information)) return config_;
     const auto written = static_cast<unsigned long long>(information.ftLastWriteTime.dwHighDateTime) << 32 |
@@ -141,8 +144,10 @@ std::shared_ptr<const Config> ConfigStore::Load(const std::wstring& dataDirector
     }
     std::vector<char> bytes(static_cast<size_t>(size));
     DWORD read = 0;
-    if (!ReadFile(file.Get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())
+    if (!ReadFile(file.Get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size()) {
+        Log(L"config: could not be read, error %lu", GetLastError());
         return config_;
+    }
     std::wstring error;
     std::shared_ptr<const Config> parsed = ParseConfig(bytes.data(), bytes.size(), &error);
     if (!parsed) {

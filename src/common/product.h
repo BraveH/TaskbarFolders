@@ -85,12 +85,33 @@ inline LPARAM NumberOf(const wchar_t* folder) {
 }
 
 // Put a folder's shortcut on the taskbar, in the place of its old pin if it names one (shell\pins.h):
-// WM_COPYDATA to the panel window with this id and a PinRequest. Answered at once, done just after.
+// WM_COPYDATA to the panel window with this id and a PinRequest. Answered at once, done just after: how it went is
+// asked for with kPinOutcome.
 constexpr ULONG_PTR kPinRequest = 0x54424602;
 struct PinRequest {
     wchar_t appId[96];
     wchar_t shortcut[MAX_PATH];
     wchar_t replaces[MAX_PATH];  // the pinned shortcut this takes the place of; empty for a new pin
+};
+
+// SendMessage(window, kPinOutcome, 0, NumberOf(identity)): what came of the last pin asked for that folder, with a
+// PinOutcome in the upper half of the answer and Windows' own error, if it gave one, in the lower. The editor
+// (TaskbarSync.cs) has the same list and says it in words.
+constexpr UINT kPinOutcome = WM_APP + 20;
+enum class PinOutcome : DWORD {
+    Unknown,          // nothing was asked for that folder; also what a panel from before this question answers
+    Waiting,          // not done yet, or being tried again
+    Done,             // Windows has said that it is on the taskbar
+    NoConfiguration,  // config.json could not be read
+    NoFolder,         // it is not in there
+    NoShortcut,       // the shortcut to pin could not be read
+    OtherIdentity,    // it is not that folder's
+    OtherProgram,     // it does not start the TbfOpen.exe beside the DLL
+    OtherArguments,
+    NotItsPin,        // what it was to replace could not be read, or is not a pin of that folder
+    NoList,           // Windows' list of pins could not be had
+    NoItem,           // Windows does not find the shortcut
+    Refused,          // Windows did not make the pin
 };
 
 // Where the folders' buttons are on the taskbars (open\spots.h): WM_COPYDATA to the panel window with this

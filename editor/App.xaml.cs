@@ -43,6 +43,8 @@ public partial class App : Application
         }
 
         var store = new Store(Value("--data"));
+        Logbook.Use(store);
+        Logbook.Write($"started: {Updates.Current} {string.Join(' ', e.Args)}");
         if (arguments.Contains("--check-updates"))
         {
             var result = Task.Run(() => Updates.Check(store.Directory)).GetAwaiter().GetResult();
@@ -80,6 +82,7 @@ public partial class App : Application
             try { Shutdown(arguments.Contains("--unpin-all") ? UnpinAll(store) : await SyncTaskbar(store)); }
             catch (Exception error)
             {
+                Logbook.Write($"failed: {error}");
                 Console.Error.WriteLine(error);
                 Shutdown(1);
             }
@@ -90,6 +93,7 @@ public partial class App : Application
         Words.Use(Value("--language") ?? store.Language());
         DispatcherUnhandledException += (_, error) =>
         {
+            Logbook.Write($"error: {error.Exception}");
             MessageBox.Show(error.Exception.Message, "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Error);
             error.Handled = true;
             if (MainWindow is not { IsLoaded: true }) Shutdown(1);  // no window will come: not left running without
@@ -122,6 +126,7 @@ public partial class App : Application
         try { config = store.Load(); }
         catch (Exception error)
         {
+            Logbook.Write($"the folders could not be read: {error}");
             MessageBox.Show(T("{0} could not be read, nor could a copy of it, and it will not be overwritten.\n\n{1}", store.ConfigPath, error.Message),
                 "Taskbar Folders", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);

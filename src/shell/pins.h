@@ -2,11 +2,22 @@
 // asked for by any other program waits until the user answers a prompt. So only ever a pin of one of
 // the user's own folders is made: whoever can send our window a message gets no more than that.
 #pragma once
+#include <windows.h>
+
 #include <string>
+
+#include "../common/product.h"
 
 namespace tbf::pins {
 
-enum class Result { Done, Refused, Failed };
+struct Result {
+    PinOutcome outcome;
+    HRESULT error;  // Windows' own, if there was one
+
+    // Whether it may well go right a moment later. A program that looks through every file as it is written, as those
+    // against viruses do, has the ones the editor has just written to itself for a while.
+    bool Passing() const;
+};
 
 // Puts `shortcut` on the taskbar: in the place of the pinned shortcut `replaces`, or at the end if that
 // is empty. Refused unless the identity is one of a folder in the configuration, the shortcut carries

@@ -190,7 +190,7 @@ std::vector<HWND> WindowsOfProgram(Program& program) {
 int Pinned(const std::wstring& appId) {
     pinned::List list;
     bool found = false;
-    if (!list.Open() || !list.Each([&](PCIDLIST_ABSOLUTE, const std::wstring& identity) {
+    if (FAILED(list.Open()) || !list.Each([&](PCIDLIST_ABSOLUTE, const std::wstring& identity) {
             found = _wcsicmp(identity.c_str(), appId.c_str()) == 0;
             return found;
         }))

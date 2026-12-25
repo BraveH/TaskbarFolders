@@ -12,6 +12,16 @@ namespace TbfSettings;
 
 public static class TaskbarSync
 {
+    // What came of a pin that was asked for: src\common\product.h has the same list, and says what each means. The two at
+    // the end are found out here.
+    public enum Outcome
+    {
+        Unknown, Waiting, Done, NoConfiguration, NoFolder, NoShortcut, OtherIdentity, OtherProgram, OtherArguments, NotItsPin,
+        NoList, NoItem, Refused,
+        NoAnswer = 100,  // Explorer did not take the request
+        NotThere,        // it said that it was done, and there is no pin
+    }
+
     // Whether folders are running in the taskbar, so that a pin can be asked for.
     public static bool Running => Panel() != IntPtr.Zero;
 
@@ -83,8 +93,13 @@ public static class TaskbarSync
             // asked for again while nothing about it differs: a pin that will not change stays.
             var wanted = $"{identity}|{old}";
             if (asked.TryGetValue(key, out var last) && last == wanted) continue;
-            if (!Ask(identity, present ? Pins.Source(store, shortcut, old) : shortcut, old))
+            failures.Remove(key);
+            var taken = Ask(identity, present ? Pins.Source(store, shortcut, old) : shortcut, old);
+            Logbook.Write($"pins: asked Explorer for {identity} with {shortcut}{(old.Length > 0 ? $" in the place of {old}" : "")}: " +
+                          (taken ? "taken" : Running ? "NOT taken" : "folders are not running"));
+            if (!taken)
             {
+                failures[key] = (Outcome.NoAnswer, 0);
                 if (!present) unasked.Add(folder);
                 continue;
             }
@@ -110,8 +125,26 @@ public static class TaskbarSync
     // What was asked for this folder counts no more: its pin may be asked for again, as often as at first.
     public static void Forget(Node folder)
     {
+        failures.Remove(folder.Id ?? "");
         asked.Remove(folder.Id ?? "");
         unsettled.Remove(folder.Id ?? "");
+    }
+
+    // By folder, why its pin did not come, with Windows' own error if there was one.
+    static readonly Dictionary<string, (Outcome What, int Error)> failures = new(StringComparer.OrdinalIgnoreCase);
+    public static (Outcome What, int Error) WhyNot(Node folder) => failures.GetValueOrDefault(folder.Id ?? "");
+
+    // Whether Explorer has said that it cannot be done, and why. It tries for three seconds itself where a moment's wait
+    // may help, so asking again would come to the same.
+    static bool HasFailed(Node folder)
+    {
+        var key = folder.Id ?? "";
+        if (failures.ContainsKey(key)) return true;
+        var (what, error) = Told(Config.AppIdPrefix + key);
+        if (what is Outcome.Unknown or Outcome.Waiting or Outcome.Done) return false;
+        failures[key] = (what, error);
+        Logbook.Write($"pins: Explorer says {what}, 0x{error:X8}, for {key}");
+        return true;
     }
 
     // Waits a few seconds for the new pins to appear, and notes those that did; they are taken out of
@@ -132,7 +165,9 @@ public static class TaskbarSync
                 folder.Pinned = true;
                 awaited.Remove(folder);
                 any = true;
+                Logbook.Write($"pins: {folder.Id} is on the taskbar");
             }
+            if (awaited.Count(HasFailed) == awaited.Count) break;
         }
         return any;
     }
@@ -155,6 +190,7 @@ public static class TaskbarSync
     // True if there is something to ask for again.
     public static async Task<bool> Settle(Config config, bool all)
     {
+        foreach (var key in unsettled.Keys.Where(failures.ContainsKey).ToList()) unsettled.Remove(key);  // that is how it is
         var lately = unsettled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (lately.Count == 0 && !all) return false;
         if (lately.Count > 0)
@@ -182,8 +218,13 @@ public static class TaskbarSync
                 folder.Pinned = null;  // it is not the user who took it off
                 asked.Remove(key);
                 again = true;
+                Logbook.Write($"pins: {key} is not on the taskbar after {pin.Times} of {MostTimes} tries");
             }
-            else unsettled.Remove(key);
+            else
+            {
+                unsettled.Remove(key);
+                if (lost.Any(folder => key.Equals(folder.Id, StringComparison.OrdinalIgnoreCase))) failures[key] = (Outcome.NotThere, 0);
+            }
         }
         return again;
     }
@@ -258,10 +299,64 @@ public static class TaskbarSync
         finally { Marshal.FreeCoTaskMem(memory); }
     }
 
+    // What it has said since of the last pin asked for that folder. Tests answer themselves.
+    internal static Func<string, (Outcome What, int Error)> Told { get; set; } = AskOutcome;
+
+    static (Outcome What, int Error) AskOutcome(string appId)
+    {
+        const int PinOutcome = 0x8000 + 20;
+        var window = Panel();
+        return window != IntPtr.Zero && SendMessageTimeout(window, PinOutcome, IntPtr.Zero, NumberOf(appId), 2, 1000, out var answer) != IntPtr.Zero
+            ? ((Outcome)(int)((ulong)answer.ToInt64() >> 32), (int)answer.ToInt64())
+            : default;
+    }
+
+    // As in src\common\product.h.
+    internal static IntPtr NumberOf(string appId)
+    {
+        var id = appId.StartsWith(Config.AppIdPrefix, StringComparison.OrdinalIgnoreCase) ? appId[Config.AppIdPrefix.Length..].Split('.')[0] : appId;
+        var number = 14695981039346656037ul;
+        foreach (var letter in id) number = unchecked((number ^ (char.IsAsciiLetterUpper(letter) ? (char)(letter + 32) : letter)) * 1099511628211ul);
+        return unchecked((IntPtr)(long)(number == 0 ? 1 : number));
+    }
+
+    // A rule of this computer against pins, by the name Windows has for it, or null.
+    public static string? Policy()
+    {
+        foreach (var root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+            foreach (var place in new[] { @"Software\Policies\Microsoft\Windows\Explorer", @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" })
+            {
+                using var key = root.OpenSubKey(place);
+                foreach (var name in new[] { "NoPinningToTaskbar", "TaskbarNoPinnedList" })
+                    if (key?.GetValue(name) is int and not 0) return name;
+            }
+        return null;
+    }
+
+    // The process with the taskbar, only if it is Windows' own explorer.exe: as src\common\inject.h finds it. Any program
+    // can make a window of the taskbar's class, and some that stand in for the taskbar do.
+    static uint Explorer()
+    {
+        var own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        for (var tray = IntPtr.Zero; (tray = FindWindowEx(IntPtr.Zero, tray, "Shell_TrayWnd", null)) != IntPtr.Zero;)
+        {
+            GetWindowThreadProcessId(tray, out var process);
+            var handle = OpenProcess(0x1000 /* query limited information */, false, process);
+            if (handle == IntPtr.Zero) continue;
+            var image = new System.Text.StringBuilder(260);
+            var length = image.Capacity;
+            var known = QueryFullProcessImageName(handle, 0, image, ref length);
+            CloseHandle(handle);
+            if (known && own.Equals(image.ToString(), StringComparison.OrdinalIgnoreCase)) return process;
+        }
+        return 0;
+    }
+
     // The panel's window in the Explorer that has the taskbar (tests have windows of that class too).
     static IntPtr Panel()
     {
-        GetWindowThreadProcessId(FindWindow("Shell_TrayWnd", null), out var explorer);
+        var explorer = Explorer();
+        if (explorer == 0) return IntPtr.Zero;
         var window = IntPtr.Zero;
         while ((window = FindWindowEx(IntPtr.Zero, window, "TaskbarFolders.Panel", "TaskbarFolders panel")) != IntPtr.Zero)
         {
@@ -271,11 +366,17 @@ public static class TaskbarSync
         return IntPtr.Zero;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string type, string? title);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
+    static extern bool QueryFullProcessImageName(IntPtr process, uint flags, System.Text.StringBuilder image, ref int length);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string? title);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, ref CopyData data, uint flags,
+        uint wait, out IntPtr answer);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags,
         uint wait, out IntPtr answer);
 }

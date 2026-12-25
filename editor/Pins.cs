@@ -35,7 +35,7 @@ public static class Pins
         Config.AppIdPrefix + folder.Id + "." + Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes(folder.Name + "\n" + Path.GetFileName(icon) + (Installed ? "" : "\n" + StubPath))))[..8].ToLowerInvariant();
 
-    static bool Installed => StubPath.StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    public static bool Installed => StubPath.StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Programs", "TaskbarFolders") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     // Whether a pin of this identity is this folder's: the one it goes by in the configuration, or one
@@ -178,6 +178,10 @@ public static class Pins
                 File.Delete(old);
         return (shortcut, identity);
     }
+
+    // Where that is, in the Start menu.
+    public static string? ShortcutOf(Store store, Node folder) => Directory.Exists(Programs(store))
+        ? Directory.GetFiles(Programs(store), "*.lnk").FirstOrDefault(file => IsFor(file, folder)) : null;
 
     // The folder's shortcut as Write has left it, for the Dock of RustyFiles.
     public static RustyDock.Entry? Made(Store store, Node folder)

@@ -139,7 +139,7 @@ const std::vector<std::wstring>& OnTaskbar() {
     read = now;
     identities.clear();
     pinned::List taskbar;
-    if (taskbar.Open())
+    if (SUCCEEDED(taskbar.Open()))
         taskbar.Each([](PCIDLIST_ABSOLUTE, const std::wstring& identity) {
             identities.push_back(identity);
             return false;

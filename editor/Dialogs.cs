@@ -66,6 +66,49 @@ public sealed class Notice : Dialog
     protected override bool Accept() => true;
 }
 
+// A folder that could not be pinned: why, and what can be done about it. Accepted means that it is to be tried again.
+public sealed class NotPinned : Dialog
+{
+    // `allow`: the directories that a program against viruses would have to let be. `shortcut`: the file to pin by hand.
+    public NotPinned(string folder, string why, string[]? allow, string? shortcut)
+        : base(T("“{0}” could not be pinned", folder), 520, 0, "Try again")
+    {
+        var lines = new StackPanel();
+        Body.Children.Add(lines);
+        lines.Children.Add(Words(why));
+        void Heading(string text)
+        {
+            var words = Words(text, null, new Thickness(0, 16, 0, 4));
+            words.FontWeight = FontWeights.SemiBold;
+            lines.Children.Add(words);
+        }
+        if (allow != null)
+        {
+            Heading(T("If you use an antivirus program"));
+            lines.Children.Add(Words("Allow these two folders in it, then try again. The first has the app, the second your folders and their shortcuts."));
+            var places = new TextBox
+            {
+                Text = string.Join("\n", allow.Select(place => place.TrimEnd('\\'))), IsReadOnly = true, AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), FlowDirection = FlowDirection.LeftToRight,
+            };
+            System.Windows.Automation.AutomationProperties.SetName(places, T("The folders to allow"));
+            lines.Children.Add(places);
+        }
+        if (shortcut != null)
+        {
+            Heading(T("Pin it yourself"));
+            lines.Children.Add(Words("Show its shortcut, right-click it and choose “Pin to taskbar”, which may be under “Show more options”. It then works like any other folder here."));
+            var show = new Button { Content = T("Show the shortcut"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+            show.Click += (_, _) => ShellInterop.ShowInExplorer(shortcut);
+            lines.Children.Add(show);
+        }
+        Heading(T("If it still does not work"));
+        lines.Children.Add(Words("Switch on the detailed log under Settings › Help with a problem, try once more, and send the file with your report."));
+    }
+
+    protected override bool Accept() => true;
+}
+
 public sealed class Prompt : Dialog
 {
     readonly TextBox box = new();

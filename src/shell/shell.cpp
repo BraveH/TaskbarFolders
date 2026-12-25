@@ -219,6 +219,9 @@ void Start() {
     }
     CloseHandle(watcher);
     tbf::Log(L"shell: loaded, watching for folder pins");
+    const auto taskbar = reinterpret_cast<const IMAGE_NT_HEADERS64*>(g_taskbar + reinterpret_cast<const IMAGE_DOS_HEADER*>(g_taskbar)->e_lfanew);
+    tbf::Detail(L"shell: from %s, for Taskbar.dll %08lX %lX", options.moduleDirectory.c_str(), taskbar->FileHeader.TimeDateStamp,
+                taskbar->OptionalHeader.SizeOfImage);
 }
 
 }  // namespace

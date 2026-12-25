@@ -11,7 +11,7 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\editor\Model.cs;..\..\editor\RustyDock.cs;..\..\editor\Files.cs;..\..\editor\Library.cs;..\..\editor\FolderArt.cs;..\..\editor\ShellInterop.cs;..\..\editor\Incoming.cs;..\..\editor\OnlyOne.cs;..\..\editor\Place.cs;..\..\editor\Pins.cs;..\..\editor\TaskbarSync.cs;..\..\editor\Plurals.cs;..\..\editor\Words.cs"
+    <Compile Include="..\..\editor\Model.cs;..\..\editor\RustyDock.cs;..\..\editor\Files.cs;..\..\editor\Library.cs;..\..\editor\Logbook.cs;..\..\editor\Updates.cs;..\..\editor\Signature.cs;..\..\editor\FolderArt.cs;..\..\editor\ShellInterop.cs;..\..\editor\Incoming.cs;..\..\editor\OnlyOne.cs;..\..\editor\Place.cs;..\..\editor\Pins.cs;..\..\editor\TaskbarSync.cs;..\..\editor\Plurals.cs;..\..\editor\Words.cs"
              Link="editor\%(Filename)%(Extension)" />
     <!-- Arabic, and a few made for the tests. tools\Test-Languages.ps1 looks into the others. -->
     <EmbeddedResource Include="..\..\languages\ar.json;..\languages\*.json" LogicalName="languages.%(Filename).json" />
