@@ -22,5 +22,12 @@ public static class Files
         file.Flush(flushToDisk: true);
     }
 
+    // Null if it is not there, or cannot be read just now.
+    public static byte[]? Read(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllBytes(path) : null; }
+        catch (Exception e) when (IsTrouble(e)) { return null; }
+    }
+
     public static bool IsTrouble(Exception e) => e is IOException or UnauthorizedAccessException;
 }

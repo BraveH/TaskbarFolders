@@ -123,6 +123,7 @@ public static class Library
             var picture = new BitmapImage();
             picture.BeginInit();
             picture.CacheOption = BitmapCacheOption.OnLoad;
+            picture.CreateOptions = BitmapCreateOptions.IgnoreImageCache;  // it goes by the name: the file may be another by now
             picture.UriSource = new Uri(path);
             picture.EndInit();
             picture.Freeze();

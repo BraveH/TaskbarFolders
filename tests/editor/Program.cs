@@ -490,6 +490,45 @@ static class Program
         Directory.Delete(directory, true);
     }
 
+    // Windows does not hand out the icon of a directory the same to the last bit each time.
+    static void PicturesThatLookTheSame()
+    {
+        var directory = Fresh();
+        Pins.Pinned = Path.Combine(directory, "taskbar");
+        Directory.CreateDirectory(Pins.Pinned);
+        var store = new Store(Path.Combine(directory, "data"));
+        var config = With("Apps");
+        var apps = config.Folders[0];
+        apps.IconStyle = FolderArt.Own;
+        (string Icon, string Identity, string Picture) Shown(int shade, int off, int size = 128)
+        {
+            var pixels = new byte[size * size * 4];
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                pixels[i] = pixels[i + 1] = pixels[i + 2] = (byte)(shade + (i / 4 % 97 == 0 ? off : 0));
+                pixels[i + 3] = 255;
+            }
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(
+                size, size, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixels, size * 4)));
+            var file = Path.Combine(directory, "picture.png");
+            using (var stream = File.Create(file)) encoder.Save(stream);
+            Check(FolderArt.Choose(store, apps, file), "a picture is taken in");
+            FolderArt.Keep(store, apps);
+            var (shortcut, identity) = Pins.Write(store, apps);
+            return (ShellInterop.ReadShortcut(shortcut)!.IconPath, identity, apps.Icon!);
+        }
+        var first = Shown(100, 0);
+        Check(Shown(100, 3) == first, "a picture nobody could tell from the one before leaves the pin as it is");
+        Check(Shown(100, 0) == first, "nor does it when it is back");
+        var other = Shown(100, 60);
+        Check(other.Icon != first.Icon && other.Identity != first.Identity && other.Picture != first.Picture, "one that can be told is another");
+        var darker = Shown(80, 60);
+        Check(darker.Icon != other.Icon && darker.Identity != other.Identity, "and so is a darker one");
+        Check(Directory.GetFiles(Path.Combine(store.Directory, "pins"), "*.ico").Length == 1, "with one file at a time");
+        Directory.Delete(directory, true);
+    }
+
     // Windows 11 since version 24H2: a new pin is made after the user has been asked, and not by Explorer.
     static void PinsWindowsAsksAbout()
     {
@@ -668,6 +707,7 @@ static class Program
         OnTheDock();
         TaskbarSync.PinsNeedAnswer = false;  // whatever this runs on: one test is about where they do
         PinsThatDoNotCome();
+        PicturesThatLookTheSame();
         PinsWithAReason();
         PinsWindowsAsksAbout();
         TheLog();

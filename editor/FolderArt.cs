@@ -38,7 +38,7 @@ public static class FolderArt
         foreach (var child in folder.Items!)
             if (child.IsFolder) Keep(store, child);
         var picture = Draw(store, folder, PanelSize);
-        folder.Icon = Save(store, picture, "folder-");
+        folder.Icon = Save(store, picture, "folder-", folder.Icon);
         folder.Image = picture;
     }
 
@@ -51,7 +51,8 @@ public static class FolderArt
         return true;
     }
 
-    static string Save(Store store, BitmapSource picture, string prefix)
+    // `now`: the file it has. That stays where the new picture looks the same.
+    static string Save(Store store, BitmapSource picture, string prefix, string? now = null)
     {
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(picture));
@@ -60,8 +61,35 @@ public static class FolderArt
         var bytes = memory.ToArray();
         var name = prefix + Convert.ToHexString(SHA256.HashData(bytes))[..16] + ".png";
         var path = Path.Combine(store.IconDirectory, name);
+        if (now != null && now != name && now.StartsWith(prefix) &&
+            Files.Read(Path.Combine(store.IconDirectory, now)) is { } before && LookAlike(before, bytes))
+            return now;
         if (!File.Exists(path)) Files.Write(path, bytes);
         return name;
+    }
+
+    // Whether nobody could tell these two PNG files apart. Windows does not hand out the icon of a directory the same to the
+    // last bit each time, and a pin is not to be made anew for that.
+    public static bool LookAlike(byte[] one, byte[] other)
+    {
+        static byte[] Pixels(byte[] png, out int wide)
+        {
+            var picture = new FormatConvertedBitmap(BitmapFrame.Create(new MemoryStream(png), BitmapCreateOptions.None, BitmapCacheOption.OnLoad),
+                PixelFormats.Pbgra32, null, 0);
+            wide = picture.PixelWidth;
+            var pixels = new byte[wide * 4 * picture.PixelHeight];
+            picture.CopyPixels(pixels, wide * 4, 0);
+            return pixels;
+        }
+        try
+        {
+            byte[] a = Pixels(one, out var wide), b = Pixels(other, out var wideToo);
+            if (wide != wideToo || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (Math.Abs(a[i] - b[i]) > 6) return false;
+            return true;
+        }
+        catch (Exception e) when (e is NotSupportedException or FileFormatException or IOException or ArgumentException) { return false; }  // no picture
     }
 
     static BitmapSource Paint(int size, Action<DrawingContext> paint)

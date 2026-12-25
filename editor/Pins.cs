@@ -121,6 +121,24 @@ public static class Pins
         return file.ToArray();
     }
 
+    // Whether two .ico files made above look the same in every size.
+    static bool LookAlike(byte[] one, byte[] other)
+    {
+        static List<byte[]> Images(byte[] file)
+        {
+            var images = new List<byte[]>();
+            for (int i = 0, at = 6; i < BitConverter.ToUInt16(file, 4); i++, at += 16)
+                images.Add(file.AsSpan(BitConverter.ToInt32(file, at + 12), BitConverter.ToInt32(file, at + 8)).ToArray());
+            return images;
+        }
+        try
+        {
+            List<byte[]> a = Images(one), b = Images(other);
+            return a.Count > 0 && a.Count == b.Count && a.Zip(b).All(pair => FolderArt.LookAlike(pair.First, pair.Second));
+        }
+        catch (ArgumentException) { return false; }  // cut short
+    }
+
     // The folder's .ico files: one, but for those of earlier pictures not yet cleared away.
     static string[] Icons(Store store, Node folder)
     {
@@ -167,11 +185,16 @@ public static class Pins
         var bytes = IconFile(store, folder);
         var icon = Path.Combine(store.Directory, "pins",
             folder.Id + "-" + Convert.ToHexString(SHA256.HashData(bytes))[..12] + ".ico");
+        var shortcut = ShortcutPath(store, folder);
+        var there = File.Exists(shortcut) ? ShellInterop.ReadShortcut(shortcut) : null;
+        // The picture it has stays if the new one looks the same: another file is another identity, and that another pin.
+        if (there != null && !there.IconPath.Equals(icon, StringComparison.OrdinalIgnoreCase) &&
+            Icons(store, folder).Contains(there.IconPath, StringComparer.OrdinalIgnoreCase) &&
+            Files.Read(there.IconPath) is { } before && LookAlike(before, bytes))
+            icon = there.IconPath;
         if (!File.Exists(icon)) Files.Write(icon, bytes);
         var identity = Identity(folder, icon);
-        var shortcut = ShortcutPath(store, folder);
         // One that is as it should be is left alone: the taskbar may be reading it at this moment.
-        var there = File.Exists(shortcut) ? ShellInterop.ReadShortcut(shortcut) : null;
         if (there == null || !there.Target.Equals(StubPath, StringComparison.OrdinalIgnoreCase) || there.Arguments != "--appid " + identity ||
             !there.IconPath.Equals(icon, StringComparison.OrdinalIgnoreCase) || there.Description != folder.Name)
             ShellInterop.WriteShortcut(shortcut, StubPath, "--appid " + identity, icon, identity, folder.Name);
