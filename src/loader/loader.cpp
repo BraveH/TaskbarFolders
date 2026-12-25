@@ -39,7 +39,7 @@
 
 namespace {
 
-// What the settings window looks for in what is said (editor\\MainWindow.xaml.cs).
+// Only where it was not installed: the installer asks, and allows it.
 constexpr wchar_t kNotAllowed[] = L"its symbols are needed, and downloading them is not allowed";
 
 void Say(const wchar_t* text) {
@@ -131,11 +131,17 @@ bool Attempt(bool patient, const Try& once) {
 // After a Windows update has changed Taskbar.dll, if the user lets us fetch its symbols.
 bool RefreshOffsets(const std::wstring& data, bool patient) {
     if (!tbf::inject::RightProcessor()) return true;
+    const auto unneeded = [] {
+        tbf::inject::Taskbar taskbar;
+        return tbf::inject::FindTaskbar(taskbar) && tbf::inject::OthersTaskbar(taskbar) &&
+               (tbf::Detail(L"loader: another program draws the taskbar, Taskbar.dll is not needed"), true);
+    };
+    if (unneeded()) return true;
     if (tbf::HaveOffsets(data)) return tbf::Detail(L"loader: the places in this Taskbar.dll are known"), true;
     if (!tbf::SymbolDownloadAllowed()) return Say(kNotAllowed), true;
     tbf::state::Create(data);
     tbf::LogOpen(data);
-    return Attempt(patient, [&](bool& worth) { return MakeOffsets(tbf::TaskbarDllPath(), data, true, worth); });
+    return Attempt(patient, [&](bool& worth) { return unneeded() || MakeOffsets(tbf::TaskbarDllPath(), data, true, worth); });
 }
 
 // The same for the DLL behind the right-click list, which updates replace on their own. Without it
@@ -282,7 +288,9 @@ int Load(bool patient) {
     if (result != tbf::inject::Result::WrongProcessor && !HaveJump(data) && tbf::SymbolDownloadAllowed())
         Later(L"--refresh-jump");
     const bool loaded = result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded;
-    if (loaded && !HaveRoute(data) && tbf::SymbolDownloadAllowed()) Later(L"--refresh-look");
+    if (tbf::inject::Taskbar taskbar; loaded && !HaveRoute(data) && tbf::SymbolDownloadAllowed() && tbf::inject::FindTaskbar(taskbar) &&
+                                      !tbf::inject::OthersTaskbar(taskbar))
+        Later(L"--refresh-look");
     if (loaded && tbf::helper::Wanted()) Later(tbf::run::kDock);
     return loaded ? 0 : 1;
 }

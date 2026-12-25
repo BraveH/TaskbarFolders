@@ -28,8 +28,8 @@ $files = foreach ($dll in @{ Name = 'taskbar.dll'; Make = '--make-offsets'; Kind
     foreach ($entry in $index.GetEnumerator()) {
         $info = $entry.Value.fileInfo
         # 34404: x64. Windows 11's versions are called 11-24H2 and so on there; without the two numbers the server has no name for it.
-        if ($info.machineType -ne 34404 -or -not $info.timestamp -or -not $info.virtualSize) { continue }
         if (-not ($entry.Value.windowsVersions.Keys | Where-Object { $_ -like '11-*' })) { continue }
+        if ($info.machineType -ne 34404 -or -not $info.timestamp -or -not $info.virtualSize) { Write-Host "  $($dll.Name) $($entry.Key.Substring(0, 12)): the list does not say enough about it to fetch it"; continue }
         $stamp = '{0:X}' -f [uint32]$info.timestamp; $size = '{0:X}' -f [uint32]$info.virtualSize
         if (-not $All -and $known.ContainsKey("$($dll.Kinds[0]) $stamp $size")) { continue }
         [pscustomobject]@{

@@ -567,11 +567,11 @@ static class Program
         Check(Keep("a.1", "B.1") == "", "once");
         Check(Keep("a.2", "a.1", "b.1") == "+a.2 Edit folder…", "one that is being replaced keeps it until then");
         refuse = true;
-        Check(Keep("a.2", "b.1") == "", "what cannot be taken away now");
+        Check(Keep("a.2", "b.1") == "" && !PinMenus.Keep(store, ["a.2", "b.1"]), "what cannot be taken away now");
         refuse = false;
         Check(Keep("a.2", "b.1") == "-a.1", "is the next time");
         Check(Keep() == "-a.2, -b.1", "none is left when the folders go");
-        Check(Keep() == "", "and nothing is left to do then");
+        Check(Keep() == "" && PinMenus.Keep(store, []), "and nothing is left to do then");
         Check(Keep("a.2") == "+a.2 Edit folder…", "one that comes back gets it again");
         Directory.Delete(directory, true);
     }

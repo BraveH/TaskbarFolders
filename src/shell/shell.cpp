@@ -2,6 +2,9 @@
 // documented SetWindowsHookEx API, it replaces one entry in one of Taskbar.dll's virtual tables,
 // CTaskBand::Launch, and keeps folder pins from launching anything. Everything else passes through.
 //
+// Where another program draws the taskbar (StartAllBack does, with a taskbar of its own inside explorer), Windows' is not
+// there and nothing is hooked: a pin starts TbfOpen.exe, as Windows would have it, and that asks the panel for the folder.
+//
 // It stays until explorer exits, or until the unload event asks it to leave.
 #include <windows.h>
 #include <strsafe.h>
@@ -22,7 +25,7 @@ HMODULE g_self;     // for the panel
 HMODULE g_selfRef;  // extra reference that keeps the DLL mapped while the hook is live
 LONG g_started;     // set once per load of this module
 LONG g_inFlight;    // hook bodies currently executing
-BYTE* g_taskbar;    // Taskbar.dll base address
+BYTE* g_taskbar;    // Taskbar.dll base address, or null: the taskbar here is another program's, and there is no hook
 tbf::TaskbarOffsets g_offsets;  // for that Taskbar.dll
 HANDLE g_loaded;    // the mutex that says we are in
 HANDLE g_unload;    // the event that asks us to leave
@@ -104,8 +107,6 @@ bool XfgEnforced() {
 
 // Fails closed: anything unexpected and the taskbar stays as Windows made it.
 bool InstallHook() {
-    g_taskbar = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Taskbar.dll"));
-    if (!g_taskbar) return tbf::Log(L"shell: refused, Taskbar.dll is not loaded here"), false;
     if (!FindOffsets())
         return tbf::Log(L"shell: refused, there are no offsets for this Taskbar.dll (Windows updated?)"), false;
     if (XfgEnforced()) return tbf::Log(L"shell: refused, extended flow guard is enforced"), false;
@@ -123,6 +124,7 @@ bool InstallHook() {
 
 // False if the slot no longer holds our function: something hooked it since, and still calls ours.
 bool RemoveHook() {
+    if (!g_taskbar) return true;
     return SwapSlot(LaunchSlot(), reinterpret_cast<void*>(&LaunchHook), reinterpret_cast<void*>(g_origLaunch));
 }
 
@@ -149,6 +151,15 @@ DWORD WINAPI Watch(void*) {
     g_unload = g_loaded = nullptr;
     tbf::Log(L"shell: unloaded, the taskbar is as it was");
     FreeLibraryAndExitThread(g_selfRef, 0);
+}
+
+HWND OwnTaskbar() {
+    for (HWND bar = nullptr; (bar = FindWindowExW(nullptr, bar, L"Shell_TrayWnd", nullptr)) != nullptr;) {
+        DWORD process = 0;
+        GetWindowThreadProcessId(bar, &process);
+        if (process == GetCurrentProcessId()) return bar;
+    }
+    return nullptr;
 }
 
 void Start() {
@@ -179,6 +190,10 @@ void Start() {
     if (failed >= tbf::state::kMostFailedLoads)
         return refuse(L"doing nothing: explorer ended soon after the last loads (TbfLoader --repair resets)");
 
+    const HWND buttons = tbf::ButtonsOf(OwnTaskbar());
+    g_taskbar = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Taskbar.dll"));
+    if (!g_taskbar && !buttons) return refuse(L"refused, the taskbar is only just being made");  // the loader waits for it
+
     StringCchPrintfW(name, ARRAYSIZE(name), L"%s%lu", tbf::kUnloadEvent, GetCurrentProcessId());
     g_unload = CreateEventW(nullptr, TRUE, FALSE, name);
     // One that was there already is someone else's, who could then take us out whenever they liked.
@@ -193,7 +208,7 @@ void Start() {
     tbf::panel::Options options;
     options.dataDirectory = data;
     options.moduleDirectory = tbf::ModuleDirectory(g_self);
-    options.markPins = true;
+    options.markPins = options.ownTaskbar = g_taskbar != nullptr;
     if (!tbf::panel::Start(g_self, options)) {
         tbf::state::SetFailedLoads(data, failed);
         CloseHandle(g_unload);  // else every later load would find its name taken
@@ -207,7 +222,7 @@ void Start() {
         g_unload = nullptr;
         refuse(why);
     };
-    if (!InstallHook()) return back(L"the hook was not installed");
+    if (g_taskbar && !InstallHook()) return back(L"the hook was not installed");
     // From here the DLL must stay mapped until the watcher has restored the slot.
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&g_started),
                             &g_selfRef)) {
@@ -222,6 +237,10 @@ void Start() {
         return;
     }
     CloseHandle(watcher);
+    if (!g_taskbar) {
+        tbf::Log(L"shell: loaded; another program draws the taskbar, so folders open by way of TbfOpen.exe");
+        return;
+    }
     tbf::Log(L"shell: loaded, watching for folder pins");
     const auto taskbar = reinterpret_cast<const IMAGE_NT_HEADERS64*>(g_taskbar + reinterpret_cast<const IMAGE_DOS_HEADER*>(g_taskbar)->e_lfanew);
     tbf::Detail(L"shell: from %s, for Taskbar.dll %08lX %lX", options.moduleDirectory.c_str(), taskbar->FileHeader.TimeDateStamp,

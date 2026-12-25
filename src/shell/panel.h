@@ -16,6 +16,7 @@ struct Options {
     bool takeFocus = true;         // the tests pass false: no focus taken, no owner set
     bool dryLaunch = false;        // log instead of starting anything; build menus without showing them
     bool markPins = false;         // bars under the folders' buttons on the taskbar
+    bool ownTaskbar = true;        // it is Windows' own, whose elements can be looked at
 };
 
 bool Start(HINSTANCE instance, const Options& options);

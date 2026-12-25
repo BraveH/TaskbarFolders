@@ -173,6 +173,25 @@ void CopyWindows() {
     UnregisterClassW(type.lpszClassName, type.hInstance);
 }
 
+// Whose taskbar it is goes by the list in it, which comes after its window.
+void ListsOfButtons() {
+    const HINSTANCE self = GetModuleHandleW(nullptr);
+    const wchar_t* const names[] = {L"Test.Tray", L"ReBarWindow32", L"MSTaskSwWClass", L"MSTaskListWClass"};
+    HWND made[4] = {};
+    Check(!tbf::ButtonsOf(nullptr), "no taskbar, no list");
+    for (int i = 0; i < 4; ++i) {
+        WNDCLASSW type = {};
+        type.lpfnWndProc = DefWindowProcW;
+        type.hInstance = self;
+        type.lpszClassName = names[i];
+        RegisterClassW(&type);
+        made[i] = CreateWindowExW(0, names[i], L"", i ? WS_CHILD : WS_POPUP, 0, 0, 1, 1, i ? made[i - 1] : nullptr, nullptr, self, nullptr);
+        Check(made[i] && tbf::ButtonsOf(made[0]) == (i == 3 ? made[3] : nullptr), "the list is found once it is there, and nothing before");
+    }
+    DestroyWindow(made[0]);
+    for (const wchar_t* name : names) UnregisterClassW(name, self);
+}
+
 void JumpPlaces() {
     namespace jumplist = tbf::jumplist;
     const jumplist::Layout builtIn = jumplist::BuiltIn();
@@ -984,6 +1003,7 @@ int main(int argc, char** argv) {
     // Wants windows of other programs to look at, which a build server has none of.
     if (argc < 2 || std::strcmp(argv[1], "--no-desktop") != 0) BusyPoolThread();
     CopyWindows();
+    ListsOfButtons();
     CommandLines();
     Json();
     Configuration();

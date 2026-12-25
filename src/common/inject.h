@@ -14,6 +14,7 @@ namespace tbf::inject {
 struct Taskbar {
     DWORD process = 0;
     DWORD thread = 0;
+    HWND window = nullptr;
 };
 
 enum class Result { Loaded, AlreadyLoaded, NoTaskbar, Busy, Refused, WrongProcessor };
@@ -42,8 +43,10 @@ inline bool FindTaskbar(Taskbar& out) {
         wchar_t image[MAX_PATH] = {};
         DWORD size = ARRAYSIZE(image);
         if (out.thread && process && QueryFullProcessImageNameW(process.Get(), 0, image, &size) &&
-            _wcsicmp(image, explorer) == 0)
+            _wcsicmp(image, explorer) == 0) {
+            out.window = tray;
             return true;
+        }
     }
     return false;
 }
@@ -98,6 +101,28 @@ inline HWND Copying(DWORD process) {
     return nullptr;
 }
 
+enum class Has { No, Yes, Unknown };
+
+inline Has HasModule(DWORD process, const wchar_t* name) {
+    HANDLE list = INVALID_HANDLE_VALUE;
+    // It says so when the process has loaded something meanwhile: again, then.
+    for (int i = 0; i < 20 && list == INVALID_HANDLE_VALUE; ++i)
+        if ((list = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, process)) == INVALID_HANDLE_VALUE && GetLastError() != ERROR_BAD_LENGTH) break;
+    const Handle modules(list);
+    MODULEENTRY32W module = {sizeof(module)};
+    if (!modules || !Module32FirstW(modules.Get(), &module)) return Has::Unknown;
+    do {
+        if (_wcsicmp(module.szModule, name) == 0) return Has::Yes;
+    } while (Module32NextW(modules.Get(), &module));
+    return Has::No;
+}
+
+// Whether another program draws the taskbar in that Explorer, as StartAllBack does: Windows' own is not in it then, and
+// where things are in Taskbar.dll does not matter.
+inline bool OthersTaskbar(const Taskbar& taskbar) {
+    return ButtonsOf(taskbar.window) && HasModule(taskbar.process, L"Taskbar.dll") == Has::No;
+}
+
 // Loads the DLL through a message hook on the taskbar's thread, then removes the hook; the DLL
 // keeps itself mapped. Returns once it has said it is in, or after ten seconds. `error` is Windows' own when the DLL's
 // file could not be loaded here or the hook not be set, neither of which has to do with Explorer.
@@ -110,6 +135,8 @@ inline Result Load(const std::wstring& dll, DWORD& error) {
     Taskbar taskbar;
     if (!FindTaskbar(taskbar)) return Result::NoTaskbar;
     if (IsLoaded(taskbar.process)) return Result::AlreadyLoaded;
+    // Explorer has only just started: it is not yet to be seen whose taskbar it is.
+    if (!ButtonsOf(taskbar.window) && HasModule(taskbar.process, L"Taskbar.dll") != Has::Yes) return Result::NoTaskbar;
     // A crash of explorer would abort a copy or move under way, so do not load while one is open.
     if (Copying(taskbar.process)) return Result::Busy;
 
@@ -134,18 +161,10 @@ inline Result Load(const std::wstring& dll, DWORD& error) {
     return result;
 }
 
-inline bool HasModule(DWORD process, const wchar_t* name) {
-    const Handle modules(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, process));
-    if (!modules) return false;
-    MODULEENTRY32W module = {sizeof(module)};
-    for (BOOL more = Module32FirstW(modules.Get(), &module); more; more = Module32NextW(modules.Get(), &module))
-        if (_wcsicmp(module.szModule, name) == 0) return true;
-    return false;
-}
 
 // Whether the process still has the DLL mapped. Its file cannot be replaced until it has not, and it
 // stays mapped a moment after the DLL has said it is leaving.
-inline bool Mapped(DWORD process) { return HasModule(process, L"TbfShell.dll"); }
+inline bool Mapped(DWORD process) { return HasModule(process, L"TbfShell.dll") == Has::Yes; }
 
 // Asks the DLL to unhook and leave, and waits until it has.
 inline bool Unload() {

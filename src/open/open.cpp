@@ -660,7 +660,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (tbf::state::FailedLoads(data) >= tbf::state::kMostFailedLoads) {
         why = L"Folders stopped after explorer kept ending unexpectedly";
     } else if (tbf::inject::Taskbar taskbar; tbf::inject::FindTaskbar(taskbar) &&
-                                             !tbf::inject::IsLoaded(taskbar.process) && !tbf::HaveOffsets(data)) {
+                                             !tbf::inject::IsLoaded(taskbar.process) && !tbf::HaveOffsets(data) &&
+                                             !tbf::inject::OthersTaskbar(taskbar)) {
         // Windows has been updated. The loader may know this one, and else can work out where things are now if it may
         // download what that takes; it takes a moment, and the next click finds the folders back.
         leaveItToTheLoader();

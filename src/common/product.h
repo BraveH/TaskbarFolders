@@ -16,6 +16,15 @@ inline bool IsFolderAppId(const wchar_t* appId) {
                      wcscmp(appId, kTestAppId) == 0);
 }
 
+// The list of buttons in a taskbar, whoever draws it. The taskbar's window is explorer's own and there a moment before
+// anything is in it, but the list of Windows' taskbar is made by code in Taskbar.dll. So with a list there and not that DLL,
+// looked for in this order, the taskbar is another program's; with neither, it is only just being made.
+inline HWND ButtonsOf(HWND taskbar) {
+    const HWND bar = taskbar ? FindWindowExW(taskbar, nullptr, L"ReBarWindow32", nullptr) : nullptr;
+    const HWND tasks = bar ? FindWindowExW(bar, nullptr, L"MSTaskSwWClass", nullptr) : nullptr;
+    return tasks ? FindWindowExW(tasks, nullptr, L"MSTaskListWClass", nullptr) : nullptr;
+}
+
 // Kernel object names carry explorer's process id, so a restarted explorer starts clean.
 constexpr wchar_t kLoadedMutex[] = L"Local\\TaskbarFolders.Loaded.";  // held while the DLL is in
 constexpr wchar_t kUnloadEvent[] = L"Local\\TaskbarFolders.Unload.";  // set it to take the DLL out

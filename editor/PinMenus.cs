@@ -19,7 +19,8 @@ public static class PinMenus
     internal static Action<string> Take { get; set; } = ShellInterop.RemovePinMenu;
 
     // Sees to it that these pins have the entry, and no others of ours. Written once by each run: other programs clear them away.
-    public static void Keep(Store store, IEnumerable<string> identities)
+    // False if one is still to be taken back: Explorer has its file open for a moment after the pin has gone.
+    public static bool Keep(Store store, IEnumerable<string> identities)
     {
         var title = T("Edit folder…");
         var wanted = identities.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -40,11 +41,15 @@ public static class PinMenus
                 written[identity] = title;  // tried once, whatever comes of it
                 Try(() => Give(identity, title), identity);
             }
-            if (have.SequenceEqual(had)) return;
-            Directory.CreateDirectory(Path.GetDirectoryName(ledger)!);
-            Files.Write(ledger, System.Text.Encoding.UTF8.GetBytes(string.Concat(have.Select(line => line + "\r\n"))));
+            if (!have.SequenceEqual(had))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ledger)!);
+                Files.Write(ledger, System.Text.Encoding.UTF8.GetBytes(string.Concat(have.Select(line => line + "\r\n"))));
+            }
+            return have.Count == wanted.Count;
         }
         catch (Exception e) when (Files.IsTrouble(e)) { Logbook.Write($"pin menus: {e.Message}"); }
+        return true;
     }
 
     static bool Try(Action act, string identity)

@@ -35,14 +35,15 @@ which starts it and ends at once, so that nothing from starting programs stays b
 
 ## Compatibility
 
-Taskbar Folders is made to work together with these two. Neither is needed, and with either there is nothing to set up:
+Taskbar Folders is made to work together with these. None is needed, and with each there is nothing to set up:
 
 | | What it is | Together |
 |---|---|---|
 | [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) | a mod for Windhawk that gives the taskbar another look | the folders take on the style you chose: the panel its colours, frame and corners, and a folder with an open program is marked as the style marks running programs. [More](#on-a-styled-taskbar) |
 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) | a file manager with a taskbar of its own, the Dock | your folders are on the Dock too, and look and behave as things do there. [More](#with-rustyfiles) |
+| [StartAllBack](https://www.startallback.com/) | a classic taskbar and start menu | the folders open from its taskbar as they do from Windows' own: see [Beside StartAllBack](#beside-startallback) |
 
-Both are projects of other people, who have no part in this one. Tried with version 1.11.2 of the mod and with RustyFiles 1.3.3.
+All are the work of other people, who have no part in this one. Tried with version 1.11.2 of the mod, with RustyFiles 1.3.3 and with StartAllBack 3.9.30.
 
 ## Installing
 
@@ -58,7 +59,7 @@ The release also carries the plain installer, `TaskbarFolders-<version>-x64.msi`
 It is the same program without the .NET step, and says so if .NET is missing.
 
 There is nothing to switch on: folders work for as long as it is installed. It loads into the
-taskbar at once and at every sign-in. It knows the Windows builds there were when it was released; after a later
+taskbar at once and at every sign-in. It knows nearly every build of Windows 11 there was when it was released; after a later
 update that changes the taskbar or its right-click list it downloads the matching symbol files from Microsoft so that
 both keep working.
 
@@ -290,6 +291,16 @@ lists leave out the rows for moving a window to another screen. A Dock that hide
 open too; the folder stays. The folders need Explorer to be running, so they do
 not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 
+## Beside StartAllBack
+
+StartAllBack puts a classic taskbar of its own in the place of Windows'. There nothing is hooked: the taskbar starts what the
+pin points at, and that has the folder opened. So it takes a moment longer than from Windows' own taskbar, and there are no
+bars under folders with something open. Everything else is the same: a second click closes the folder, a click on another
+opens that one, pins come and go with the folders, and a right-click has **Edit folder…**. With *Use enhanced classic
+taskbar* turned off in StartAllBack, it is Windows' taskbar again and everything works as ever.
+
+This goes for any program that does the same, but only StartAllBack has been tried.
+
 ## On a styled taskbar
 
 With the Windhawk mod [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) the folders
@@ -424,9 +435,9 @@ newest copy that it can, says so, and keeps the damaged one. Only one settings w
 ## Windows updates
 
 The DLL changes one entry in one table inside Windows' `Taskbar.dll`, so it has to know where that
-is. It knows for the `Taskbar.dll` it was built on. For the others there were when it was released, `TbfLoader`
+is. It knows for the `Taskbar.dll` it was built on. For nearly all others there were when it was released, `TbfLoader`
 carries a table (`src\loader\places.txt`) and writes down what it says of this one (`offsets.txt` in the data
-folder): that needs no internet. For one that is newer than the table it fetches the DLL's public symbols from
+folder): that needs no internet. For one that is not in the table it fetches the DLL's public symbols from
 Microsoft (the installer allows this, and says so before installing), works the places out, deletes the
 symbols and loads; it does this at sign-in or on the next click on a folder. The DLL still checks that
 the table holds what it expects, and otherwise leaves the taskbar alone. If Microsoft has not

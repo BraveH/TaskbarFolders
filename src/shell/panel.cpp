@@ -568,7 +568,7 @@ void Panel::Open(const Opening& request) {
     if (!open_) {
         const DockRequest& dock = request.dock;
         look_ = {};
-        if (!request.docked && look::Styled()) {
+        if (!request.docked && options_.ownTaskbar && look::Styled()) {
             look::Ask();
             look_ = look::Latest();
         }
