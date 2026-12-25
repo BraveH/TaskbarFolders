@@ -9,8 +9,9 @@ It works from the Dock of [RustyFiles](#with-rustyfiles) too, and takes on the l
 [styled with Windhawk](#on-a-styled-taskbar).
 In English and Arabic, and [open to other languages](languages/README.md).
 
-![A folder opens from the taskbar, a folder inside it opens in the same panel, typing finds a program
-inside it, new files arrive in Downloads, and an icon is moved to another place](docs/taskbar-folders.webp)
+![A folder opens from the taskbar, a folder inside it opens in the same panel, typing finds a program inside it, a middle
+click opens everything in a folder at once, the pointer on a program shows its windows, an app is dragged from the desktop
+into the folder, an icon is moved to another place, and one is dragged out and put back with Undo](docs/taskbar-folders.webp)
 
 **[Download](https://github.com/BraveH/TaskbarFolders/releases/latest)** ·
 [Watch the trailer](https://amrothabet.com/products/taskbar-folders/#film) ·
