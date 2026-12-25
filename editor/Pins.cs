@@ -153,9 +153,15 @@ public static class Pins
         return false;
     }
 
+    // Folders, by id, that Windows is asking the user about just now. It pins what is in the Start menu when the answer
+    // comes, under the identity it was asked with: until then the shortcut and its picture stay as they are.
+    public static readonly HashSet<string> Held = new(StringComparer.OrdinalIgnoreCase);
+
     // Writes the folder's icon and shortcut. Returns the shortcut, and the identity its pin should have.
     public static (string Shortcut, string Identity) Write(Store store, Node folder)
     {
+        if (Held.Contains(folder.Id ?? "") && ShortcutOf(store, folder) is { } held && IdentityOf(ShellInterop.ReadShortcut(held)) is { } known)
+            return (held, known);
         // Named after its content: the shell keeps what it has read of an icon file, so a picture that
         // changes has to arrive as another file to reach the taskbar.
         var bytes = IconFile(store, folder);
@@ -226,6 +232,7 @@ public static class Pins
         {
             if (IdentityOf(ShellInterop.ReadShortcut(file)) is not { } identity) continue;
             var folder = config.Folders.FirstOrDefault(f => Belongs(identity, f));
+            if (folder != null && Held.Contains(folder.Id ?? "")) continue;
             if (folder == null || !NamedFor(file, folder)) File.Delete(file);
         }
     }

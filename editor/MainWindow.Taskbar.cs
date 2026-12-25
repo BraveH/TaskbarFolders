@@ -72,6 +72,11 @@ public partial class MainWindow
                     syncAgain = true;
                     continue;
                 }
+                foreach (var folder in awaited.Where(folder => !older.Contains(folder.Id ?? "") && TaskbarSync.WantsQuestion(folder)).ToList())
+                {
+                    awaited.Remove(folder);
+                    _ = AskUser(folder);
+                }
                 UpdatePin();
                 var all = !looked;
                 looked = true;
@@ -89,6 +94,38 @@ public partial class MainWindow
             syncing = false;
             UpdatePin();
         }
+    }
+
+    // The folders that were there as this window opened, by id, until their pin is asked for in it. If one of these has no
+    // pin, Windows only asks about it after a click: nobody is met with a row of questions on opening this window.
+    readonly HashSet<string> older;
+    readonly System.Threading.SemaphoreSlim question = new(1);  // Windows shows one at a time
+
+    async Task AskUser(Node folder)
+    {
+        folder.Pinned = null;  // it is not the user who took it off
+        var asked = TaskbarSync.AskUser(store, folder, question, () =>
+        {
+            if (folder.Off || !config.Folders.Contains(folder)) return null;  // no longer wanted
+            ShowToast(T("Windows is asking whether to pin “{0}”. Choose Yes there.", folder.Name));
+            return new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        });
+        UpdatePin();
+        var answer = await asked;
+        if (!IsLoaded) return;  // the window has gone meanwhile; the next one sees the pin
+        try { Pins.RemoveStale(store, config); }  // the shortcut kept for the question, if the folder was renamed since
+        catch (Exception e) when (Files.IsTrouble(e)) { }  // with the next change then
+        HideToast();
+        if (answer == TaskbarSync.Answer.No && config.Folders.Contains(folder) && !folder.Off && !Shown(folder))
+        {
+            folder.Disabled = true;  // as when it is unpinned
+            Changed();
+            Save();
+            ShowToast(T("“{0}” was not pinned, as you chose.", folder.Name), T("Pin it"), () => PinAgain(folder));
+        }
+        else if (TaskbarSync.WhyNot(folder).What != TaskbarSync.Outcome.Unknown) SayUnpinned(new() { folder });
+        UpdatePin();
+        await SyncTaskbar(now: true);
     }
 
     bool tookOver;
@@ -120,6 +157,16 @@ public partial class MainWindow
             ShowToast("Folders are not running in the taskbar, so nothing could be pinned.", "Try again", () => PinAgain(folder));
             return;
         }
+        // From before, and Windows has not been asked: that is not a failure, only a question still to be put.
+        var waiting = folders.Where(TaskbarSync.WantsQuestion).ToList();
+        if (waiting.Contains(folder))
+        {
+            ShowToast(waiting.Count == 1
+                    ? T("“{0}” is not on the taskbar yet. Windows asks you before it pins a folder.", folder.Name)
+                    : Count("{0} folder is not on the taskbar yet. Windows asks you before it pins one.|{0} folders are not on the taskbar yet. Windows asks you before it pins each.", waiting.Count),
+                waiting.Count == 1 ? T("Pin it") : T("Pin them"), () => waiting.ForEach(PinAgain));
+            return;
+        }
         var (why, blocked) = WhyNotPinned(folder);
         ShowToast(T("“{0}” could not be pinned to the taskbar.", folder.Name) + " " + why, T("What to do"), () =>
         {
@@ -147,6 +194,10 @@ public partial class MainWindow
                 => (T("Windows Explorer could not read the folder's files. An antivirus program may be holding them."), true),
             TaskbarSync.Outcome.OtherProgram => (T("The taskbar is running another copy of Taskbar Folders."), false),
             TaskbarSync.Outcome.Refused or TaskbarSync.Outcome.NoList => (T("Windows did not make the pin (error {0}).", $"0x{error:X8}"), true),
+            TaskbarSync.Outcome.Unanswered => (T("Windows asked whether to pin it, and got no answer."), false),
+            // Nothing of the antivirus kind: Windows makes no pin there without asking, and could not be made to ask.
+            TaskbarSync.Outcome.NotThere when Environment.OSVersion.Version.Build >= 26100 =>
+                (T("This version of Windows only pins a folder after asking you, and it did not ask. Its latest updates may help; pinning it by hand works too."), false),
             TaskbarSync.Outcome.NotThere => (T("Windows took it and then did not show it."), true),
             TaskbarSync.Outcome.NoAnswer => (T("Windows Explorer did not answer."), false),
             _ => (T("The reason is not known ({0}).", what), false),
@@ -186,6 +237,7 @@ public partial class MainWindow
         folder.Disabled = shown ? null : true;
         folder.Pinned = null;
         toldUnpinned.Remove(folder.Id ?? "");
+        older.Remove(folder.Id ?? "");
         TaskbarSync.Forget(folder);
         pinning = shown && ManagesTaskbar ? folder : null;
         Changed();

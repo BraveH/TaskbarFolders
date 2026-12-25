@@ -293,11 +293,12 @@
     <Border x:Name="Toast" Grid.Column="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="20,0,20,34"
             Background="{DynamicResource MenuBrush}" BorderBrush="{DynamicResource StrongStrokeBrush}" BorderThickness="1"
             CornerRadius="10" Padding="16,8,8,8" Visibility="Collapsed">
-      <StackPanel Orientation="Horizontal">
+      <!-- in a narrow window the text gives way, not the button -->
+      <DockPanel>
+        <Button x:Name="ToastButton" DockPanel.Dock="Right" VerticalAlignment="Center" Click="ToastAction_Click" />
         <TextBlock x:Name="ToastText" VerticalAlignment="Center" MaxWidth="420" TextWrapping="Wrap" Margin="0,0,14,0"
                    AutomationProperties.LiveSetting="Polite" />
-        <Button x:Name="ToastButton" Click="ToastAction_Click" />
-      </StackPanel>
+      </DockPanel>
     </Border>
   </Grid>
   </DockPanel>

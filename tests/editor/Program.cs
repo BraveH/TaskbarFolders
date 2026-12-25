@@ -490,6 +490,102 @@ static class Program
         Directory.Delete(directory, true);
     }
 
+    // Windows 11 since version 24H2: Explorer says that the pin is made, and there is none until the user has been asked.
+    static void PinsWindowsAsksAbout()
+    {
+        var directory = Fresh();
+        Pins.Pinned = Path.Combine(directory, "taskbar");
+        Directory.CreateDirectory(Pins.Pinned);
+        var store = new Store(Path.Combine(directory, "data"));
+        var config = With("Apps", "AI");
+        Node apps = config.Folders[0], ai = config.Folders[1];
+        ai.Disabled = true;
+        int asked = 0, questions = 0;
+        TaskbarSync.Ask = (_, _, _) => ++asked > 0;
+        TaskbarSync.Told = _ => (TaskbarSync.Outcome.Done, 0);
+        TaskbarSync.CanAsk = TaskbarSync.PinsNeedAnswer = true;
+        var turn = new SemaphoreSlim(1);
+        var answer = new TaskCompletionSource<TaskbarSync.Answer>();
+        var identity = "";
+        TaskbarSync.AskWindows = (id, _) =>
+        {
+            ++questions;
+            identity = id;
+            return answer.Task;
+        };
+        List<Node> Asked()
+        {
+            var (awaited, _) = TaskbarSync.Apply(store, config, PinnedList.Pins()!);
+            TaskbarSync.Confirm(config, awaited).Wait();
+            return awaited;
+        }
+        Task<TaskbarSync.Answer> Question(Node folder, bool wanted = true)
+        {
+            answer = new();
+            return TaskbarSync.AskUser(store, folder, turn, () => wanted ? 1 : null);
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Check(Asked().SequenceEqual([apps]) && TaskbarSync.WantsQuestion(apps) && !TaskbarSync.WantsQuestion(ai), "a pin that is made and not there is one to ask about");
+        Check(watch.ElapsedMilliseconds is > 1400 and < 3500, $"after a moment ({watch.ElapsedMilliseconds} ms)");
+
+        var question = Question(apps);
+        var kept = Pins.ShortcutOf(store, apps);
+        Check(questions == 1 && identity.StartsWith(Config.AppIdPrefix + apps.Id) && TaskbarSync.Awaits(apps) && !TaskbarSync.WantsQuestion(apps), "Windows is asked, once");
+        apps.Name = "Programs";
+        Pins.Write(store, apps);
+        Pins.RemoveStale(store, config);
+        Check(File.Exists(kept) && Pins.ShortcutOf(store, apps) == kept, "a new name leaves the shortcut in question as it is");
+        Check(TaskbarSync.Apply(store, config, PinnedList.Pins()!).awaited.Count == 0 && asked == 1, "nor is another pin asked for");
+        Check(!TaskbarSync.Unsettled && !TaskbarSync.Settle(config, all: false).Result, "or looked for meanwhile");
+        PinnedList.Now.Add((identity, ""));
+        answer.SetResult(TaskbarSync.Answer.Yes);
+        Check(question.Result == TaskbarSync.Answer.Yes && !TaskbarSync.Awaits(apps) && TaskbarSync.WhyNot(apps).What == TaskbarSync.Outcome.Unknown, "with a yes it is there");
+        Check(TaskbarSync.Notice(config, PinnedList.AppIds()!) && apps.Pinned == true, "and known to be");
+        Pins.Write(store, apps);
+        Pins.RemoveStale(store, config);
+        Check(!File.Exists(kept) && Path.GetFileName(Pins.ShortcutOf(store, apps)) == "Programs.lnk", "then the new name is written");
+
+        ai.Disabled = null;
+        Check(Asked().SequenceEqual([ai]), "another");
+        question = Question(ai);
+        answer.SetResult(TaskbarSync.Answer.No);
+        Check(question.Result == TaskbarSync.Answer.No && !TaskbarSync.WantsQuestion(ai) && !TaskbarSync.Awaits(ai), "a no is not asked about again");
+        var before = asked;
+        Check(TaskbarSync.Apply(store, config, PinnedList.Pins()!).awaited.Count == 0 && asked == before, "nor is the pin");
+        TaskbarSync.Forget(ai);
+        Check(Asked().SequenceEqual([ai]) && TaskbarSync.WantsQuestion(ai), "until the user wants it");
+        question = Question(ai);
+        answer.SetResult(TaskbarSync.Answer.None);
+        Check(question.Result == TaskbarSync.Answer.None && TaskbarSync.WhyNot(ai).What == TaskbarSync.Outcome.Unanswered, "nobody answers: that is the reason");
+
+        // Not wanted any more when its turn comes.
+        TaskbarSync.Forget(ai);
+        Asked();
+        before = questions;
+        Check(Question(ai, wanted: false).Result == TaskbarSync.Answer.Unknown && questions == before && !TaskbarSync.Awaits(ai), "one not wanted any more is not asked about");
+
+        // It cannot be asked: a newer Windows makes no pin then, an earlier one may at the next try.
+        foreach (var newer in new[] { true, false })
+        {
+            TaskbarSync.PinsNeedAnswer = newer;
+            TaskbarSync.Forget(ai);
+            Asked();
+            question = Question(ai);
+            answer.SetResult(TaskbarSync.Answer.Unsupported);
+            question.Wait();
+            before = asked;
+            TaskbarSync.Apply(store, config, PinnedList.Pins()!);
+            Check(TaskbarSync.Said(ai) == TaskbarSync.Answer.Unsupported && !TaskbarSync.WantsQuestion(ai) && asked == before + (newer ? 0 : 1) &&
+                  TaskbarSync.WhyNot(ai).What == (newer ? TaskbarSync.Outcome.NotThere : TaskbarSync.Outcome.Unknown), newer ? "and nothing more is tried" : "or Explorer is asked again");
+        }
+        TaskbarSync.Forget(ai);
+        TaskbarSync.CanAsk = false;
+        TaskbarSync.Told = _ => default;
+        PinnedList.Now.Clear();
+        Directory.Delete(directory, true);
+    }
+
     // Explorer says why a pin is not made: then nothing is waited for or asked again.
     static void PinsWithAReason()
     {
@@ -568,6 +664,7 @@ static class Program
         OnTheDock();
         PinsThatDoNotCome();
         PinsWithAReason();
+        PinsWindowsAsksAbout();
         TheLog();
         Speaking();
         Meanwhile();

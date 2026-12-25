@@ -48,6 +48,7 @@
 #include "jump.h"
 #include "list.h"
 #include "patience.h"
+#include "pinask.h"
 #include "shortcut.h"
 #include "spots.h"
 
@@ -501,6 +502,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         CoUninitialize();
         LocalFree(arguments);
         return 0;
+    }
+    if (arguments && count == tbf::run::kPinArguments && wcscmp(arguments[1], tbf::run::kPin) == 0) {
+        const auto answer = tbf::IsFolderAppId(arguments[2])
+            ? tbf::pinask::Ask(arguments[2], reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3]))))
+            : tbf::run::PinAnswer::Failed;
+        LocalFree(arguments);
+        return static_cast<int>(answer);
     }
     if (arguments && count == 3 && wcscmp(arguments[1], tbf::run::kResolve) == 0) {
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;

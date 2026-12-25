@@ -26,9 +26,10 @@ which starts it and ends at once, so that nothing from starting programs stays b
 
 ## Requirements
 
-- Windows 11 on an Intel or AMD (x64) processor. Built and run on 23H2 (build 22631). The DLLs of 24H2
-  and 25H2 have been checked for what the program needs, but it has not been run on them. It cannot
-  work on Windows on Arm, and the installer says so.
+- Windows 11 on an Intel or AMD (x64) processor. Built and run on 23H2 (build 22631), and tried
+  on a fresh 26H2 (build 26300). The DLLs of 24H2 and 25H2 have been checked for what the program needs, but it has not
+  been run on them. It cannot work on Windows on Arm, and the installer says so. From 24H2 on, Windows asks you before it
+  pins a folder: see [If a folder cannot be pinned](#if-a-folder-cannot-be-pinned).
 - The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64), for the
   settings window. The setup program installs it if it is missing.
 
@@ -348,11 +349,16 @@ started: it steps aside, and a repair loads it afresh.
 
 The settings window says why, and what to do. What it can be:
 
-- **Security software** (Avast, for one) keeps the program from its own files. Allow both of its directories:
+- **Security software** keeps the program from its own files. Allow both of its directories:
   `%LOCALAPPDATA%\Programs\TaskbarFolders`, where the program is, and `%LOCALAPPDATA%\TaskbarFolders`, where your folders
   are. Allowing only the first is not enough.
 - **The computer's rules** do not let anybody pin to the taskbar, as on some computers of a company or a school.
 - **Another copy** of the program is in Explorer. The settings window puts its own there and tries again.
+- **Windows 11 24H2 and later** let no program pin anything by itself: Windows asks you, at the edge of the screen, and you
+  choose **Yes**. It does so once for each folder. A new name or picture later needs no question. If you say no, the folder
+  stays in the settings window without a pin, and its pin button asks again. If Windows does not ask, install its updates:
+  24H2 and 25H2 let programs like this one ask since the beginning of 2026. By hand it always works: in Start, under
+  *All apps › Taskbar Folders*, right-click the folder and choose **Pin to taskbar**.
 - Windows itself refuses. **Show the shortcut** then opens the place with the folder's shortcut; right-click it and choose
   **Pin to taskbar** (on Windows 11 under **Show more options**).
 

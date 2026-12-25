@@ -77,6 +77,20 @@ constexpr short kNowhere = -32768;
 // with Esc. Away: something else was pressed.
 enum class Jump { Shown = 1, Failed, Chosen, Escaped, Away };
 
+// Asks Windows, and Windows the user, for a folder's first pin (open\pinask.h): --pin, the pin's identity, and the settings'
+// window as a number. The answer is the exit code, and editor\TaskbarSync.cs has the same list.
+constexpr wchar_t kPin[] = L"--pin";
+constexpr int kPinArguments = 4;  // the program's name included
+enum class PinAnswer {
+    Yes = 10,
+    No,           // or the question was put away
+    Unsupported,  // this Windows has no such question
+    NotAllowed,   // not for this program, or not now: the user has not been asked
+    NotInStart,   // it does not find the folder's shortcut in the Start menu
+    Failed,
+    None,         // nobody answered
+};
+
 // Appends `value` so that CommandLineToArgvW gives it back unchanged, whatever is in it.
 inline void Append(std::wstring& line, const std::wstring& value) {
     line += L" \"";
