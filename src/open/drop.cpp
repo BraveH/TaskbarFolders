@@ -283,6 +283,9 @@ class Pins {
 public:
     void Start(HWND panel) {
         panel_ = panel;
+        DWORD aligned = 1, size = sizeof(aligned);  // in the middle, unless it says otherwise
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"TaskbarAl", RRF_RT_REG_DWORD, nullptr, &aligned, &size);
+        atTheEdge_ = aligned == 0;
         wanted_ = CreateEventW(nullptr, FALSE, TRUE, nullptr);
         const auto run = [](void* self) -> DWORD { return static_cast<Pins*>(self)->Run(), 0; };
         if (wanted_)
@@ -290,23 +293,31 @@ public:
     }
     void Look() { SetEvent(wanted_); }
     // The folder's at a point of this bar: its identity, and its corner on the screen. For what it could pin the taskbar opens
-    // a gap wherever the pointer is, so that it is never on a button: then the nearest one is meant.
+    // a gap wherever the pointer is, so that it is never on a button: then the one is meant that was there before. The buttons
+    // on both sides have made room by half of it each, so that is the nearest; but where they begin at the edge only those
+    // further on have, and it is the next.
     bool At(HWND bar, POINT point, std::wstring& appId, POINT& corner) {
         RECT all = {};
         if (!GetWindowRect(bar, &all)) return false;
         point.x -= all.left;
         point.y -= all.top;
         Lock lock(lock_);
+        LONG first = LONG_MAX, last = LONG_MIN;
+        for (const Spot& spot : spots_)
+            if (spot.bar == bar) first = (std::min)(first, spot.at.left), last = (std::max)(last, spot.at.right);
+        const bool mirrored = first > all.right - all.left - last;  // they begin at the right edge
         const Spot* nearest = nullptr;
         LONG least = LONG_MAX;
         for (const Spot& spot : spots_) {
             if (spot.bar != bar || point.y < spot.at.top || point.y >= spot.at.bottom) continue;
-            const LONG by = point.x < spot.at.left ? spot.at.left - point.x : point.x >= spot.at.right ? point.x - spot.at.right + 1 : 0;
+            const LONG after = spot.at.left - point.x, before = point.x - spot.at.right + 1;  // the pointer
+            if (atTheEdge_ && (mirrored ? after : before) > 0) continue;
+            const LONG by = (std::max)((std::max)(after, before), 0L);
             if (by >= least) continue;
             least = by;
             nearest = &spot;
         }
-        if (!nearest || !nearest->appId[0] || least > (nearest->at.right - nearest->at.left) * 3 / 4) return false;
+        if (!nearest || !nearest->appId[0] || least > (nearest->at.right - nearest->at.left) * (atTheEdge_ ? 4 : 3) / 4) return false;
         appId = nearest->appId;
         corner = {all.left + nearest->at.left, all.top + nearest->at.top};
         return true;
@@ -327,6 +338,7 @@ private:
         }
     }
     HWND panel_ = nullptr;
+    bool atTheEdge_ = false;
     HANDLE wanted_ = nullptr;
     SRWLOCK lock_ = SRWLOCK_INIT;
     std::vector<Spot> spots_;
