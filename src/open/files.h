@@ -30,6 +30,9 @@ std::wstring PictureName(const File& file, int pixels);
 bool SavePicture(IWICImagingFactory* wic, const std::wstring& path, int pixels, bool own, const std::wstring& to);
 bool WritePicture(IWICImagingFactory* wic, IWICBitmapSource* picture, int pixels, const std::wstring& to);
 bool There(const std::wstring& path);
+// The directory of a live folder: that path, with what stands for something in it filled in, or shell:Downloads and the like.
+// Empty if there is no such place.
+std::wstring PathOf(const std::wstring& live);
 // In one step, so that the panel never sees half of it. `state`: "ok", "unreadable", or "part" of what is being found.
 void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const std::wstring& about, const std::vector<File>& files);
 

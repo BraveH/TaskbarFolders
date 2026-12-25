@@ -151,6 +151,28 @@ bool Apply(Value& config, const Request& request, Value& undo) {
         ForgetPictures(folder);
         return true;
     }
+    if (request.kind == L"add") {
+        Found folder;
+        if (request.add.empty() || !Follow(config, request.folder, true, folder) || !folder.way.back()->Text(L"live").empty())
+            return false;
+        Value* const items = Items(*folder.way.back());
+        if (!items) return false;
+        std::vector<Value> made;
+        for (const New& thing : request.add) {  // as Settings writes one (editor\Model.cs)
+            Value item;
+            item.type = Type::Object;
+            item.Set(L"kind", std::wstring(L"app"));
+            item.Set(L"name", thing.name.substr(0, 260));
+            item.Set(L"target", thing.target);
+            for (const wchar_t* const nothing : {L"args", L"workingDir"}) item.Set(nothing, std::wstring());
+            item.Set(L"icon", thing.icon);
+            item.Set(L"runAsAdmin", false);
+            made.push_back(std::move(item));
+        }
+        items->items.insert(items->items.begin() + Bounded(request.index, *items), made.begin(), made.end());
+        ForgetPictures(folder);
+        return true;
+    }
     Found from;
     if (!Follow(config, request.item, false, from) || from.at < 0) return false;
     Value* items = Items(*from.way.back());
@@ -165,6 +187,12 @@ bool Apply(Value& config, const Request& request, Value& undo) {
         undo.Set(L"index", std::to_wstring(from.at));
         undo.members.emplace_back(L"item", items->items[from.at]);
         items->items.erase(items->items.begin() + from.at);
+        ForgetPictures(from);
+        return true;
+    }
+    if (request.kind == L"takeout") {
+        if (request.index < 1 || request.index > static_cast<int>(items->items.size()) - from.at) return false;
+        items->items.erase(items->items.begin() + from.at, items->items.begin() + from.at + request.index);
         ForgetPictures(from);
         return true;
     }

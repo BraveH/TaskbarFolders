@@ -150,6 +150,50 @@ constexpr DWORD kMostEntriesBytes = 256 * 1024;
 // (common\run.h), with this id and the text.
 constexpr ULONG_PTR kFindRequest = 0x54424604;
 
+// Something is being dragged with the mouse, and the pointer is on a taskbar or a folder is open: TbfOpen.exe --drop
+// (open\drop.h) is there until it is let go. Windows' taskbar turns away what is dropped on a pin, so after a moment on one
+// it asks for that folder, and lies unseen on the panel to be dropped on in its place: what is dropped is read there, and
+// not in explorer.
+constexpr wchar_t kDropClass[] = L"TaskbarFolders.Drop";
+// WM_COPYDATA to the panel window with this id and a DragRequest: that it is there, or with an identity that this folder is
+// wanted. Answered 0 once the panel has no more use for it.
+constexpr ULONG_PTR kDragRequest = 0x54424607;
+struct DragRequest {
+    HWND window;   // its own
+    DWORD token;   // the one it was started with
+    LONG anchorX;  // as in OpenRequest
+    LONG anchorY;
+    RECT avoid;    // the Start menu, which nothing can be put in front of; empty: it is not there
+    wchar_t appId[96];
+};
+// Posted to its window: where the panel is, two pixels to a parameter, left and top, right and bottom. All 0: nowhere.
+constexpr UINT kDropPlace = WM_APP + 1;
+// SendMessage(panel, kDragMessage, token, MAKELPARAM(x, y)): what is dragged is there, on the screen. Answered with a DropOn,
+// and above its byte a number that is another one wherever the folder or directory is another.
+constexpr UINT kDragMessage = WM_APP + 22;
+constexpr LPARAM kDragAway = 0x7FFF7FFF, kDragOver = 0x7FFF7FFE, kDragDropped = 0x7FFF7FFD;  // not on the panel; let go elsewhere; here
+enum class DropOn : BYTE {
+    Nothing,
+    Folder,     // an item of it is made
+    Directory,  // it goes there
+};
+// SendMessage(panel, kDropAsk, token, 0): the panel sends the window a DropInto, WM_COPYDATA with this id, before it answers 1.
+constexpr UINT kDropAsk = WM_APP + 23;
+constexpr ULONG_PTR kDropInto = 0x54424608;
+struct DropInto {
+    DropOn on;
+    int index;           // the first item's place in the folder
+    wchar_t text[2048];  // edit::Text of the folder, or the directory
+};
+// What came of it: WM_COPYDATA to the panel window with this id and a Dropped.
+constexpr ULONG_PTR kDropped = 0x54424609;
+struct Dropped {
+    DWORD token;
+    DropOn on;
+    int count;          // of things that are there now
+    wchar_t name[260];  // the first one's
+};
+
 // The panel's timer that hides it once the closing animation is over. The leak test sends its
 // WM_TIMER at once rather than waiting.
 constexpr UINT_PTR kHideTimer = 2;
@@ -196,6 +240,7 @@ enum class Query : WPARAM {
     Menu,       // how many rows our menu has while it is up; for lParam -1 which menu it is, for others the command of that row
     Marks,      // MAKELONG(bars on the taskbar, the token TbfOpen.exe answers with for where the buttons are)
     Readers,    // objects handed to screen readers and not given back yet
+    Dragging,   // MAKELONG(1 while something is dragged in from outside, 1 if the panel is kept open)
 };
 
 }  // namespace tbf

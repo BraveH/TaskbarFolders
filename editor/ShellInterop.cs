@@ -152,10 +152,69 @@ public static class ShellInterop
             if (own != null) return own;
         }
         else if (Extracted(parsingName, 0, size) is { } inside) return inside;
+        else if (Unplated(parsingName, size) is { } plain) return plain;
 
         var iid = typeof(IShellItemImageFactory).GUID;
         if (SHCreateItemFromParsingName(parsingName, IntPtr.Zero, ref iid, out var factory) != 0) return null;
         return FromFactory(factory, size);
+    }
+
+    [ComImport, Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem2
+    {
+        void BindToHandler(); void GetParent(); void GetDisplayName(); void GetAttributes(); void Compare();
+        void GetPropertyStore(); void GetPropertyStoreWithCreateObject(); void GetPropertyStoreForKeys(); void GetPropertyDescriptionList();
+        void Update(); void GetProperty(); void GetCLSID(); void GetFileTime(); void GetInt32();
+        [PreserveSig] int GetString([In] ref PropertyKey key, [MarshalAs(UnmanagedType.LPWStr)] out string? value);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHCreateItemFromParsingName")]
+    static extern int ItemNamed(string path, IntPtr context, [In] ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItem2 item);
+
+    // An app from the Store as the taskbar shows it. The shell gives it on a plate of colour, made for the tiles of Windows 8;
+    // the picture without is beside it in the app's package, named after its size: AppList.targetsize-96_altform-unplated.png.
+    // TbfOpen.exe does the same for what is dropped on a panel (open\drop.cpp).
+    static BitmapSource? Unplated(string parsingName, int size)
+    {
+        if (!parsingName.StartsWith(@"shell:AppsFolder\", StringComparison.OrdinalIgnoreCase)) return null;
+        var iid = typeof(IShellItem2).GUID;
+        if (ItemNamed(parsingName, IntPtr.Zero, ref iid, out var item) != 0) return null;
+        try
+        {
+            var installed = new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 15 };
+            var smallLogo = new PropertyKey { Format = new Guid("86D40B4D-9069-443C-819A-2A54090DCCEC"), Id = 2 };
+            if (item.GetString(ref installed, out var package) != 0 || item.GetString(ref smallLogo, out var logo) != 0 ||
+                string.IsNullOrEmpty(package) || string.IsNullOrEmpty(logo))
+                return null;
+            var file = Path.Combine(package, logo);
+            var light = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "SystemUsesLightTheme", 0) is 1;
+            var best = Directory.EnumerateFiles(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + "*unplated*.png")
+                .Where(one => !Path.GetFileName(one).Contains("contrast", StringComparison.OrdinalIgnoreCase))
+                .Select(one => (File: one, Side: SideOf(one), Light: one.Contains("lightunplated", StringComparison.OrdinalIgnoreCase)))
+                .Where(one => one.Side is > 0 and <= 256)
+                // The one for this theme, if there are two; then the smallest that is large enough, or else the largest.
+                .OrderByDescending(one => one.Light == light).ThenBy(one => one.Side >= size ? one.Side : 1000 - one.Side)
+                .FirstOrDefault();
+            if (best.File == null) return null;
+            var picture = new FormatConvertedBitmap(BitmapFrame.Create(new Uri(best.File), BitmapCreateOptions.None, BitmapCacheOption.OnLoad),
+                PixelFormats.Pbgra32, null, 0);
+            picture.Freeze();
+            return picture;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or
+                                  FormatException or COMException)
+        {
+            return null;  // the shell's, then
+        }
+        finally { Marshal.ReleaseComObject(item); }
+    }
+
+    static int SideOf(string file)
+    {
+        const string Before = "targetsize-";
+        var at = file.LastIndexOf(Before, StringComparison.OrdinalIgnoreCase);
+        return at >= 0 && int.TryParse(new string(file.Skip(at + Before.Length).TakeWhile(char.IsAsciiDigit).ToArray()), out var side) ? side : 0;
     }
 
     // A shortcut to a Store app has no target file, and as a file it shows a blank page: its picture

@@ -28,6 +28,8 @@ unsigned long long Number(DWORD high, DWORD low) {
     return static_cast<unsigned long long>(high) << 32 | low;
 }
 
+}  // namespace
+
 std::wstring PathOf(const std::wstring& live) {
     if (_wcsnicmp(live.c_str(), L"shell:", 6) == 0) {
         ComPtr<IShellItem> item;
@@ -45,6 +47,8 @@ std::wstring PathOf(const std::wstring& live) {
     while (found.size() > 3 && found.back() == L'\\') found.pop_back();
     return found;
 }
+
+namespace {
 
 // A download that is still under way has a name of its own until it is done.
 bool Unfinished(const std::wstring& name) {

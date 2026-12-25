@@ -69,7 +69,8 @@ void Run(const Request& request) {
         return;
     }
     // Only what has something to show is let take the foreground.
-    const bool shows = request.verb < Verb::Resolve || request.verb == Verb::Jump || request.verb == Verb::OpenAll;
+    const bool shows = request.verb < Verb::Resolve || request.verb == Verb::Jump || request.verb == Verb::OpenAll ||
+                       request.verb == Verb::Drop;
     if (shows) AllowSetForegroundWindow(process.dwProcessId);
     ResumeThread(process.hThread);
     CloseHandle(process.hThread);

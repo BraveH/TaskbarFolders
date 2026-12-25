@@ -36,7 +36,7 @@ std::vector<int> Panel::Elements() {
     for (int i = 0; i < ItemCount(); ++i) all.push_back(i);
     if (page.kind == Kind::Folder) {
         part(noticeAction_ ? Part::Action : Part::Search);
-        if (!noticeAction_) part(Part::Settings);
+        if (!noticeAction_) part(Part::Settings), part(Part::Keep);
     }
     return all;
 }
@@ -102,6 +102,13 @@ bool Panel::Describe(int id, reader::Element& element) {
             if (page.kind != Kind::Folder || noticeAction_) return false;
             element.name = Say(L"Edit folder\x2026");
             box = Painter::SettingsButton(page.layout);
+            break;
+        case Part::Keep:
+            if (page.kind != Kind::Folder || noticeAction_) return false;
+            element.role = reader::Role::Check;
+            element.name = Say(L"Keep open");
+            element.ticked = kept_;
+            box = Painter::KeepButton(page.layout);
             break;
         case Part::Action:
             if (!noticeAction_) return false;

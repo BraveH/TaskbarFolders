@@ -93,6 +93,13 @@ std::shared_ptr<const Config> Apply(const Config& config, const Change& change, 
     const Address home = change.item.Parent();
     std::vector<Item>& from = Find(*edited, home)->items;
     const int was = change.item.steps.back();
+    if (change.kind == Change::Kind::TakeOut) {
+        if (change.index < 1 || change.index > static_cast<int>(from.size()) - was) return nullptr;
+        from.erase(from.begin() + was, from.begin() + was + change.index);
+        ForgetPictures(*edited, home);
+        landed = home;
+        return edited;
+    }
     if (change.kind == Change::Kind::Remove) {
         from.erase(from.begin() + was);
         ForgetPictures(*edited, home);

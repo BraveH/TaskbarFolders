@@ -53,7 +53,7 @@ struct Typing {
 bool WrittenRightToLeft(const std::wstring& text);
 
 // What can be pressed besides the items.
-enum class Part { None, Back, Search, Action, Check, Open, Cancel, Settings };
+enum class Part { None, Back, Search, Action, Check, Open, Cancel, Settings, Keep };
 
 struct PageView {
     const std::vector<Item>* items = nullptr;
@@ -84,6 +84,7 @@ struct PageView {
     const wchar_t* besides = nullptr;  // a quieter line under it
     bool ticked = false;
     Part focus = Part::None;  // what the keyboard is on
+    bool kept = false;        // open: the button for that is on
 };
 
 class Painter {
@@ -103,9 +104,10 @@ public:
     HRESULT DrawPage(ID2D1RenderTarget* target, const PageView& view, IconCache& icons, IWICImagingFactory* wic,
                      const std::wstring& iconDirectory, std::vector<std::wstring>& labels);
 
-    // The buttons of the head: back, for a page with that parent name; what looks for things; the folder's settings;
-    // and, in the place of those two, one more.
+    // The buttons of the head: back, for a page with that parent name; what keeps the panel open; what looks for things;
+    // the folder's settings; and, in the place of those three, one more.
     Box BackButton(const wchar_t* parent, const Layout& layout);
+    static Box KeepButton(const Layout& layout) { return {layout.width - 84.0f, 7.0f, layout.width - 60.0f, 31.0f}; }
     static Box SearchButton(const Layout& layout) { return {layout.width - 58.0f, 7.0f, layout.width - 34.0f, 31.0f}; }
     static Box SettingsButton(const Layout& layout) { return {layout.width - 32.0f, 7.0f, layout.width - 8.0f, 31.0f}; }
     Box ActionButton(const wchar_t* text, const Layout& layout);

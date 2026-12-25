@@ -304,7 +304,7 @@ void Panel::StartAll(const edit::Address& at) {
     request.command = {run::kOpenAll, options_.dataDirectory, edit::Text(*config_, at)};
     request.docked = docked_;
     launch::Post(std::move(request));
-    Close(L"everything in it opened");
+    Leave(L"everything in it opened");
 }
 
 // One of the buttons, by the pointer, the keyboard or a screen reader.
@@ -315,7 +315,13 @@ void Panel::Press(Part part) {
         case Part::Cancel: return Back(false);
         case Part::Search: return StartSearch(0);
         case Part::Settings: return Edit(kNothing);
-        case Part::Action: return PutBack();
+        case Part::Action: return Undo();
+        case Part::Keep:
+            kept_ = !kept_;
+            Log(L"panel: %s", kept_ ? L"stays open" : L"no longer stays open");
+            Repaint();
+            Attend();
+            return;
         case Part::Check:
             ticked_ = !ticked_;
             Repaint();
@@ -344,6 +350,7 @@ Part Panel::PartAt(POINTF point) {
     }
     if (noticeAction_) return painter_.ActionButton(noticeAction_, page.layout).Has(point.x, point.y) ? Part::Action : Part::None;
     if (!notice_.empty()) return Part::None;
+    if (Painter::KeepButton(page.layout).Has(point.x, point.y)) return Part::Keep;
     if (Painter::SettingsButton(page.layout).Has(point.x, point.y)) return Part::Settings;
     return Painter::SearchButton(page.layout).Has(point.x, point.y) ? Part::Search : Part::None;
 }
@@ -362,6 +369,12 @@ bool Panel::Commit(edit::Change change, edit::Address& landed) {
     const std::shared_ptr<const Config> edited = edit::Apply(*config_, change, item, landed);
     if (!edited) return false;
     if (change.kind == edit::Change::Kind::Remove) removed_ = {std::move(item), change.item.Parent(), change.item.steps.back(), true};
+    // What was dropped here may be in another place now, or have others among it.
+    if (added_.any && change.kind != edit::Change::Kind::Rename && change.kind != edit::Change::Kind::Unask) {
+        added_.any = false;
+        EndNotice();
+    }
+    changedAt_ = GetTickCount64();
     config_ = edited;
     store_.Take(edited);
     for (Page& page : pages_)
@@ -483,6 +496,12 @@ void Panel::PutBack() {
     reader_.Say(Say(L"Put back"));
 }
 
+// Whichever was the last: something taken away, or something dropped here.
+void Panel::Undo() {
+    if (added_.any) TakeOut();
+    else PutBack();
+}
+
 void Panel::Notice(const std::wstring& text, const wchar_t* action) {
     notice_ = text;
     noticeAction_ = action;
@@ -506,7 +525,10 @@ void Panel::Lift(POINTF point) {
     lift_.at = point;
     lift_.back = ParentTakes() && BackBox().Has(point.x, point.y);
     lift_.landing = Landing();
-    if (!lift_.back)
+    // Reaching for the edge, where the page goes on, is not leaving.
+    constexpr float kOut = 28.0f;
+    lift_.out = point.x < -kOut || point.y < -kOut || point.x > page.layout.width + kOut || point.y > page.layout.bodyHeight + kOut;
+    if (!lift_.back && !lift_.out)
         lift_.landing = LandingAt(page.layout, point.x, point.y, page.scroll, lift_.item, [&page](int i) {
             return page.folder->items[i].isFolder && page.folder->items[i].live.empty();
         });
@@ -515,38 +537,44 @@ void Panel::Lift(POINTF point) {
     Repaint();
 }
 
-// Held near the top or bottom the folder scrolls on; at a side of a paged one it turns the page, after a moment.
 void Panel::LiftOn() {
     if (!open_ || !lift_.moving) {
         KillTimer(window_, kLiftTimer);
         return;
     }
+    if (!lift_.out && GoOn(lift_.at, lift_.edge)) Lift(lift_.at);
+}
+
+// Held near the top or bottom the folder scrolls on: true if it has. At a side of a paged one it turns the page, after a
+// moment: `edge` is since when it is held there.
+bool Panel::GoOn(POINTF at, ULONGLONG& edge) {
     const Layout& layout = Current().layout;
     constexpr float kEdge = 16.0f;
     const float top = layout.gridTop, bottom = top + layout.GridHeight();
     if (layout.Scrolls()) {
-        const float by = lift_.at.y < top + kEdge ? -9.0f : lift_.at.y > bottom - kEdge ? 9.0f : 0.0f;
+        const float by = at.y < top + kEdge ? -9.0f : at.y > bottom - kEdge ? 9.0f : 0.0f;
         const float was = Current().scroll;
         if (by != 0.0f) ScrollTo(was + by);
-        if (Current().scroll != was) Lift(lift_.at);
-        return;
+        return Current().scroll != was;
     }
-    if (!layout.Pages() || slide_.running) return;
-    const int by = lift_.at.x < kEdge ? -1 : lift_.at.x > layout.width - kEdge ? 1 : 0;
+    if (!layout.Pages() || slide_.running) return false;
+    const int by = at.x < kEdge ? -1 : at.x > layout.width - kEdge ? 1 : 0;
     if (!by) {
-        lift_.edge = 0;
-    } else if (!lift_.edge) {
-        lift_.edge = GetTickCount64();
-    } else if (GetTickCount64() - lift_.edge > 450) {
-        lift_.edge = GetTickCount64() + 250;  // the next one takes a little longer
+        edge = 0;
+    } else if (!edge) {
+        edge = GetTickCount64();
+    } else if (static_cast<LONGLONG>(GetTickCount64() - edge) > 450) {
+        edge = GetTickCount64() + 250;  // the next one takes a little longer
         SlideTo(PageWanted() + by);
     }
+    return false;
 }
 
 void Panel::Drop() {
     const auto lift = lift_;
     EndLift();
     if (!open_ || !lift.moving) return;
+    if (lift.out) return Remove(lift.item);
     if (!lift.back) return MoveTo(lift.item, lift.landing);
     // Beside the folder it was in.
     const Bubble before = Shape();
@@ -601,7 +629,7 @@ void Panel::DragOut() {
     draggingOut_ = false;
     Log(L"panel: a file was dragged out%s", taken ? L"" : L", and let go of again");
     if (!open_) return;
-    if (taken) return Close(L"a file was dragged out");
+    if (taken) return Leave(L"a file was dragged out");
     if (options_.takeFocus && GetForegroundWindow() != window_) SetForegroundWindow(window_);
 }
 

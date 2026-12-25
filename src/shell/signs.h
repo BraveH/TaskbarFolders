@@ -5,7 +5,7 @@
 
 namespace tbf {
 
-enum class Sign { None, Open, Admin, Location, Properties, Grid, Rename, Remove, Edit, Close, End, Settings };
+enum class Sign { None, Open, Admin, Location, Properties, Grid, Rename, Remove, Edit, Close, End, Settings, Keep };
 
 // `side` across, its corner at `x`, `y`, in the brush's colour.
 void DrawSign(ID2D1RenderTarget* target, Sign sign, float x, float y, float side, ID2D1Brush* brush);

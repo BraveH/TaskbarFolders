@@ -44,6 +44,7 @@
 #include "../shell/log.h"
 #include "change.h"
 #include "dock.h"
+#include "drop.h"
 #include "entries.h"
 #include "jump.h"
 #include "list.h"
@@ -604,6 +605,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         CoUninitialize();
         LocalFree(arguments);
         return read ? 0 : 1;
+    }
+    if (arguments && count == tbf::run::kDropArguments && wcscmp(arguments[1], tbf::run::kDrop) == 0) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (FAILED(OleInitialize(nullptr))) return 1;
+        const tbf::drop::Request request = {arguments[2], reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3]))),
+                                            wcstoul(arguments[4], nullptr, 10), reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[5])))};
+        tbf::words::Use(arguments[6]);
+        LocalFree(arguments);
+        tbf::LogOpen(request.data);
+        tbf::drop::Take(request);
+        OleUninitialize();
+        return 0;
     }
     if (arguments && count == 4 && wcscmp(arguments[1], tbf::run::kFindSpots) == 0) {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

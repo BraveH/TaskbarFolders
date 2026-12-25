@@ -27,13 +27,13 @@ namespace tbf::panel {
 #ifdef TBF_TEST
 int g_leakOnPurpose;
 #endif
+std::atomic<int> g_faults{0};
 
 namespace {
 
 SRWLOCK g_pendingLock = SRWLOCK_INIT;
 Opening g_pending;
 std::atomic<HWND> g_window{nullptr};
-std::atomic<int> g_faults{0};
 HANDLE g_thread;
 HINSTANCE g_instance;
 Options g_options;
@@ -129,6 +129,7 @@ void Panel::Begin() {
     mark = mark || GetEnvironmentVariableW(L"TBF_TEST_MARKS", nullptr, 0) != 0;
 #endif
     if (mark) marks_.Start(g_instance, window_, options_.dataDirectory);
+    Listen(true);
 }
 
 // Releases in dependency order and makes Direct3D destroy what it had only queued.
@@ -232,6 +233,7 @@ RECT Panel::BodyOf(float width, float bodyHeight) const {
         const float middle = (anchor_.left + anchor_.right) / 2.0f - followedBy_;
         left = Between(middle - wide / 2, monitor_.left + margin, monitor_.right - margin - wide);
         top = side_ == Side::Top ? anchor_.bottom + out : anchor_.top - out - tall;
+        if (beside_) left = beside_ < 0 ? avoid_.left - margin - wide : avoid_.right + margin;
     }
     const LONG x = std::lround(left), y = std::lround(top);
     return {x, y, x + static_cast<LONG>(std::ceil(wide)), y + static_cast<LONG>(std::ceil(tall))};
@@ -311,12 +313,16 @@ bool Panel::Paint(Slot& slot, Page& page) {
     }
     else if (page.own)
         view.empty = Say(page.known == live::Known::Unreadable ? L"It cannot be read" : L"Looking\x2026");
-    std::wstring question;
+    std::wstring question, aim;
     if (current) {
         view.over = over_;
         if (page.kind == Kind::Results) view.search = &search_;
         if (!notice_.empty()) view.hint = notice_.c_str(), view.action = noticeAction_;
-        else if ((holding_ || lift_.moving) && Editable(page) && page.folder->items.size() > 1) view.hint = Say(L"Drag to rearrange");
+        else if (lift_.moving && lift_.out) view.hint = Say(L"Let go to remove it");
+        else if (outside_.over && outside_.on != DropOn::Nothing) aim = Say(L"Let go to put it in {0}", {AimName()}), view.hint = aim.c_str();
+        else if ((holding_ || lift_.moving) && Editable(page) && !page.folder->items.empty())
+            view.hint = page.folder->items.size() > 1 ? Say(L"Drag to rearrange, out to remove") : Say(L"Drag out to remove");
+        view.kept = kept_;
         if (renaming_ >= 0) view.renamed = renaming_, view.name = &name_;
         if (lift_.moving) {
             view.moving = lift_.item;
@@ -324,6 +330,9 @@ bool Panel::Paint(Slot& slot, Page& page) {
             view.dragY = lift_.at.y;
             view.landing = lift_.landing;
             if (lift_.back) view.over = Part::Back;
+        } else if (outside_.over) {
+            view.landing = outside_.landing;
+            if (outside_.back) view.over = Part::Back;
         }
         if (page.kind == Kind::Question) {
             question = Question();
@@ -362,6 +371,7 @@ void Panel::SetRegion(const RECT& area) {
     region_ = area;
     const HRGN region = CreateRectRgnIndirect(&area);
     if (region && !SetWindowRgn(window_, region, TRUE)) DeleteObject(region);  // else Windows owns it
+    TellPlace();
 }
 
 // Ease-out cubic from `from` to `to`, evaluated by the compositor.
@@ -623,7 +633,7 @@ bool Panel::Remake() {
 // An opening that came to nothing: the taskbar is not held up for it, and no unseen window is left
 // on top to swallow clicks.
 void Panel::Abandon() {
-    open_ = false;
+    open_ = kept_ = false;
     KillTimer(window_, kFollowTimer);
     KillTimer(window_, kWatchTimer);
     KillTimer(window_, kProbeTimer);
@@ -651,6 +661,7 @@ bool Panel::Show(const Opening& request) {
     StopSlide();
     EndDrag();
     wheel_ = 0;
+    kept_ = kept_ && open_;  // with another folder in it, too
     open_ = false;
     LeaveStandIn();  // of the folder this one takes the place of
     docked_ = request.docked;
@@ -699,6 +710,7 @@ bool Panel::Show(const Opening& request) {
     followedBy_ = 0;  // before anything is placed by it
     following_ = false;
     pin_ = anchor_;
+    avoid_ = request.avoid;
 
     limits_ = {};
     limits_.side = side_;
@@ -716,6 +728,20 @@ bool Panel::Show(const Opening& request) {
     limits_.paged = folder && folder->paged;
     limits_.maxColumns = folder ? folder->maxColumns : 0;
     limits_.maxRows = folder ? folder->maxRows : 0;
+    // Nothing can be put in front of the Start menu: beside it, then, where the pin is if there is room for four, and with as
+    // many in a row as fit.
+    beside_ = 0;
+    if (!Upright(side_) && avoid_.right > avoid_.left) {
+        const RECT body = BodyOf(WidthLimit(limits_), HeightLimit(limits_, kTallestCell));
+        if (body.left < avoid_.right && body.right > avoid_.left && body.top < avoid_.bottom && body.bottom > avoid_.top) {
+            const float before = (avoid_.left - monitor_.left) / scale_ - 2 * kScreenMargin, after = (monitor_.right - avoid_.right) / scale_ - 2 * kScreenMargin;
+            const bool first = anchor_.left + anchor_.right < avoid_.left + avoid_.right;
+            const float here = first ? before : after, there = first ? after : before;
+            const bool own = here >= 4 * kCellWidth + 2 * kPadding || here >= there;
+            beside_ = first == own ? -1 : 1;
+            limits_.roomWide = (std::max)(own ? here : there, 1.0f);
+        }
+    }
 
     // The window is as large as the largest page may be, so that stepping between folders never
     // has to move or resize it; its region keeps it to the page on screen.
@@ -747,13 +773,18 @@ bool Panel::Show(const Opening& request) {
     holding_ = false;
     lift_ = {};
     EndNotice();
-    removed_.any = false;
+    removed_.any = added_.any = false;
     refocused_ = 0;
     probed_ = false;
     Place(Current());
+    if (request.dragged && Behind(Current())) {
+        Log(L"panel: there is no room beside the Start menu");
+        return false;
+    }
 
     // From the Dock, Explorer's taskbar has no part in it: it is often hidden, and is not to be brought up.
-    const bool shown = settings.keepTaskbarShown && !docked_, owned = options_.takeFocus && shown;
+    // Nor is it the owner while something is dragged: a button is down.
+    const bool shown = settings.keepTaskbarShown && !docked_, owned = options_.takeFocus && shown && !request.dragged;
     SetOwner(owned ? TaskbarOn(monitor) : nullptr);
     HoldTaskbar(shown ? TaskbarOn(monitor) : nullptr);
     SetWindowPos(window_, HWND_TOPMOST, bounds_.left, bounds_.top, width, height, SWP_NOACTIVATE);
@@ -810,7 +841,7 @@ bool Panel::Show(const Opening& request) {
     BOOL foreground = FALSE;
     if (options_.takeFocus) SetTimer(window_, kWatchTimer, 40, nullptr);
     ShowWindow(window_, SW_SHOWNA);
-    if (options_.takeFocus) {
+    if (options_.takeFocus && !request.dragged) {
         // Someone quick is on the next click already: the taskbar is not to lose the focus in the middle
         // of it. Asked here and not sooner, since showing the window takes a while and lets messages in.
         presses_ |= Presses();
@@ -844,7 +875,9 @@ void Panel::Close(const wchar_t* reason) {
     if (!open_) return;
     EndRename(true);  // as File Explorer: a name typed is a name given
     EndLift();
-    open_ = false;
+    open_ = kept_ = false;
+    outside_.over = outside_.opened = false;
+    TellPlace();
     HoldTaskbar(nullptr);
     LeaveStandIn();
     DropList();
@@ -896,6 +929,7 @@ void Panel::FinishClosing() {
     open_programs_ = {};
     config_.reset();
     removed_ = {};
+    added_ = {};
     if (edited_) {
         // The folders' own pictures, and those of the pins, are drawn by Settings.
         edited_ = false;
@@ -1213,7 +1247,7 @@ void Panel::Activate(int index, bool keyboard, launch::Verb verb) {
     Log(L"panel: chose \"%s\"", item.name.c_str());
     AllowSetForegroundWindow(ASFW_ANY);  // while we still have the foreground to give
     launch::Post({item.target, item.args, item.workingDir, verb, {}, docked_});
-    Close(L"item chosen");
+    Leave(L"item chosen");
 }
 
 // A program or a shortcut, which the taskbar has a list of its own for.
@@ -1273,10 +1307,10 @@ LRESULT Panel::List(WPARAM token, run::Jump what) {
     OffsetRect(&page, bounds_.left, bounds_.top);
     switch (what) {
         case run::Jump::Failed: PostMessageW(window_, kMenuMessage, generation_, 0); return 1;
-        case run::Jump::Chosen: Close(L"chosen from the list"); return 1;
+        case run::Jump::Chosen: Leave(L"chosen from the list"); return 1;
         case run::Jump::Away:  // a press on the pin closes the panel by itself
             if (!PtInRect(&page, cursor) && !PtInRect(&pin_, cursor)) {
-                Close(L"clicked elsewhere");
+                Leave(L"clicked elsewhere");
                 return 1;
             }
             [[fallthrough]];
@@ -1442,7 +1476,7 @@ void Panel::MenuChosen(int command, unsigned token) {
     const auto start = [this](launch::Request request, const wchar_t* reason) {
         AllowSetForegroundWindow(ASFW_ANY);  // while we still have the foreground to give
         launch::Post(std::move(request));
-        Close(reason);
+        Leave(reason);
     };
     if (command >= kMenuEntries) {
         const size_t which = command - kMenuEntries;
@@ -1462,7 +1496,7 @@ void Panel::MenuChosen(int command, unsigned token) {
         case kMenuRemove: return Remove(asked.index);
         case kMenuClose:  // as their title bars' close buttons would; a program may still ask about unsaved work
             for (const HWND each : asked.windows) PostMessageW(each, WM_SYSCOMMAND, SC_CLOSE, 0);
-            return Close(L"windows closed");
+            return Leave(L"windows closed");
         case kMenuEnd: {
             launch::Request request;
             request.verb = launch::Verb::End;
@@ -1697,7 +1731,7 @@ void Panel::Key(WPARAM key) {
             case VK_UP: return MoveBy(-columns);
             case VK_DOWN: return MoveBy(columns);
             case VK_DELETE: return Remove(selected);
-            case 'Z': return PutBack();
+            case 'Z': return Undo();
         }
     }
     if (control && key == 'F' && !searching) return StartSearch(0);
@@ -1707,7 +1741,9 @@ void Panel::Key(WPARAM key) {
     const int from = selected >= 0 ? selected : (page.hover >= 0 ? page.hover : top);
     const bool fresh = selected < 0;  // the first arrow only shows where we are
     switch (key) {
-        case VK_ESCAPE: return pages_.size() > 1 ? Back(true) : Close(L"Esc");
+        case VK_ESCAPE:
+            if (lift_.moving) return EndLift(), Repaint();  // it stays where it was
+            return pages_.size() > 1 ? Back(true) : Close(L"Esc");
         case VK_BACK:  // while searching it takes a letter away
             if (searching) return;
             erased_ = true;
@@ -1744,7 +1780,7 @@ void Panel::Key(WPARAM key) {
 }
 
 void Panel::Deactivated() {
-    if (!open_ || listOpen_ || draggingOut_) return;
+    if (!open_ || listOpen_ || draggingOut_ || Staying()) return;
     presses_ |= Presses();
     // Pressing our own pin takes the focus first; its Launch must not reopen us.
     POINT cursor = {};
@@ -1759,7 +1795,10 @@ void Panel::Deactivated() {
     // Right after opening, the taskbar can take the focus back as it finishes the click. Not once a
     // button has gone down again: that is the next click, often on another folder's pin, and taking the
     // focus from the taskbar in the middle of it would make it drop the click.
-    if (options_.takeFocus && !presses_ && GetTickCount64() - openedAt_ < 700 && refocused_ < 3) {
+    // Nor is it the user's doing when the Start menu goes away, or the window that something was dragged out of comes to the
+    // front, now that it has been dropped here.
+    const ULONGLONG now = GetTickCount64();
+    if (options_.takeFocus && !presses_ && (now - openedAt_ < 700 || now - droppedAt_ < kSettlesMs) && refocused_ < 3) {
         PostMessageW(window_, kRefocusMessage, 0, 0);
         return;
     }
@@ -1879,7 +1918,7 @@ void Panel::Switch(HWND chosen) {
     if (IsIconic(chosen)) ShowWindowAsync(chosen, SW_RESTORE);
     const HWND popup = GetLastActivePopup(chosen);  // a dialog it is waiting on comes with it
     SetForegroundWindow(popup && IsWindowVisible(popup) ? popup : chosen);
-    Close(L"window chosen");
+    Leave(L"window chosen");
 }
 
 LRESULT Panel::Answer(Query question, LPARAM extra) {
@@ -1896,6 +1935,7 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
     if (question == Query::Follows) return follows_;
     if (question == Query::Marks) return MAKELONG(marks_.Shown(), marks_.Token());
     if (question == Query::Readers) return reader::Reader::Handed();
+    if (question == Query::Dragging) return MAKELONG(outside_.token != 0, kept_);
     if (question == Query::Moving) return held_ || slide_.running || preview_.Fading() ? 1 : 0;
     if (!open_) return -1;
     Page& page = Current();
@@ -1955,6 +1995,7 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
                             : part == Part::Action && noticeAction_ ? painter_.ActionButton(noticeAction_, page.layout)
                             : part == Part::Search ? Painter::SearchButton(page.layout)
                             : part == Part::Settings ? Painter::SettingsButton(page.layout)
+                            : part == Part::Keep ? Painter::KeepButton(page.layout)
                                                    : Box{};
             if (box.right <= box.left) return -1;
             const POINT at = ClientPoint(page, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
@@ -1970,7 +2011,7 @@ LRESULT Panel::Answer(Query question, LPARAM extra) {
 
 LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
-        case kToggleMessage: OnToggle(); return 0;
+        case kToggleMessage: wParam ? OpenForDrag(wanted_) : OnToggle(); return 0;
         case kQueryMessage: return Answer(static_cast<Query>(wParam), lParam);
         case kPreviewChose: Switch(reinterpret_cast<HWND>(wParam)); return 0;
         case run::kJumpMessage: return List(wParam, static_cast<run::Jump>(lParam));
@@ -1995,6 +2036,13 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case kTakeFocus:
             if (open_ && docked_ && GetForegroundWindow() != window) SetForegroundWindow(window);
             return 0;
+        case kDragBegan:
+            dragger_ = reinterpret_cast<HWND>(wParam);
+            dragSpent_ = false;
+            LookForDrag();
+            return 0;
+        case kDragMessage: return DragAt(static_cast<DWORD>(wParam), lParam);
+        case kDropAsk: return TellWhere(static_cast<DWORD>(wParam));
         case reader::kAskMessage: return reader_.Told(wParam);
         case kMenuChose: MenuChosen(static_cast<int>(wParam), static_cast<unsigned>(lParam)); return 0;
         case kUseMessage:
@@ -2007,6 +2055,8 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
             if (data && data->dwData == kPinRequest) return TakePin(*data);
             if (data && data->dwData == kEntriesFound) return TakeEntries(*data);
+            if (data && data->dwData == kDragRequest) return TakeDrag(*data);
+            if (data && data->dwData == kDropped) return TakeDropped(*data);
             if (data && data->dwData == kSpots) {
 #ifdef TBF_TEST
                 if (g_leakOnPurpose == 15) CoTaskMemAlloc(64);
@@ -2041,11 +2091,11 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             if (LOWORD(wParam) == WA_INACTIVE) Deactivated();
             return 0;
         case kRefocusMessage: {
-            if (!open_) return 0;
+            if (!open_ || Staying()) return 0;
             const HWND front = GetForegroundWindow();
             if (front == window) return 0;
             presses_ |= Presses();
-            if (presses_ || (front && !IsTaskbar(front) && !(docked_ && IsStandIn(front)))) {
+            if (presses_ || (front && !IsTaskbar(front) && !(docked_ && IsStandIn(front)) && GetTickCount64() - droppedAt_ >= kSettlesMs)) {
                 Close(L"focus lost");
                 return 0;
             }
@@ -2107,11 +2157,13 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_MOUSEMOVE: {
             if (!open_ || menu_.Shown()) return 0;
-            Page& page = Current();
             if (!trackingMouse_) {
                 TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, window, 0};
                 trackingMouse_ = TrackMouseEvent(&track) != FALSE;
+                if (kept_) Freshen();
+                if (!open_) return 0;
             }
+            Page& page = Current();
             const POINTF point = PagePoint(lParam);
             if (dragging_) {
                 const float travel = page.layout.GridHeight() - page.layout.ThumbHeight();
@@ -2186,7 +2238,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                               page.layout.width + (side_ == Side::Right ? out : 0),
                               page.layout.bodyHeight + (side_ == Side::Bottom ? out : 0)};
             if (!body.Has(mirrored_ ? page.layout.width - point.x : point.x, point.y)) {  // in the shadow: as good as outside
-                Close(L"clicked outside");
+                Leave(L"clicked outside");
                 return 0;
             }
             if (renaming_ >= 0) {  // done with the name; the press does nothing more
@@ -2350,7 +2402,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 if (open_) presses_ |= Presses();
                 // The Dock takes the focus from nobody, so a press on it has to be seen here even while we have it;
                 // but not one that began in the panel.
-                if (open_ && !listOpen_ && !draggingOut_ && AnyButtonDown() &&
+                if (open_ && !listOpen_ && !draggingOut_ && !Staying() && AnyButtonDown() &&
                     (GetForegroundWindow() != window || (docked_ && !GetCapture()))) {
                     POINT cursor = {};
                     GetCursorPos(&cursor);
@@ -2378,6 +2430,10 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             }
             if (wParam == kLiftTimer) {
                 LiftOn();
+                return 0;
+            }
+            if (wParam == kDragTimer) {
+                DragOn();
                 return 0;
             }
             if (wParam == Marks::kTimer) {
@@ -2439,9 +2495,11 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
             open_ = false;
+            outside_ = {};
             HoldTaskbar(nullptr);
             LeaveStandIn();
             marks_.Stop();
+            Listen(false);
             OnBarOver();
             reader_.Stop();
             preview_.Release();  // while their windows, which ours owns, are still there
@@ -2464,7 +2522,8 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
 void Panel::Fault(DWORD code, UINT message) {
     const int faults = ++g_faults;
     Log(L"panel: contained fault 0x%08lX in message 0x%X (%d of %d)", code, message, faults, kMostFaults);
-    open_ = false;
+    open_ = kept_ = false;
+    outside_ = {};
     HoldTaskbar(nullptr);
     LeaveStandIn();
     listOpen_ = false;
@@ -2475,7 +2534,7 @@ void Panel::Fault(DWORD code, UINT message) {
     renaming_ = kNothing;
     lift_ = {};
     for (const UINT_PTR timer : {kSlideTimer, kSnapTimer, kWatchTimer, kProbeTimer, kFollowTimer, kNoticeTimer, kLiftTimer, kOpenTimer,
-                                 kHoverTimer, kLingerTimer, kJumpTimer, kFindTimer})
+                                 kHoverTimer, kLingerTimer, kJumpTimer, kFindTimer, kDragTimer})
         KillTimer(window_, timer);
     SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
@@ -2752,7 +2811,7 @@ bool RenderPng(const std::wstring& path, const std::wstring& dataDirectory, cons
         view.name = &name;
     }
     if (picture.moving >= 0) {
-        view.hint = Say(L"Drag to rearrange");
+        view.hint = Say(L"Drag to rearrange, out to remove");
         view.moving = picture.moving;
         view.landing.before = picture.before;
         view.landing.into = picture.inside;

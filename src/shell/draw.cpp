@@ -412,15 +412,19 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
         brush->SetColor(D2D1::ColorF(theme.ink, 0.95f));
         Text(target, view.action, back_.Get(), flip(button), brush);
     } else if (!view.asked && !view.hint) {
-        const Box button = SearchButton(layout), settings = SettingsButton(layout);
-        after = layout.width - button.left + 2.0f;
+        const Box button = SearchButton(layout), settings = SettingsButton(layout), keep = KeepButton(layout);
+        after = layout.width - keep.left + 2.0f;
+        const auto sign = [&](Sign which, const Box& box, float side, float strength) {
+            const Box at = flip(box);
+            brush->SetColor(D2D1::ColorF(theme.ink, strength));
+            DrawSign(target, which, (at.left + at.right - side) / 2, (at.top + at.bottom - side) / 2, side, brush);
+        };
+        if (view.kept || view.over == Part::Keep) wash(keep);
+        sign(Sign::Keep, keep, 14.0f, view.kept ? 1.0f : view.over == Part::Keep ? 0.9f : 0.42f);
         if (view.over == Part::Search) wash(button);
         glass((button.left + button.right) / 2, (button.top + button.bottom) / 2, view.over == Part::Search ? 0.9f : 0.42f);
         if (view.over == Part::Settings) wash(settings);
-        constexpr float kCog = 15.0f;
-        const Box cog = flip(settings);
-        brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Settings ? 0.9f : 0.42f));
-        DrawSign(target, Sign::Settings, (cog.left + cog.right - kCog) / 2, (cog.top + cog.bottom - kCog) / 2, kCog, brush);
+        sign(Sign::Settings, settings, 15.0f, view.over == Part::Settings ? 0.9f : 0.42f);
     }
     // In the middle of the panel where it fits there, and else in the middle of what the buttons leave.
     const wchar_t* const said = view.hint ? view.hint : view.title;

@@ -1,5 +1,6 @@
 // The panel's window: what it shows, what it holds and what it does. panel.cpp has opening and closing,
-// drawing, going into folders and the messages; panelwork.cpp the rest.
+// drawing, going into folders and the messages; paneldrag.cpp what is dragged in from outside, and staying open meanwhile;
+// panelwork.cpp the rest.
 #pragma once
 #include "panel.h"
 #include "pins.h"
@@ -11,6 +12,7 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -58,6 +60,9 @@ constexpr double kFollowSeconds = 0.22;  // the callout's slide after the button
 constexpr size_t kMostPinsWaiting = 64;
 constexpr UINT_PTR kPinTimer = 16;      // a pin whose files something else had to itself: another try
 constexpr UINT kPinAgainMs = 300;
+constexpr ULONGLONG kSettlesMs = 1500;  // after a drop: whose window is in front
+constexpr UINT kDragBegan = WM_APP + 24;  // something has the mouse for a drag: which window
+constexpr UINT_PTR kDragTimer = 17;     // something is being dragged from elsewhere
 constexpr int kMostPinTries = 10;       // the editor waits a second longer than all of them take
 constexpr UINT kUseMessage = WM_APP + 14;  // wParam: what a screen reader has pressed; lParam: on which page
 constexpr UINT kMenuMessage = WM_APP + 10;  // the list could not be had: the plain menu
@@ -86,9 +91,11 @@ constexpr size_t kMostFound = 60;          // of a search: more is a reason to t
 // TBF_TEST_LEAK: 1 surface, 2 bytes, 3 icon bitmap, 4 handle, 5 pages (each per open), 8 animation (per step),
 // 9 a window picture never given back, 11 a block for every pin asked for, 12 for every move of a button,
 // 13 for every change to the folders, 14 for every look at a directory, 15 for every answer about the
-// taskbar's buttons, 16 for every time a screen reader asks, 17 for every window that stands in for a folder
+// taskbar's buttons, 16 for every time a screen reader asks, 17 for every window that stands in for a folder,
+// 18 for every answer about a program's list, 21 for every drop
 extern int g_leakOnPurpose;
 #endif
+extern std::atomic<int> g_faults;  // so many that the panel has survived
 
 enum class Kind {
     Folder,    // one from the configuration, or a directory
@@ -123,6 +130,8 @@ struct Page {
 struct Opening : OpenRequest {
     bool docked = false;
     DockRequest dock = {};
+    bool dragged = false;  // for what is being dragged, whose pointer rests on the pin
+    RECT avoid = {};       // the Start menu, then: the panel goes beside it
 };
 
 struct Slot {  // one of the two page pictures; two, so that one can fade into the other
@@ -250,6 +259,28 @@ private:
     void Drop();
     void EndLift();
     void LiftOn();  // near an edge
+    bool GoOn(POINTF point, ULONGLONG& edge);
+    void Undo();
+
+    // What is dragged in from outside, which TbfOpen.exe takes (common\product.h, DragRequest), and staying open.
+    void Listen(bool on);  // to Windows, which says when a drag begins
+    void LookForDrag();
+    void DragOn();  // every moment while something is
+    LRESULT TakeDrag(const COPYDATASTRUCT& data);
+    void OpenForDrag(const Opening& request);
+    LRESULT DragAt(DWORD token, LPARAM where);
+    void Aim(POINTF point);  // where it would go
+    std::wstring AimName();
+    LRESULT TellWhere(DWORD token);
+    LRESULT TakeDropped(const COPYDATASTRUCT& data);
+    void TakeOut();  // again, what was added
+    void TellPlace();
+    void EndOutside(bool dropped);
+    bool Behind(const Page& page) const;  // the Start menu
+    bool Staying() const { return kept_ || outside_.token; }
+    void Leave(const wchar_t* reason);  // closes, unless it is kept open
+    bool Reread();   // the configuration, if it has changed; true if so
+    void Freshen();  // one that is kept open, when the pointer comes back
     void Notice(const std::wstring& text, const wchar_t* action);
     void EndNotice();
     bool ParentTakes();  // the page this one was opened from is a folder that can take an item back
@@ -359,8 +390,42 @@ private:
         POINTF from = {}, at = {};
         Landing landing;
         bool back = false;      // over the way back: into the folder above
+        bool out = false;       // well outside the panel: out of the folder
         ULONGLONG edge = 0;     // since when it is at a side of a paged folder
     } lift_;
+    struct {
+        DWORD token = 0;        // 0: nothing is dragged in from outside
+        HWND helper = nullptr;  // TbfOpen.exe's window, once it has said that it is there
+        ULONGLONG asked = 0;    // when it was started
+        bool opened = false;    // the panel, for this
+        bool over = false;      // the panel
+        POINTF at = {};
+        DropOn on = DropOn::Nothing;
+        edit::Address folder;   // where to
+        int index = 0;
+        std::wstring directory;
+        DWORD serial = 0;       // another one for another directory
+        Landing landing;
+        bool back = false;
+        int resting = kNothing;  // on this folder of the page, or kOnBack
+        ULONGLONG since = 0, edge = 0, away = 0;
+    } outside_;
+    static constexpr int kOnBack = -2;
+    Opening wanted_;            // the folder its pointer rests on
+    DWORD dragToken_ = 0;
+    HWND dragger_ = nullptr;    // has the mouse while something is dragged (common\drag.h)
+    HWINEVENTHOOK dragHook_ = nullptr;
+    bool dragSpent_ = false;    // this drag has had its TbfOpen.exe
+    struct {
+        edit::Address folder;
+        int index = 0, count = 0;
+        std::wstring name;      // of the folder
+        bool any = false;
+    } added_;
+    bool kept_ = false;         // open until its button, its pin or Esc is pressed
+    ULONGLONG freshAt_ = 0, changedAt_ = 0;
+    RECT avoid_ = {};           // on the screen: the Start menu
+    int beside_ = 0;            // it, left -1 or right 1
     std::wstring notice_;       // said in the title's place
     const wchar_t* noticeAction_ = nullptr;
     struct {
@@ -394,6 +459,7 @@ private:
     int active_ = 0;  // the slot showing the current page
     int pressed_ = kNothing;
     int refocused_ = 0;
+    ULONGLONG droppedAt_ = 0;
     unsigned generation_ = 0;  // bumped by every open and step, to notice changes under a menu
     float dragOffset_ = 0;
     float scale_ = 1;

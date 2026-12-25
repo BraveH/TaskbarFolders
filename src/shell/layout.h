@@ -186,7 +186,7 @@ struct Limits {
     int maxColumns = 0, maxRows = 0;  // the folder's own limits, instead of the shares; 0 = none
     bool paged = false;
     Side side = Side::Bottom;
-    float roomWide = 0;  // for the body beside an upright bar; 0: as much as the monitor has
+    float roomWide = 0;  // for the body beside an upright bar, or the Start menu; 0: as much as the monitor has
 };
 
 // How a page's cells are: as tall as its names and notes need, with icons of one size.

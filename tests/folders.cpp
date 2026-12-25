@@ -116,6 +116,30 @@ void Changes() {
           "a pin's own identity, and an item that is elsewhere by now");
     Check(Names(Read(tbf::json::Write(file))->folders[0])[1] == L"\"Q\" \x0645", "renamed to what needs escaping");
     Check(!tbf::change::Apply(file, {L"remove", L"TaskbarFolders.Folder.a\x1f" L"0|Gone", L"", 0, L""}, undo), "what is gone is not removed");
+
+    // What is dropped on the panel comes in as one change, and goes again as one.
+    const tbf::change::Request add = {L"add", L"", L"TaskbarFolders.Folder.a\x1f" L"1|3D", 1, L"",
+                                      {{L"Notes", L"C:\\Some where\\Notes.txt", L"a.png"}, {L"Site", L"https://example.com/?a=1&b=2", L""}}};
+    file = Parse(kSmall);
+    Check(tbf::change::Apply(file, add, undo), "two are added");
+    auto added = Read(tbf::json::Write(file));
+    Check(added && Names(added->folders[0].items[1]) == List{L"Two", L"Notes", L"Site", L"Three"}, "between the others");
+    Check(added && added->folders[0].items[1].items[1].target == L"C:\\Some where\\Notes.txt" && added->folders[0].items[1].items[1].icon == L"a.png" &&
+              added->folders[0].items[1].items[2].target == L"https://example.com/?a=1&b=2" && !added->folders[0].items[1].items[1].runAsAdmin,
+          "with what they open and their pictures");
+    Check(added && added->folders[0].items[1].icon.empty() && added->folders[0].icon.empty(), "and the folder's picture is made again");
+    const Address first = create.Child(1).Child(1);
+    Check(added && tbf::change::Apply(file, {L"takeout", tbf::edit::Text(*added, first), L"", 2, L""}, undo), "taken out again");
+    Check(Names(Read(tbf::json::Write(file))->folders[0].items[1]) == List{L"Two", L"Three"}, "both of them, and nothing else");
+    const auto without = added ? tbf::edit::Apply(*added, {Change::Kind::TakeOut, first, {}, 2}, item, landed) : nullptr;
+    Check(without && Names(without->folders[0].items[1]) == List{L"Two", L"Three"} && landed == create.Child(1), "in the panel too");
+    Check(added && !tbf::edit::Apply(*added, {Change::Kind::TakeOut, first, {}, 4}, item, landed), "but not more than there are");
+    file = Parse(kSmall);
+    Check(!tbf::change::Apply(file, {L"add", L"", L"TaskbarFolders.Folder.a\x1f" L"4|Files", 0, L"", {{L"N", L"n", L""}}}, undo), "nothing goes into a live folder");
+    Check(!tbf::change::Apply(file, {L"add", L"", L"TaskbarFolders.Folder.gone", 0, L"", {{L"N", L"n", L""}}}, undo), "nor into one that is gone");
+    Check(tbf::change::Apply(file, {L"add", L"", L"TaskbarFolders.Folder.b", 99, L"", {{L"N", L"n", L""}}}, undo) &&
+              Names(Read(tbf::json::Write(file))->folders[1]) == List{L"One", L"N"},
+          "past the last is at the end");
 }
 
 // The panel changes its copy and TbfOpen.exe the file. They have to come to the same, whatever is done.
@@ -163,11 +187,15 @@ void SameEitherWay() {
                 walk(walk, config->folders[i], at);
             }
             if (all.empty()) break;
-            Change change = {static_cast<Change::Kind>(pick(5))};
+            Change change = {static_cast<Change::Kind>(pick(6))};
             change.item = change.kind == Change::Kind::Unask ? folders[pick(static_cast<int>(folders.size()))] : all[pick(static_cast<int>(all.size()))];
             change.folder = folders[pick(static_cast<int>(folders.size()))];
             change.index = pick(7) - 1;
             change.name = L"r" + std::to_wstring(step);
+            if (change.kind == Change::Kind::TakeOut) {
+                if (pick(4)) continue;  // they would soon be empty
+                change.index = pick(3);
+            }
             if (change.kind == Change::Kind::PutBack) {
                 if (!any) continue;
                 change.folder = home;
@@ -190,6 +218,9 @@ void SameEitherWay() {
                 home = change.item.Parent();
                 index = change.item.steps.back();
                 any = true;
+            } else if (change.kind == Change::Kind::TakeOut) {
+                any = false;
+                Check(landed == change.item.Parent(), "the folder is what is left");
             } else if (change.kind != Change::Kind::Unask && change.kind != Change::Kind::Rename) {
                 any = false;  // the way back may lead elsewhere now
                 const Item* const at = tbf::edit::At(*edited, landed);

@@ -82,6 +82,7 @@ struct Options {
     bool files;    // a live folder, with other files in it every time
     bool marks;    // the bars under the folders' buttons on the taskbar
     bool icons;    // the same on the icons themselves, of a taskbar there is a way into
+    bool drop;     // things dragged in from outside, and the panel kept open
     bool dock;     // opened from the Dock of RustyFiles, with a window that stands in for the folder
     bool menus;    // from there and from Windows' taskbar by turns, and the menus either has
     bool reader;   // another program reads the panel all the while, as Narrator does
@@ -1754,6 +1755,14 @@ void OpenAndWork(HWND window, int cycle) {
     SendMessageW(window, WM_LBUTTONUP, 0, Beside(from, 60));
     Expect(Ask(window, tbf::Query::Open) == 1, L"and letting go then opens nothing");
 
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON | MK_CONTROL, from);
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, Beside(from, 60));
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, Beside(from, -3000));
+    SendMessageW(window, WM_LBUTTONUP, 0, Beside(from, -3000));
+    Expect(Ask(window, tbf::Query::Items) == 7 && Ask(window, tbf::Query::Open) == 1, L"dragged out it is removed");
+    WithControl(window, 'Z');
+    Expect(Ask(window, tbf::Query::Items) == 8, L"and Ctrl+Z puts it back");
+
     Key(window, VK_HOME);
     WithControl(window, VK_RIGHT);
     Expect(Ask(window, tbf::Query::Selected) == 1, L"with Ctrl the arrows move it");
@@ -2129,6 +2138,124 @@ void OpenOnIcons(HWND window, int cycle) {
     }
 }
 
+// Things dragged in from outside. This process is TbfOpen.exe here: it has the window they are dropped on, says where the
+// pointer is, and writes what was dropped into the file.
+tbf::DropInto g_dropInto;
+
+LRESULT CALLBACK HearDrop(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_COPYDATA) {
+        const auto* const data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+        if (data->dwData != tbf::kDropInto || data->cbData != sizeof(g_dropInto)) return 0;
+        g_dropInto = *static_cast<const tbf::DropInto*>(data->lpData);
+        return 1;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void OpenAndDrop(HWND window, int cycle) {
+    constexpr int kAction = 3, kKeep = 8;  // shell\draw.h, Part
+    constexpr wchar_t kEight[] = L"TaskbarFolders.Folder.eight", kFiles[] = L"TaskbarFolders.Folder.files";
+    static DWORD token = 0;
+    static HWND target = nullptr;
+    static std::string original, added;
+    const std::wstring path = g_data + L"\\config.json";
+    const auto write = [&path](const std::string& text) { std::ofstream(path.c_str(), std::ios::binary | std::ios::trunc) << text; };
+    if (!target) {
+        WNDCLASSW windowClass = {};
+        windowClass.lpfnWndProc = HearDrop;
+        windowClass.hInstance = GetModuleHandleW(nullptr);
+        windowClass.lpszClassName = tbf::kDropClass;
+        RegisterClassW(&windowClass);
+        target = CreateWindowExW(WS_EX_TOOLWINDOW, tbf::kDropClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, windowClass.hInstance, nullptr);
+        std::ifstream in(path.c_str(), std::ios::binary);
+        original.assign(std::istreambuf_iterator<char>(in), {});
+        const size_t folder = original.find("\"eight\""), items = folder == std::string::npos ? folder : original.find('[', folder);
+        if (!target || items == std::string::npos) return Expect(false, L"get ready to drop things");
+        added = original;
+        added.insert(items + 1, R"({"kind":"app","name":"Dropped","target":"C:\\dropped.txt","args":"","icon":""},)");
+    }
+    const auto send = [window](HWND from, ULONG_PTR id, void* what, DWORD size) {
+        COPYDATASTRUCT data = {id, size, what};
+        return SendMessageW(window, WM_COPYDATA, reinterpret_cast<WPARAM>(from), reinterpret_cast<LPARAM>(&data));
+    };
+    const auto rest = [&](HWND from, DWORD number, const wchar_t* pin) {
+        tbf::DragRequest request = {from, number, GetSystemMetrics(SM_CXSCREEN) / 2, GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 4000};
+        wcscpy_s(request.appId, pin);
+        return send(from, tbf::kDragRequest, &request, sizeof(request));
+    };
+    const auto over = [&](LRESULT cell, int dx = 0) {
+        POINT at = {GET_X_LPARAM(cell) + dx, GET_Y_LPARAM(cell)};
+        ClientToScreen(window, &at);
+        return SendMessageW(window, tbf::kDragMessage, token, MAKELPARAM(at.x, at.y));
+    };
+    const auto on = [](LRESULT answer) { return static_cast<tbf::DropOn>(answer & 0xFF); };
+    const auto dragging = [&] { return LOWORD(Ask(window, tbf::Query::Dragging)) != 0; };
+    const auto kept = [&] { return HIWORD(Ask(window, tbf::Query::Dragging)) != 0; };
+
+    if (cycle % 2) {  // one that is open already, and stays so
+        Toggle(window, true, kEight);
+        Click(window, Ask(window, tbf::Query::Part, kKeep));
+        Expect(kept(), L"the button keeps it open");
+        Key(window, VK_RIGHT);
+        Key(window, VK_RETURN);
+        Expect(Ask(window, tbf::Query::Open) == 1, L"also when something in it has been opened");
+    }
+    ++token;
+    Expect(rest(window, token, L"") == 0 && !dragging(), L"a window of another kind is not listened to");
+    Expect(rest(target, token, L"") == 1 && dragging(), L"something is dragged");
+    Expect(rest(target, token + 1, kEight) == 0, L"by one at a time");
+    Expect(rest(target, token, kEight) == 1, L"and its pointer rests on a pin");
+    for (int i = 0; i < 2000 && !Ask(window, tbf::Query::Open); ++i) Sleep(i < 1000 ? 0 : 1);
+    Expect(Ask(window, tbf::Query::Open) == 1, L"which opens the folder");
+
+    Expect(on(over(Ask(window, tbf::Query::Cell, 4))) == tbf::DropOn::Folder, L"over a folder in it");
+    if (cycle % 5 == 0) {
+        for (int i = 0; i < 200 && !Ask(window, tbf::Query::Depth); ++i) Sleep(10);
+        Expect(Ask(window, tbf::Query::Depth) == 1, L"which opens when the pointer rests on it");
+        Expect(on(over(Ask(window, tbf::Query::Back))) == tbf::DropOn::Folder, L"as the one above does on the way back");
+        for (int i = 0; i < 200 && Ask(window, tbf::Query::Depth); ++i) Sleep(10);
+        Expect(Ask(window, tbf::Query::Depth) == 0, L"to it");
+    }
+    SendMessageW(window, tbf::kDragMessage, token, tbf::kDragAway);
+    Expect(SendMessageW(window, tbf::kDropAsk, token, 0) == 0, L"nothing is dropped beside it");
+
+    if (cycle % 4 == 2) {  // let go somewhere else
+        SendMessageW(window, tbf::kDragMessage, token, tbf::kDragOver);
+        Expect(!dragging() && !Ask(window, tbf::Query::Open), L"then it closes, as it came for this");
+        return;
+    }
+    over(Ask(window, tbf::Query::Cell, 0), -36);
+    g_dropInto = {};
+    Expect(SendMessageW(window, tbf::kDropAsk, token, 0) == 1 && g_dropInto.on == tbf::DropOn::Folder && g_dropInto.index == 0 &&
+               wcscmp(g_dropInto.text, kEight) == 0,
+           L"in front of the first");
+    SendMessageW(window, tbf::kDragMessage, token, tbf::kDragDropped);
+    Expect(!dragging() && Ask(window, tbf::Query::Open) == 1, L"dropped, and it stays open");
+    write(added);
+    tbf::Dropped dropped = {token, tbf::DropOn::Folder, 1, L"Dropped"};
+    Expect(send(target, tbf::kDropped, &dropped, sizeof(dropped)) == 1, L"it is in the file");
+    Expect(Ask(window, tbf::Query::Items) == 9 && Ask(window, tbf::Query::Selected) == 0, L"and shown");
+    if (cycle % 3) Click(window, Ask(window, tbf::Query::Part, kAction));
+    else WithControl(window, 'Z');
+    Expect(Ask(window, tbf::Query::Items) == 8, L"taken out again");
+    write(original);
+    Expect(send(target, tbf::kDropped, &dropped, sizeof(dropped) - 1) == 0, L"half a message is no message");
+
+    // And into a directory, whose own business it is what becomes of it.
+    ++token;
+    rest(target, token, L"");
+    Expect(rest(target, token, kFiles) == 1, L"another folder's pin");
+    for (int i = 0; i < 2000 && Ask(window, tbf::Query::Items) == 8; ++i) Sleep(i < 1000 ? 0 : 1);
+    Expect(on(over(Ask(window, tbf::Query::Cell, 0), -36)) == tbf::DropOn::Directory, L"a live one");
+    Expect(SendMessageW(window, tbf::kDropAsk, token, 0) == 1 && g_dropInto.on == tbf::DropOn::Directory, L"says which directory it is");
+    SendMessageW(window, tbf::kDragMessage, token, tbf::kDragDropped);
+    dropped = {token, tbf::DropOn::Directory, cycle % 3, L"found.tsv"};
+    send(target, tbf::kDropped, &dropped, sizeof(dropped));
+    Expect(kept() == (cycle % 2 != 0), L"kept open with another folder in it, too");
+    Key(window, VK_ESCAPE);
+    Expect(!Ask(window, tbf::Query::Open) && !kept(), L"Esc closes it all the same");
+}
+
 void OpenAndClose(HWND window, const Options& options, int cycle) {
     if (!window) return;
     if (options.icons) {
@@ -2151,6 +2278,7 @@ void OpenAndClose(HWND window, const Options& options, int cycle) {
         return;
     }
     if (options.pins) return AskForPins(window);
+    if (options.drop) return OpenAndDrop(window, cycle);
     if (options.styled) {
         OpenOnStyled(window, cycle);
         if (options.paced) HideNow(window);
@@ -2211,6 +2339,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
             : options.reader ? L", changing things while a screen reader reads"
             : options.work   ? L", searching and changing things"
             : options.files  ? L", with files"
+            : options.drop   ? L", with things dragged in"
             : options.marks  ? L", with bars on the taskbar"
             : options.icons  ? L", with marks on the icons"
             : options.styled ? L", on styled taskbars"
@@ -2241,7 +2370,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     // Heap size was measured to level off at about 2000 fast opens; anything less counts
     // the filling of caches as growth.
     const int warmUp = options.paced ? std::min(200, cycles)
-                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.marks || options.icons || options.styled
+                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.drop || options.marks || options.icons || options.styled
                            ? std::min(600, cycles)
                                                       : std::min(2000, cycles);
     const int step = cycles >= 24 ? cycles / 24 : 1;
@@ -2445,6 +2574,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--menus") == 0) options.menus = options.preview = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--work") == 0) options.work = true;
         else if (wcscmp(argv[i], L"--files") == 0) options.files = true;
+        else if (wcscmp(argv[i], L"--drop") == 0) options.drop = true;
         else if (wcscmp(argv[i], L"--marks") == 0) options.marks = options.preview = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--reader") == 0) options.reader = options.work = true;
         else if (wcscmp(argv[i], L"--styled") == 0) options.styled = g_trayStyled = true;

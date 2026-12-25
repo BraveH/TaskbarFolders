@@ -101,6 +101,10 @@ $runs = @(
     @('files',           'TbfShell.dll',       100,   0,   @('--files'),                    0, ''),
     @('debug-files',     'TbfShellTest_d.dll', 60,   0,   @('--files'),                    0, ''),
     @('canary-files',    'TbfShellTest_d.dll', 60,   0,   @('--files'),                    14, 'blocks of one size'),
+    # What is dragged in from outside, as TbfOpen.exe tells of it: only the test DLL takes its word that there is a drag.
+    @('drop',            'TbfShellTest_d.dll', 100,   0,   @('--drop'),                     0, ''),
+    @('still-drop',      'TbfShellTest_d.dll', 60,   0,   @('--drop'),                     0, ''),
+    @('canary-drop',     'TbfShellTest_d.dll', 60,   0,   @('--drop'),                     21, 'blocks of one size'),
     # The bars under the folders' buttons, as windows come and go and the buttons move.
     @('marks',           'TbfShellTest_d.dll', 100,   0,   @('--marks'),                    0, ''),
     @('canary-marks',    'TbfShellTest_d.dll', 60,   0,   @('--marks'),                    15, 'blocks of one size'),
@@ -154,11 +158,12 @@ function Start-Run($run, $again = $false) {
     $env:TBF_TEST_THEMES = if ($name -eq 'themes') { '1' } else { $null }
     $env:TBF_TEST_REMAKE = if ($name -eq 'remake') { '1' } else { $null }
     $env:TBF_TEST_STILL = if ($name -like 'still-*') { '1' } else { $null }
+    $env:TBF_TEST_DRAG = if ($name -like '*drop') { '1' } else { $null }
     $env:TBF_TEST_MARKS = if ($name -match '(marks|icons|buttons)$') { '1' } else { $null }
     $env:TBF_TEST_SIDE = if ($name -like 'side-*') { $name.Substring(5) } else { $null }
     $process = Start-Process (Join-Path $work 'leaktest.exe') -ArgumentList $arguments -RedirectStandardOutput $log -NoNewWindow -PassThru
     $null = $process.Handle  # or the exit code is lost
-    $env:TBF_TEST_LEAK = $env:TBF_TEST_THEMES = $env:TBF_TEST_REMAKE = $env:TBF_TEST_STILL = $env:TBF_TEST_SOURCE = $env:TBF_TEST_MARKS = $env:TBF_TEST_SIDE = $env:TBF_TEST_LANGUAGE = $null
+    $env:TBF_TEST_LEAK = $env:TBF_TEST_THEMES = $env:TBF_TEST_REMAKE = $env:TBF_TEST_STILL = $env:TBF_TEST_SOURCE = $env:TBF_TEST_MARKS = $env:TBF_TEST_SIDE = $env:TBF_TEST_LANGUAGE = $env:TBF_TEST_DRAG = $null
     [pscustomobject]@{ Run = $run; Process = $process; Log = $log; Started = Get-Date; Paused = $false; Again = $again }
 }
 

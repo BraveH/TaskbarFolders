@@ -153,6 +153,26 @@ static class Program
         Check(!Incoming.Whole([200, 0, 1, 2], 0), "one that says it is longer than what there is");
         Check(!Incoming.Whole([1, 0, 0, 0], 0), "one with a size that cannot be");
         Check(!Incoming.Whole(list, uint.MaxValue), "one that starts nowhere");
+
+        // As the Start menu hands over an app: with its identity where a file's path belongs.
+        var app = new System.Windows.DataObject();
+        app.SetData(System.Windows.DataFormats.FileDrop, new[] { "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel" });
+        Check(Incoming.Read(app).Count == 0, "an identity is not taken for a file");
+        app.SetData(System.Windows.DataFormats.FileDrop, new[] { @"C:\Windows\notepad.exe", "relative.txt" });
+        Check(Incoming.Read(app) is [{ Target: @"C:\Windows\notepad.exe" }], "a path is");
+    }
+
+    // Every Windows has these: Settings' picture is the plain one from its package, not the one on a tile's plate of colour.
+    static void AppPictures()
+    {
+        if (ShellInterop.Picture(@"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel") is not { } gear)
+        {
+            Console.WriteLine("  no Settings app here: its picture is not looked at");
+            return;
+        }
+        var corner = new byte[4];
+        gear.CopyPixels(new System.Windows.Int32Rect(0, 0, 1, 1), corner, 4, 0);
+        Check(gear.PixelWidth >= 48 && corner[3] == 0, "an app's picture has nothing around it");
     }
 
     static void Pictures()
@@ -816,6 +836,7 @@ static class Program
         Recovering();
         Addresses();
         Drops();
+        AppPictures();
         Pictures();
         Targets();
         OneWindow();

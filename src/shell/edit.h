@@ -33,14 +33,14 @@ std::wstring Text(const Config& config, const Address& address);
 std::wstring Way(const Config& config, const Address& address, const wchar_t* between, const Address& from = {});
 
 struct Change {
-    enum class Kind { Move, Rename, Remove, PutBack, Unask };
+    enum class Kind { Move, Rename, Remove, PutBack, Unask, TakeOut };
     Kind kind;
-    Address item;       // what is moved, renamed or removed; for Unask the folder
+    Address item;       // what is moved, renamed or removed; for Unask the folder; for TakeOut the first of what was added
     Address folder;     // Move, PutBack: where to
-    int index = 0;      // in front of the one that is there now; as many as there are items: at the end
+    int index = 0;      // in front of the one that is there now; as many as there are items: at the end. TakeOut: how many
     std::wstring name;  // Rename
 };
-constexpr const wchar_t* kNames[] = {L"move", L"rename", L"remove", L"putback", L"unask"};
+constexpr const wchar_t* kNames[] = {L"move", L"rename", L"remove", L"putback", L"unask", L"takeout"};
 
 // A copy with the change made, or null if it cannot be. `item`: Remove leaves the item there, PutBack
 // takes it from there. `landed`: where the item is then.

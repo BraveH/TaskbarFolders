@@ -37,8 +37,9 @@ public static class Incoming
 
     public static List<Thing> Read(IDataObject data)
     {
-        if (data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files)
-            return files.Select(file => new Thing(file, null)).ToList();
+        // An app from the Start menu comes with its identity there, where paths belong.
+        if (data.GetData(DataFormats.FileDrop) is string[] files && files.Where(Path.IsPathFullyQualified).ToList() is { Count: > 0 } paths)
+            return paths.Select(file => new Thing(file, null)).ToList();
         var items = ShellItems(data);
         if (items.Count > 0) return items;
         return Address(data) is { } address ? new() { address } : new();
