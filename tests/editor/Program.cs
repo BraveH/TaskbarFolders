@@ -703,9 +703,9 @@ static class Program
     [STAThread]
     static int Main()
     {
+        TaskbarSync.PinsNeedAnswer = false;  // whatever this runs on: one test is about where they do
         Places();
         OnTheDock();
-        TaskbarSync.PinsNeedAnswer = false;  // whatever this runs on: one test is about where they do
         PinsThatDoNotCome();
         PicturesThatLookTheSame();
         PinsWithAReason();

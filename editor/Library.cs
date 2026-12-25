@@ -105,7 +105,7 @@ public static class Library
             // A picture of one's own is shown itself (the shell would give its file type's icon), whole and
             // no larger than the panel takes.
             if (pictureFrom != null && IsPicture(pictureFrom))
-                picture = LoadPicture(pictureFrom) is { } own ? FolderArt.Fitted(own, FolderArt.PictureSize) : null;
+                picture = LoadPicture(pictureFrom, users: true) is { } own ? FolderArt.Fitted(own, FolderArt.PictureSize) : null;
             else
                 picture = ShellInterop.Picture(source);
         }
@@ -116,14 +116,15 @@ public static class Library
         node.Image = picture;
     }
 
-    public static BitmapSource? LoadPicture(string path)
+    // `users`: a file of the user's, which may be another by now under the name it had. Those kept here go by their content.
+    public static BitmapSource? LoadPicture(string path, bool users = false)
     {
         try
         {
             var picture = new BitmapImage();
             picture.BeginInit();
             picture.CacheOption = BitmapCacheOption.OnLoad;
-            picture.CreateOptions = BitmapCreateOptions.IgnoreImageCache;  // it goes by the name: the file may be another by now
+            if (users) picture.CreateOptions = BitmapCreateOptions.IgnoreImageCache;  // Windows' own, which goes by the name
             picture.UriSource = new Uri(path);
             picture.EndInit();
             picture.Freeze();

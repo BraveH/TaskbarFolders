@@ -45,7 +45,7 @@ public static class FolderArt
     // Takes the user's picture in. False if the file holds nothing that can be shown.
     public static bool Choose(Store store, Node folder, string file)
     {
-        var picture = Library.IsPicture(file) ? Library.LoadPicture(file) : ShellInterop.Picture(file, PictureSize);
+        var picture = Library.IsPicture(file) ? Library.LoadPicture(file, users: true) : ShellInterop.Picture(file, PictureSize);
         if (picture == null) return false;
         folder.Picture = Save(store, Fitted(picture, PictureSize), "picture-");
         return true;
