@@ -1,8 +1,8 @@
 // The folders' pins. A folder at the top is on the taskbar unless it is switched off, and unpinning it
 // there switches it off. Explorer is asked to do the pinning (src\shell\pins.h), so that Windows does
 // not prompt for each one; reading the list and unpinning need nothing of it.
-// Since version 24H2 Windows 11 says yes to a new pin made that way and does not make it. Where that is seen, Windows is
-// asked to ask the user (src\open\pinask.h). A pin that is there can still be replaced without a question.
+// Since version 24H2 Windows 11 says yes to a new pin made that way and does not make it. There Windows is asked to ask the
+// user (src\open\pinask.h), and Explorer only if that cannot be. A pin that is there is replaced without a question on any.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -63,7 +63,7 @@ public static class TaskbarSync
     // Brings the taskbar to what the folders say: asks for the pins that are missing or out of date, and
     // takes away those of folders that are gone. The configuration must be saved first, since Explorer
     // reads it before it pins. Returns the folders whose new pin is on its way, and those whose pin could
-    // not be asked for.
+    // not be asked for. Those that Windows is to ask the user about are in neither: WantsQuestion.
     public static (List<Node> awaited, List<Node> unasked) Apply(Store store, Config config,
         IEnumerable<(string AppId, string Path)> pins)
     {
@@ -79,6 +79,7 @@ public static class TaskbarSync
                 Forget(folder);
                 continue;
             }
+            wanting.Remove(key);
             if (asking.Contains(key)) continue;  // Windows is asking the user
             var (shortcut, identity) = Pins.Write(store, folder);
             // The pin that already has the identity wanted is kept, else one of an earlier identity is
@@ -96,6 +97,12 @@ public static class TaskbarSync
                 continue;
             }
             if (present && old.Length == 0) continue;  // asking without it would pin a second
+            if (!present && PinsNeedAnswer)
+            {
+                if (!answers.TryGetValue(key, out var said)) wanting.Add(key);
+                if (said is Answer.Unknown or Answer.Yes or Answer.No or Answer.None) continue;
+                // Windows could not ask, as before its updates of 2026: then as on the versions before, which may still do.
+            }
             // Every change of a pin costs Explorer a few KB it does not get back, so the same one is not
             // asked for again while nothing about it differs: a pin that will not change stays.
             var wanted = $"{identity}|{old}";
@@ -138,32 +145,27 @@ public static class TaskbarSync
         asked.Remove(folder.Id ?? "");
         unsettled.Remove(folder.Id ?? "");
         hollow.Remove(folder.Id ?? "");
+        wanting.Remove(folder.Id ?? "");
         answers.Remove(folder.Id ?? "");
     }
 
     // ---- asking Windows, which asks the user ----------------------------------------------
 
-    // By folder, since when Explorer says that its pin is made while there is none. A moment passes on every Windows.
-    static readonly Dictionary<string, DateTime> hollow = new(StringComparer.OrdinalIgnoreCase);
-    static readonly TimeSpan Moment = TimeSpan.FromSeconds(1.5);
-    // The folders the user is being asked about, and what came of it for those where that was not a pin.
-    static readonly HashSet<string> asking = new(StringComparer.OrdinalIgnoreCase);
+    // Whether Windows only makes a new pin after asking the user. Tests set it.
+    internal static bool PinsNeedAnswer { get; set; } = Environment.OSVersion.Version.Build >= 26100;
+
+    // The folders the user is to be asked about, those the user is being asked about, and what came of it.
+    static readonly HashSet<string> wanting = new(StringComparer.OrdinalIgnoreCase), asking = new(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, Answer> answers = new(StringComparer.OrdinalIgnoreCase);
 
-    static bool IsHollow(Node folder)
-    {
-        var key = folder.Id ?? "";
-        if (Told(Config.AppIdPrefix + key).What != Outcome.Done) return false;
-        if (hollow.TryAdd(key, DateTime.UtcNow)) return false;
-        return DateTime.UtcNow - hollow[key] >= Moment;
-    }
+    // Whether Windows is to ask the user about this folder's pin: Apply has found that it has none.
+    public static bool WantsQuestion(Node folder) => wanting.Contains(folder.Id ?? "") && !folder.Off;
 
-    // Whether Windows is to be asked for this pin: said to be made, not there, and Windows not asked yet.
-    public static bool WantsQuestion(Node folder) => folder.Pinned != true && !folder.Off && !asking.Contains(folder.Id ?? "") &&
-        !answers.ContainsKey(folder.Id ?? "") && (WhyNot(folder).What == Outcome.NotThere || IsHollow(folder));
+    // By folder, since when Explorer says that its pin is made while there is none. A pin takes a moment to come; where
+    // Windows makes none without a question, it does not come at all, and there is nothing to wait or try again for.
+    static readonly Dictionary<string, DateTime> hollow = new(StringComparer.OrdinalIgnoreCase);
 
-    // What Windows said when it was asked and there came no pin of it.
-    public static Answer Said(Node folder) => answers.GetValueOrDefault(folder.Id ?? "");
+    static bool IsHollow(string key) => PinsNeedAnswer && !hollow.TryAdd(key, DateTime.UtcNow) && DateTime.UtcNow - hollow[key] > TimeSpan.FromSeconds(2);
 
     // Has the user asked by Windows, and says what came of it. The folder's shortcut stays as it is until then. `turn`: one
     // question at a time. `begin` is called before it is put: it says which window to go back to, or null if the pin is no
@@ -172,9 +174,9 @@ public static class TaskbarSync
     {
         var key = folder.Id ?? "";
         var (_, identity) = Pins.Write(store, folder);
+        wanting.Remove(key);
         asking.Add(key);
         Pins.Held.Add(key);
-        unsettled.Remove(key, out var before);  // nothing to look for until there is an answer
         failures.Remove(key);
         try
         {
@@ -193,22 +195,9 @@ public static class TaskbarSync
             }
             // The answer comes a moment before the pin does.
             for (var i = 0; answer == Answer.Yes && i < 50 && !IsThere(folder); i++) await Task.Delay(100);
-            if (answer == Answer.Yes && IsThere(folder))
-            {
-                asked.Remove(key);  // what changed meanwhile is asked for
-                return answer;
-            }
+            if (answer == Answer.Yes && IsThere(folder)) return answer;
             answers[key] = answer;
-            // An earlier Windows that has no such question: there the pin does come of itself, if at the next try.
-            if (answer >= Answer.Unsupported && answer != Answer.None && !PinsNeedAnswer)
-            {
-                asked.Remove(key);
-                unsettled[key] = (DateTime.UtcNow, Math.Max(1, before.Times));
-            }
-            else
-            {
-                failures[key] = (answer == Answer.None ? Outcome.Unanswered : Outcome.NotThere, 0);
-            }
+            if (answer is Answer.Yes or Answer.None) failures[key] = (answer == Answer.None ? Outcome.Unanswered : Outcome.NotThere, 0);
             return answer;
         }
         finally
@@ -217,9 +206,6 @@ public static class TaskbarSync
             Pins.Held.Remove(key);
         }
     }
-
-    // Tests set it. From version 24H2 on, asking Explorer once more is of no use.
-    internal static bool PinsNeedAnswer { get; set; } = Environment.OSVersion.Version.Build >= 26100;
 
     static bool IsThere(Node folder) => PinnedList.AppIds()?.Any(identity => Pins.Belongs(identity, folder)) == true;
 
@@ -269,14 +255,12 @@ public static class TaskbarSync
         var key = folder.Id ?? "";
         if (failures.ContainsKey(key)) return true;
         var (what, error) = Told(Config.AppIdPrefix + key);
+        if (what == Outcome.Done && IsHollow(key)) what = Outcome.NotThere;
         if (what is Outcome.Unknown or Outcome.Waiting or Outcome.Done) return false;
         failures[key] = (what, error);
         Logbook.Write($"pins: Explorer says {what}, 0x{error:X8}, for {key}");
         return true;
     }
-
-    // Whether there is a window whose user can be asked. Without one, a pin is only asked of Explorer.
-    public static bool CanAsk { get; set; }
 
     // Waits a few seconds for the new pins to appear, and notes those that did; they are taken out of
     // the list, so what is left was not pinned. So are folders that are removed or switched off meanwhile:
@@ -298,7 +282,7 @@ public static class TaskbarSync
                 any = true;
                 Logbook.Write($"pins: {folder.Id} is on the taskbar");
             }
-            if (awaited.Count(folder => HasFailed(folder) || CanAsk && WantsQuestion(folder)) == awaited.Count) break;
+            if (awaited.Count(HasFailed) == awaited.Count) break;
         }
         return any;
     }

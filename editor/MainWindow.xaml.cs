@@ -37,7 +37,6 @@ public partial class MainWindow : Window
         this.store = store;
         this.config = config;
         older = config.Folders.Select(folder => folder.Id ?? "").ToHashSet();
-        TaskbarSync.CanAsk = true;
         InitializeComponent();
         FlowDirection = Direction;
         Language = System.Windows.Markup.XmlLanguage.GetLanguage(Words.Code);  // which fonts its signs come from

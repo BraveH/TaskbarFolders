@@ -65,17 +65,13 @@ public partial class MainWindow
                 if (TaskbarSync.Notice(config, pins.Select(pin => pin.AppId))) store.Save(config);
                 var (awaited, unasked) = TaskbarSync.Apply(store, config, pins);
                 RustyDock.Sync(store, config);
+                AskUser();
                 UpdatePin();
                 if (await TaskbarSync.Confirm(config, awaited)) store.Save(config);
                 if (await TakeOver(awaited))
                 {
                     syncAgain = true;
                     continue;
-                }
-                foreach (var folder in awaited.Where(folder => !older.Contains(folder.Id ?? "") && TaskbarSync.WantsQuestion(folder)).ToList())
-                {
-                    awaited.Remove(folder);
-                    _ = AskUser(folder);
                 }
                 UpdatePin();
                 var all = !looked;
@@ -101,13 +97,30 @@ public partial class MainWindow
     readonly HashSet<string> older;
     readonly System.Threading.SemaphoreSlim question = new(1);  // Windows shows one at a time
 
+    // Windows makes no new pin by itself since version 24H2: it asks about each, or we say that it will.
+    void AskUser()
+    {
+        var waiting = config.Folders.Where(TaskbarSync.WantsQuestion).ToList();
+        foreach (var folder in waiting.Where(folder => !older.Contains(folder.Id ?? ""))) _ = AskUser(folder);
+        waiting.RemoveAll(folder => !older.Contains(folder.Id ?? "") || !toldUnpinned.Add(folder.Id ?? ""));
+        if (waiting.Count == 0) return;
+        ShowToast(waiting.Count == 1
+                ? T("“{0}” is not on the taskbar yet. Windows asks you before it pins a folder.", waiting[0].Name)
+                : Count("{0} folder is not on the taskbar yet. Windows asks you before it pins one.|{0} folders are not on the taskbar yet. Windows asks you before it pins each.", waiting.Count),
+            waiting.Count == 1 ? T("Pin it") : T("Pin them"), () => waiting.ForEach(PinAgain));
+    }
+
     async Task AskUser(Node folder)
     {
         folder.Pinned = null;  // it is not the user who took it off
         var asked = TaskbarSync.AskUser(store, folder, question, async () =>
         {
             // Windows only listens to the program in front. If the user has gone elsewhere, the question waits for them.
-            while (IsLoaded && !IsActive && Wanted()) await Task.Delay(200);
+            for (var i = 0; IsLoaded && !IsActive && Wanted(); i++)
+            {
+                if (i == 15) ShowToast(T("Click here, and Windows asks about “{0}”.", folder.Name));  // if it did not come back by itself
+                await Task.Delay(200);
+            }
             if (!IsLoaded || !Wanted()) return null;
             bool Wanted() => !folder.Off && config.Folders.Contains(folder);
             ShowToast(T("Windows is asking whether to pin “{0}”. Choose Yes there.", folder.Name));
@@ -161,16 +174,6 @@ public partial class MainWindow
         if (!TaskbarSync.Running)
         {
             ShowToast("Folders are not running in the taskbar, so nothing could be pinned.", "Try again", () => PinAgain(folder));
-            return;
-        }
-        // From before, and Windows has not been asked: that is not a failure, only a question still to be put.
-        var waiting = folders.Where(TaskbarSync.WantsQuestion).ToList();
-        if (waiting.Contains(folder))
-        {
-            ShowToast(waiting.Count == 1
-                    ? T("“{0}” is not on the taskbar yet. Windows asks you before it pins a folder.", folder.Name)
-                    : Count("{0} folder is not on the taskbar yet. Windows asks you before it pins one.|{0} folders are not on the taskbar yet. Windows asks you before it pins each.", waiting.Count),
-                waiting.Count == 1 ? T("Pin it") : T("Pin them"), () => waiting.ForEach(PinAgain));
             return;
         }
         var (why, blocked) = WhyNotPinned(folder);
