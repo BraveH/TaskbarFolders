@@ -18,6 +18,7 @@
 #include "../src/common/jumplayout.h"
 #include "../src/common/route.h"
 #include "../src/common/run.h"
+#include "../src/common/spare.h"
 #include "../src/common/taskbar.h"
 #include "../src/loader/known.h"
 #include "../src/shell/apps.h"
@@ -1042,6 +1043,51 @@ void HeldOn() {
     Check(at(row(12, 6), 700, true) == L'-' && at(row(850, 6), 600, false) == L'-' && at({}, 600, false) == L'-', "and nothing where there is none");
 }
 
+// Setup replaces TbfShell.dll while explorer still has it mapped, and the loader loads the new one beside it.
+void SpareFiles() {
+    namespace spare = tbf::spare;
+    Check(spare::Ours(L"tbfshell.DLL") && spare::Ours(L"TbfShell-2.dll") && spare::Ours(L"TbfShell-17.dll"), "the DLL and its copies are ours");
+    Check(!spare::Ours(L"TbfShell-.dll") && !spare::Ours(L"TbfShell-2.old") && !spare::Ours(L"TbfShellTest_d.dll") && !spare::Ours(L"TbfShell-2x.dll"),
+          "and nothing else is");
+
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, ARRAYSIZE(system));
+    const std::wstring directory = spare::Temporary() + L"\\tbf-unit-" + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(directory.c_str(), nullptr);
+    const std::wstring dll = directory + L"\\TbfShell.dll";
+    Check(spare::Free(directory), "where there is none, nothing is in the way");
+    // Any small DLL will do.
+    Check(CopyFileW((std::wstring(system) + L"\\version.dll").c_str(), dll.c_str(), TRUE) && spare::Free(directory), "one that nobody uses is free");
+    Check(spare::Find(directory, L"*").size() == 1, "and stays as it is");
+
+    const HMODULE old = LoadLibraryW(dll.c_str());
+    Check(old && !spare::IsFree(dll), "a mapped one is not free");
+    const std::wstring second = spare::Another(dll, [](const wchar_t*) { return false; });
+    const std::wstring third = spare::Another(dll, [](const wchar_t* name) { return _wcsicmp(name, L"TbfShell-2.dll") == 0; });
+    Check(second == directory + L"\\TbfShell-2.dll" && third == directory + L"\\TbfShell-3.dll", "a copy gets the first name nobody has");
+    const HMODULE beside = LoadLibraryW(second.c_str());
+    Check(beside && beside != old, "and is a DLL of its own beside the old one");
+    spare::Tidy(directory);
+    Check(spare::Find(directory, L"TbfShell-*").size() == 1, "a copy in use stays, one that is not goes");
+
+    Check(spare::Free(directory) && spare::ComesFree(dll), "Setup gets a free file in place of the mapped one");
+    Check(spare::Find(directory, L"*").size() == 1, "with the copies out of its way");
+    const HMODULE fresh = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+    Check(fresh && FindResourceW(fresh, MAKEINTRESOURCEW(1), RT_VERSION), "and the content it had");
+    if (fresh) FreeLibrary(fresh);
+    if (beside) FreeLibrary(beside);
+    if (old) FreeLibrary(old);
+    spare::Tidy(directory);
+    Check(spare::Find(spare::Temporary(), L"TbfShell-*.old").empty(), "what was moved aside goes once nothing has it any more");
+
+    // Held open by a program that lets nobody have it: it cannot be moved either.
+    const HANDLE held = CreateFileW(dll.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check(!spare::Free(directory) && spare::Find(directory, L"*").size() == 1, "one that cannot be moved is left where it is");
+    CloseHandle(held);
+    DeleteFileW(dll.c_str());
+    Check(RemoveDirectoryW(directory.c_str()) != FALSE, "nothing is left behind");
+}
+
 int main(int argc, char** argv) {
     if (argc == 2 && (std::strcmp(argv[1], "--stuck") == 0 || std::strcmp(argv[1], "--slow") == 0)) {
         tbf::patience::Watch(700);
@@ -1052,6 +1098,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     Patience();
+    SpareFiles();
     Matching();
     // Wants windows of other programs to look at, which a build server has none of.
     if (argc < 2 || std::strcmp(argv[1], "--no-desktop") != 0) BusyPoolThread();

@@ -67,7 +67,9 @@ both keep working.
 To update, choose **Update** when the settings window says a newer version is available (see
 *Updates*), or run the newer installer yourself. Nothing needs closing first: the installer closes
 the settings window, which saves as it goes, and takes the panel out of explorer and back in.
-Explorer is not restarted.
+Explorer is not restarted. If explorer still holds the old panel's file, as it can after a program that
+reads the screen has looked at a panel, the new one is loaded beside it under another name
+(`TbfShell-2.dll`) until you next sign in; the old one has stopped by then and does nothing.
 
 To remove it, uninstall **Taskbar Folders** in Windows' *Installed apps*. That takes the folders off
 the taskbar, the panel out of explorer, and the files and sign-in entry away. Your folders stay in

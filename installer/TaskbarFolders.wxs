@@ -102,6 +102,9 @@
       <Component Id="RunAtSignIn" Directory="INSTALLFOLDER">
         <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="TaskbarFolders"
                        Type="string" Value="&quot;[INSTALLFOLDER]TbfLoader.exe&quot;" KeyPath="yes" />
+        <!-- Copies the loader made while an old DLL was still mapped. -->
+        <RemoveFile Id="RemoveCopies" Name="TbfShell-*.dll" On="uninstall" />
+        <RemoveFile Id="RemoveAside" Name="TbfShell-*.old" On="uninstall" />
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
       </Component>
       <!-- What the text shown before installing says: symbols may be fetched after a Windows update. -->
@@ -119,13 +122,21 @@
     </ComponentGroup>
 
     <!-- Closing and unloading come before InstallValidate, which looks for files in use; the loader
-         that does them is carried inside the installer, since there may be none installed yet. -->
+         that does them is carried inside the installer, since there may be none installed yet.
+         Explorer can keep the DLL mapped after that DLL has left: the loader then puts a free copy of
+         the file in its place (src\common\spare.h), and loads the new one beside the old. -->
     <Binary Id="Loader" SourceFile="$(var.Source)\TbfLoader.exe" />
     <CustomAction Id="ClosePrograms" BinaryRef="Loader" ExeCommand="--close &quot;[INSTALLFOLDER]&quot;"
                   Execute="immediate" Return="check" />
     <CustomAction Id="UnpinFolders" Directory="INSTALLFOLDER"
                   ExeCommand="&quot;[INSTALLFOLDER]TbfSettings.exe&quot; --unpin-all" Execute="immediate" Return="ignore" />
-    <CustomAction Id="UnloadPanel" BinaryRef="Loader" ExeCommand="--unload-for-setup [UILevel]" Execute="immediate" Return="check" />
+    <CustomAction Id="UnloadPanel" BinaryRef="Loader" ExeCommand="--unload-for-setup [SHOWS] &quot;[INSTALLFOLDER]&quot;"
+                  Execute="immediate" Return="check" />
+    <!-- Whether there is anyone to read what it says. The setup program runs this package without any
+         windows, whether it has one itself or not, and says so in SETUPSHOWS. -->
+    <Property Id="SETUPSHOWS" Secure="yes" />
+    <SetProperty Id="SHOWS" Value="[UILevel]" Before="UnloadPanel" Sequence="execute" Condition="NOT SETUPSHOWS" />
+    <SetProperty Action="ShowsAsSetup" Id="SHOWS" Value="[SETUPSHOWS]" Before="UnloadPanel" Sequence="execute" Condition="SETUPSHOWS" />
     <!-- If the change is undone, back into the taskbar. -->
     <CustomAction Id="ReloadAfterRollback" Directory="INSTALLFOLDER"
                   ExeCommand="&quot;[INSTALLFOLDER]TbfLoader.exe&quot;" Execute="rollback" Return="ignore" />

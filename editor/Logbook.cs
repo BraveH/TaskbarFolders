@@ -168,7 +168,8 @@ public static class Logbook
             using (module)
             {
                 var path = module.FileName ?? "";
-                if (Path.GetFileName(path).Equals("TbfShell.dll", StringComparison.OrdinalIgnoreCase)) own = path;
+                // More than one if an old one is still mapped after an update (src\common\spare.h).
+                if (Path.GetFileName(path).StartsWith("TbfShell", StringComparison.OrdinalIgnoreCase)) own = own == null ? path : $"{own} and {path}";
                 else if (!path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) others.Add(Path.GetFileName(path));
                 else if (Path.GetFileName(path).StartsWith("Taskbar.", StringComparison.OrdinalIgnoreCase)) taskbar.Add(Path.GetFileName(path));
             }

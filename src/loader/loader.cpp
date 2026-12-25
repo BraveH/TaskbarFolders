@@ -5,7 +5,8 @@
 //                              may not be up yet, it keeps trying for a few minutes
 //   TbfLoader.exe --load       the same with one try: what someone is waiting for
 //   TbfLoader.exe --unload     unhook and leave explorer
-//   TbfLoader.exe --unload-for-setup <level>   the same, and says so in a window if it cannot
+//   TbfLoader.exe --unload-for-setup <level> <directory>   the same, and frees the DLL's file there for Setup;
+//                              says so in a window if it cannot
 //   TbfLoader.exe --reload     both
 //   TbfLoader.exe --status     say whether it is loaded and works
 //   TbfLoader.exe --repair     reset the crash-loop breaker and load afresh, whatever is there now
@@ -265,6 +266,7 @@ int Load(bool patient) {
     const bool later = !RefreshOffsets(data, patient) && !patient;
     if (!Wait(0)) return Say(L"not wanted any more"), 1;
     ForgetSymbols(data);
+    tbf::spare::Tidy(tbf::ModuleDirectory(nullptr));
     // One that is in but does nothing would only be in the way of a new one.
     if (tbf::inject::Taskbar taskbar; tbf::inject::FindTaskbar(taskbar) && tbf::inject::IsLoaded(taskbar.process) &&
                                       !tbf::inject::Works(taskbar.process))
@@ -297,22 +299,61 @@ int Load(bool patient) {
 
 int Unload() {
     SendTheOneWaitingAway();
-    const bool left = tbf::inject::Unload();
-    Say(left ? L"unloaded" : L"it did not leave; restarting explorer removes it");
-    return left ? 0 : 1;
+    const tbf::inject::Left left = tbf::inject::Unload();
+    if (left == tbf::inject::Left::Stopped) tbf::Log(L"loader: the DLL has stopped, but something in explorer still holds it");
+    Say(left == tbf::inject::Left::Gone      ? L"unloaded"
+        : left == tbf::inject::Left::Stopped ? L"unloaded; explorer keeps its file until it ends"
+                                             : L"it did not leave; restarting explorer removes it");
+    return left == tbf::inject::Left::Stays ? 1 : 0;
+}
+
+// As Windows Installer gives a directory: `"C:\folder\"`, which a command line turns into `C:\folder"`.
+std::wstring Directory(std::wstring given) {
+    while (!given.empty() && (given.back() == L'\\' || given.back() == L'"')) given.pop_back();
+    return given;
+}
+
+// A message for Setup. Windows Installer's own progress window is in the middle of the screen and in front of all others,
+// so this one goes above it, where neither covers the other.
+void Tell(const wchar_t* text) {
+    const UINT_PTR timer = SetTimer(nullptr, 0, 10, [](HWND, UINT, UINT_PTR id, DWORD) {
+        const BOOL notYet = EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM) -> BOOL {
+            RECT box = {};
+            MONITORINFO monitor = {sizeof(monitor)};
+            if (!IsWindowVisible(window) || !GetWindowRect(window, &box) ||
+                !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
+                return TRUE;
+            const LONG half = MulDiv(100, static_cast<int>(GetDpiForWindow(window)), 96);  // of the progress window, and a little
+            const LONG top = (monitor.rcMonitor.top + monitor.rcMonitor.bottom) / 2 - half - (box.bottom - box.top);
+            SetWindowPos(window, nullptr, box.left, top > monitor.rcWork.top ? top : monitor.rcWork.top, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            return FALSE;
+        }, 0);
+        if (!notYet) KillTimer(nullptr, id);
+    });
+    MessageBoxW(nullptr, text, L"Taskbar Folders", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+    if (timer) KillTimer(nullptr, timer);
 }
 
 // For Setup, whose own words when this fails are that a program did not finish as expected. Says what
 // to do instead, if there is anyone to read it: `level` is Windows Installer's, 2 for no windows at all.
-int UnloadForSetup(int level) {
-    const int result = Unload();
-    if (result && level > 2)
-        MessageBoxW(nullptr,
-                    L"Windows Explorer still holds the folders, because another program that changes the taskbar "
-                    L"depends on them.\n\nClose that program, or sign out and in again, and then run this once more. "
-                    L"Your folders are safe.",
-                    L"Taskbar Folders", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
-    return result;
+int UnloadForSetup(int level, const std::wstring& directory) {
+    const wchar_t* why = nullptr;
+    if (Unload())
+        why = L"Windows Explorer still holds the folders, because another program that changes the taskbar "
+              L"depends on them.\n\nClose that program, or sign out and in again, and then run this once more. "
+              L"Your folders are safe.";
+    // Whoever still has the DLL mapped keeps the one it has; the file Setup replaces is a free one.
+    else if (!tbf::spare::Free(directory)) {
+        why = L"Another program is using TbfShell.dll, so it cannot be replaced.\n\nSign out and in again, and then "
+              L"run this once more. Your folders are safe.";
+        // Nothing has been changed yet, so there is nothing for Setup to undo: the folders are put back from here.
+        ShellExecuteW(nullptr, nullptr, (directory + L"\\TbfLoader.exe").c_str(), L"--load", nullptr, SW_HIDE);
+    }
+    if (!why) return 0;
+    tbf::Log(L"loader: Setup cannot go on: %s", why);
+    if (level > 2) Tell(why);
+    return 1;
 }
 
 // This product's own programs. Explorer, which has the DLL, is not one of them: that is --unload.
@@ -377,9 +418,7 @@ void AskHelper(DWORD process) {
 // which is when Settings saves what it still holds. What has not gone after that, or has no window to
 // ask, is ended: every file they write is written whole or not at all.
 int Close(const std::wstring& where) {
-    std::wstring directory = where;
-    // A command line turns `"C:\folder\"` into `C:\folder"`.
-    while (!directory.empty() && (directory.back() == L'\\' || directory.back() == L'"')) directory.pop_back();
+    std::wstring directory = Directory(where);
     wchar_t full[MAX_PATH] = {};
     const DWORD length = GetLongPathNameW(directory.c_str(), full, ARRAYSIZE(full));
     if (!length) {
@@ -453,7 +492,7 @@ int wmain(int argc, wchar_t** argv) {
     if (command.empty() || command == L"--load-patiently") return Load(true);
     if (command == L"--load") return Load(false);
     if (command == L"--unload") return Unload();
-    if (command == L"--unload-for-setup") return UnloadForSetup(argc > 2 ? _wtoi(argv[2]) : 2);
+    if (command == L"--unload-for-setup") return UnloadForSetup(argc > 2 ? _wtoi(argv[2]) : 2, argc > 3 ? Directory(argv[3]) : tbf::ModuleDirectory(nullptr));
     if (command == L"--reload") return Unload() == 0 ? Load(false) : 1;
     if (command == L"--status") return Status();
     if (command == L"--log" && argc > 2) return KeepLog(data, wcscmp(argv[2], L"on") == 0);

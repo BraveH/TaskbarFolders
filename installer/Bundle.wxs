@@ -37,7 +37,10 @@
         <!-- A newer 10.x is already there: nothing to do. -->
         <ExitCode Value="1638" Behavior="success" />
       </ExePackage>
-      <MsiPackage SourceFile="$(var.Msi)" Visible="yes" Permanent="yes" Vital="yes" />
+      <MsiPackage SourceFile="$(var.Msi)" Visible="yes" Permanent="yes" Vital="yes">
+        <!-- 4 with windows, 2 without. -->
+        <MsiProperty Name="SETUPSHOWS" Value="[WixBundleUILevel]" />
+      </MsiPackage>
     </Chain>
   </Bundle>
 </Wix>
