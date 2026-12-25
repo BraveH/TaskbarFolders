@@ -28,8 +28,8 @@ which starts it and ends at once, so that nothing from starting programs stays b
 
 - Windows 11 on an Intel or AMD (x64) processor. Built and run on 23H2 (build 22631), and tried
   on a fresh 26H2 (build 26300). The DLLs of 24H2 and 25H2 have been checked for what the program needs, but it has not
-  been run on them. It cannot work on Windows on Arm, and the installer says so. From 24H2 on, Windows asks you before it
-  pins a folder: see [If a folder cannot be pinned](#if-a-folder-cannot-be-pinned).
+  been run on them. It cannot work on Windows on Arm, and the installer says so. On 24H2 and later with the updates of 2026,
+  Windows asks you before it pins a folder; without them Explorer pins it, which has been tried on 26H2 only.
 - The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64), for the
   settings window. The setup program installs it if it is missing.
 
@@ -156,8 +156,10 @@ and behaves on the right](docs/settings.png)
 | Take one off | unpin it on the taskbar, or right-click it in the list and choose **Unpin from taskbar** (it is kept, dimmed, and **Pin to taskbar** puts it back) |
 | Rename, reorder or nest folders | in the side list: right-click a folder, or drag it above, below or into another; the taskbar follows |
 
-Up to Windows 11 23H2 Explorer itself makes the pins, and you are not asked. From 24H2 on it says yes to a new pin and makes
-none, so there `TbfOpen.exe` takes on the folder's identity for a moment and has Windows ask you. A folder whose name or
+Explorer itself makes the pins, and you are not asked: up to Windows 11 23H2 through its list of pins, and on 24H2 and 25H2
+with its own command **Pin to taskbar**, since the list makes no new ones there. With the updates of 2026
+(KB5074105, builds 26100.7705 and 26200.7705) and later, any program can have Windows ask you, and this one does:
+`TbfOpen.exe` takes on the folder's identity for a moment for that. If Windows cannot ask, Explorer makes the pin there too. A folder whose name or
 picture changes gets its pin replaced in place, on any version without a question, under a new identity: Windows holds a button's name by
 its identity for as long as Explorer runs. Any change to the taskbar's pins (by this or by anything
 else) leaves a few KB behind in Explorer until it restarts; that is Windows' own code, and folders only
@@ -358,11 +360,10 @@ The settings window says why, and what to do. What it can be:
   are. Allowing only the first is not enough.
 - **The computer's rules** do not let anybody pin to the taskbar, as on some computers of a company or a school.
 - **Another copy** of the program is in Explorer. The settings window puts its own there and tries again.
-- **Windows 11 24H2 and later** let no program pin anything by itself: Windows asks you, at the edge of the screen, and you
-  choose **Yes**. It does so once for each folder. A new name or picture later needs no question. If you say no, the folder
-  stays in the settings window without a pin, and its pin button asks again. If Windows does not ask, install its updates:
-  24H2 and 25H2 let programs like this one ask since the beginning of 2026. By hand it works too: type the folder's name
-  in Start and choose **Pin to taskbar** beside it.
+- **You said no to Windows.** Windows 11 24H2 and later, with the updates of 2026, asks you at the edge of the screen, once for
+  each folder, and you choose **Yes**. A new name or picture later needs no question. If you say no, the folder stays in the
+  settings window without a pin, and its pin button asks again. By hand it works too: type the folder's name in Start and
+  choose **Pin to taskbar** beside it.
 - Windows itself refuses. **Show the shortcut** then opens the place with the folder's shortcut; right-click it and choose
   **Pin to taskbar** (on Windows 11 under **Show more options**).
 

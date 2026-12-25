@@ -240,7 +240,7 @@
     "The taskbar is running another copy of Taskbar Folders.": "يشغّل شريط المهام نسخة أخرى من Taskbar Folders.",
     "Windows did not make the pin (error {0}).": "لم ينفذ Windows التثبيت (الخطأ {0}).",
     "Windows asked whether to pin it, and got no answer.": "سأل Windows عن تثبيته ولم يتلقَّ جوابًا.",
-    "This version of Windows only pins a folder after asking you, and it did not ask. Its latest updates may help; pinning it by hand works too.": "لا يثبّت هذا الإصدار من Windows مجلدًا إلا بعد أن يسألك، ولم يسألك. قد تفيد آخر تحديثاته، ويمكنك أيضًا تثبيته يدويًا.",
+    "Windows said yes and made no pin. Pinning it by hand works.": "وافق Windows ولم ينفذ التثبيت. يمكنك تثبيته يدويًا.",
     "Windows took it and then did not show it.": "قبله Windows ثم لم يظهره.",
     "Windows Explorer did not answer.": "لم يستجب مستكشف Windows.",
     "The reason is not known ({0}).": "السبب غير معروف ({0}).",

@@ -97,7 +97,7 @@ public partial class MainWindow
     readonly HashSet<string> older;
     readonly System.Threading.SemaphoreSlim question = new(1);  // Windows shows one at a time
 
-    // Windows makes no new pin by itself since version 24H2: it asks about each, or we say that it will.
+    // Since version 24H2 Windows is to ask about each new pin, or we say that it will.
     void AskUser()
     {
         var waiting = config.Folders.Where(TaskbarSync.WantsQuestion).ToList();
@@ -204,9 +204,9 @@ public partial class MainWindow
             TaskbarSync.Outcome.OtherProgram => (T("The taskbar is running another copy of Taskbar Folders."), false),
             TaskbarSync.Outcome.Refused or TaskbarSync.Outcome.NoList => (T("Windows did not make the pin (error {0}).", $"0x{error:X8}"), true),
             TaskbarSync.Outcome.Unanswered => (T("Windows asked whether to pin it, and got no answer."), false),
-            // Nothing of the antivirus kind: Windows makes no pin there without asking, and could not be made to ask.
+            // Not of the antivirus kind: such a Windows is known to say yes and make none.
             TaskbarSync.Outcome.NotThere when Environment.OSVersion.Version.Build >= 26100 =>
-                (T("This version of Windows only pins a folder after asking you, and it did not ask. Its latest updates may help; pinning it by hand works too."), false),
+                (T("Windows said yes and made no pin. Pinning it by hand works."), false),
             TaskbarSync.Outcome.NotThere => (T("Windows took it and then did not show it."), true),
             TaskbarSync.Outcome.NoAnswer => (T("Windows Explorer did not answer."), false),
             _ => (T("The reason is not known ({0}).", what), false),

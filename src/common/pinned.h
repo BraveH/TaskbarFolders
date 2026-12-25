@@ -47,6 +47,12 @@ public:
         return list_ ? Call(list_.Get(), kModify, from, to, kAsExplorer) : E_POINTER;
     }
 
+    // "Pin to taskbar" as Explorer has it in the menu of a file, by itself: nothing that other programs have added to that
+    // menu comes along.
+    static HRESULT Command(IShellExtInit** command) {
+        return CoCreateInstance(kClass, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(command));
+    }
+
 private:
     static constexpr CLSID kClass = {0x90aa3a4e, 0x1cba, 0x4233, {0xb8, 0xbb, 0x53, 0x57, 0x73, 0xd4, 0x84, 0x49}};
     static constexpr IID kInterface = {0x0dd79ae2, 0xd156, 0x45d4, {0x9e, 0xeb, 0x3b, 0x54, 0x97, 0x69, 0xe9, 0x40}};

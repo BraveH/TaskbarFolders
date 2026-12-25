@@ -59,6 +59,60 @@ bool SameFile(const std::wstring& one, const std::wstring& other) {
            a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
 }
 
+// Since version 24H2 the list says yes to a new pin and does not make it. What the user would choose in Explorer still
+// does, and is only there in Explorer: "Pin to taskbar" in the menu of the shortcut. (Not before: up to 23H2 Windows itself
+// leaves a block of memory behind for every pin there is each time it is asked for that menu. Build 26300 leaves none.)
+bool ListMakesNew() {
+    static const bool makes = [] {
+        using Version = LONG(WINAPI*)(OSVERSIONINFOW*);
+        const auto version = reinterpret_cast<Version>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+        OSVERSIONINFOW windows = {sizeof(windows)};
+        return !version || version(&windows) != 0 || windows.dwBuildNumber < 26100;
+    }();
+    return makes;
+}
+
+// S_FALSE if Windows does not offer it, as where a rule of the computer is against it.
+HRESULT PinAsInMenu(PCIDLIST_ABSOLUTE id) {
+    constexpr UINT kFirst = 1, kLast = 0x7FFF;
+    ComPtr<IShellItem> item;
+    ComPtr<IDataObject> data;
+    ComPtr<IShellExtInit> command;
+    ComPtr<IContextMenu> menu;
+    HRESULT hr = SHCreateItemFromIDList(id, IID_PPV_ARGS(&item));
+    if (SUCCEEDED(hr)) hr = item->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data));
+    if (SUCCEEDED(hr)) hr = pinned::List::Command(&command);
+    if (SUCCEEDED(hr)) hr = command->Initialize(nullptr, data.Get(), nullptr);
+    if (SUCCEEDED(hr)) hr = command.As(&menu);
+    if (FAILED(hr)) return hr;
+    const HMENU entries = CreatePopupMenu();
+    if (!entries) return HRESULT_FROM_WIN32(GetLastError());
+    hr = menu->QueryContextMenu(entries, 0, kFirst, kLast, CMF_NORMAL);
+    UINT chosen = 0;
+    bool there = false;
+    for (int i = 0, count = SUCCEEDED(hr) ? GetMenuItemCount(entries) : 0; i < count && !chosen; ++i) {
+        const UINT entry = GetMenuItemID(entries, i);
+        wchar_t verb[64] = L"";  // by its name, since the same place takes a pin off once there is one
+        if (entry < kFirst || entry > kLast ||
+            FAILED(menu->GetCommandString(entry - kFirst, GCS_VERBW, nullptr, reinterpret_cast<char*>(verb), ARRAYSIZE(verb))))
+            continue;
+        if (_wcsicmp(verb, L"taskbarpin") == 0) chosen = entry;
+        if (_wcsicmp(verb, L"taskbarunpin") == 0) there = true;
+    }
+    if (SUCCEEDED(hr)) hr = chosen || there ? S_OK : S_FALSE;
+#ifndef TBF_TEST  // a test must not change the taskbar
+    if (hr == S_OK && chosen) {
+        CMINVOKECOMMANDINFO invoke = {sizeof(invoke)};
+        invoke.fMask = CMIC_MASK_FLAG_NO_UI;
+        invoke.lpVerb = MAKEINTRESOURCEA(chosen - kFirst);
+        invoke.nShow = SW_SHOWNORMAL;
+        hr = menu->InvokeCommand(&invoke);
+    }
+#endif
+    DestroyMenu(entries);
+    return hr;
+}
+
 struct Item {
     PIDLIST_ABSOLUTE id = nullptr;
     Item() = default;
@@ -119,10 +173,13 @@ Result Put(const std::wstring& appId, const std::wstring& shortcut, const std::w
     HRESULT hr = SHParseDisplayName(shortcut.c_str(), nullptr, &to.id, 0, nullptr);
     if (SUCCEEDED(hr) && !replaces.empty()) hr = SHParseDisplayName(replaces.c_str(), nullptr, &from.id, 0, nullptr);
     if (FAILED(hr)) return refuse(PinOutcome::NoItem, L"Windows does not find the shortcut", hr);
+    const bool asInMenu = !from.id && !ListMakesNew();
 #ifdef TBF_TEST
+    if (asInMenu) PinAsInMenu(to.id);
     hr = S_OK;  // a test must not change the taskbar, and would be asked about it
 #else
-    hr = list.Modify(from.id, to.id);
+    hr = asInMenu ? PinAsInMenu(to.id) : list.Modify(from.id, to.id);
+    if (asInMenu && hr == S_FALSE) return refuse(PinOutcome::Refused, L"Windows does not offer to pin it", E_NOTIMPL);
 #endif
     Log(L"pins: %s, 0x%08lX", from.id ? L"replaced a pin" : L"pinned", hr);
     return {hr == S_OK ? PinOutcome::Done : PinOutcome::Refused, hr};

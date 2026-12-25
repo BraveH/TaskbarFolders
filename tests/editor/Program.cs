@@ -529,7 +529,7 @@ static class Program
         Directory.Delete(directory, true);
     }
 
-    // Windows 11 since version 24H2: a new pin is made after the user has been asked, and not by Explorer.
+    // Windows 11 24H2 and later, with the updates of 2026: a new pin is made after the user has been asked, and by Explorer if that cannot be.
     static void PinsWindowsAsksAbout()
     {
         var directory = Fresh();
@@ -558,10 +558,13 @@ static class Program
             return TaskbarSync.AskUser(store, folder, turn, () => Task.FromResult<IntPtr?>(wanted ? 1 : null));
         }
 
-        // Before that version nothing is asked, however long the pin takes to come.
+        Check(!TaskbarSync.CanAsk(22631, 9999) && !TaskbarSync.CanAsk(26100, 6899) && !TaskbarSync.CanAsk(26200, 7704), "Windows without its updates of 2026 cannot ask");
+        Check(TaskbarSync.CanAsk(26100, 7705) && TaskbarSync.CanAsk(26200, 8000) && TaskbarSync.CanAsk(26300, 1), "and with them it can");
+
+        // Where it cannot nothing is asked, however long the pin takes to come.
         TaskbarSync.PinsNeedAnswer = false;
         var (late, _) = Apply();
-        Check(late.SequenceEqual([apps]) && asked == 1 && !TaskbarSync.WantsQuestion(apps), "up to 23H2 Explorer is asked");
+        Check(late.SequenceEqual([apps]) && asked == 1 && !TaskbarSync.WantsQuestion(apps), "then Explorer is asked");
         var there = Task.Delay(2600).ContinueWith(_ => PinnedList.Now = [(Config.AppIdPrefix + apps.Id + ".1", "")]);
         Check(TaskbarSync.Confirm(config, late).Result && apps.Pinned == true && questions == 0 && !TaskbarSync.WantsQuestion(apps), "and a pin that comes late is waited for");
         there.Wait();
@@ -611,17 +614,17 @@ static class Program
         var before = questions;
         Check(Question(ai, wanted: false).Result == TaskbarSync.Answer.Unknown && questions == before && !TaskbarSync.Awaits(ai), "one not wanted any more is not asked about");
 
-        // Windows cannot ask: Explorer is tried once, and what it says is not taken for a pin.
+        // Windows cannot ask: Explorer makes the pin, as where nothing is asked.
         Apply();
         question = Question(ai);
         answer.SetResult(TaskbarSync.Answer.Unsupported);
         question.Wait();
-        var watch = System.Diagnostics.Stopwatch.StartNew();
         var (tried, _) = Apply();
         Check(tried.SequenceEqual([ai]) && asked == 1 && !TaskbarSync.WantsQuestion(ai), "where Windows cannot ask, Explorer is asked after all");
-        Check(!TaskbarSync.Confirm(config, tried).Result && !TaskbarSync.Settle(config, all: false).Result && TaskbarSync.WhyNot(ai).What == TaskbarSync.Outcome.NotThere,
-            "once, and that there is no pin is the reason");
-        Check(Apply().awaited.Count == 0 && asked == 1, $"not again ({watch.ElapsedMilliseconds} ms)");
+        there = Task.Delay(2600).ContinueWith(_ => PinnedList.Now = [(Config.AppIdPrefix + ai.Id + ".1", "")]);
+        Check(TaskbarSync.Confirm(config, tried).Result && ai.Pinned == true && TaskbarSync.WhyNot(ai).What == TaskbarSync.Outcome.Unknown, "and its pin is waited for as well");
+        there.Wait();
+        Check(questions == before + 1, "without another question");
         TaskbarSync.Forget(ai);
         TaskbarSync.PinsNeedAnswer = false;
         TaskbarSync.Told = _ => default;
