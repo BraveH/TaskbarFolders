@@ -1070,6 +1070,7 @@ void SpareFiles() {
     spare::Tidy(directory);
     Check(spare::Find(directory, L"TbfShell-*").size() == 1, "a copy in use stays, one that is not goes");
 
+    const size_t before = spare::Find(spare::Temporary(), L"TbfShell-*.old").size();  // an update on this computer may have left one
     Check(spare::Free(directory) && spare::ComesFree(dll), "Setup gets a free file in place of the mapped one");
     Check(spare::Find(directory, L"*").size() == 1, "with the copies out of its way");
     const HMODULE fresh = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
@@ -1078,7 +1079,7 @@ void SpareFiles() {
     if (beside) FreeLibrary(beside);
     if (old) FreeLibrary(old);
     spare::Tidy(directory);
-    Check(spare::Find(spare::Temporary(), L"TbfShell-*.old").empty(), "what was moved aside goes once nothing has it any more");
+    Check(spare::Find(spare::Temporary(), L"TbfShell-*.old").size() <= before, "what was moved aside goes once nothing has it any more");
 
     // Held open by a program that lets nobody have it: it cannot be moved either.
     const HANDLE held = CreateFileW(dll.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
