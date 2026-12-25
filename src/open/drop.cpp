@@ -495,6 +495,15 @@ private:
             return;
         }
         SetWindowPos(window_, HWND_TOPMOST, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        int looked = 0;
+        for (HWND above = window_; (above = GetWindow(above, GW_HWNDPREV)) != nullptr && looked < 1000; ++looked)
+            if (above == request_.panel) return PutPanelUnder();
+    }
+
+    // To the very top goes only who may take the foreground, which is not always given to this program: then it is where it
+    // was, under the panel. The other way round nobody has to be asked.
+    void PutPanelUnder() {
+        SetWindowPos(request_.panel, window_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 
     void Tick() {
@@ -512,6 +521,8 @@ private:
         letGo_ = 0;
         POINT cursor = {}, corner = {};
         GetCursorPos(&cursor);
+        RECT here = {};
+        if (IsWindowVisible(window_) && GetWindowRect(window_, &here) && PtInRect(&here, cursor) && WindowFromPoint(cursor) == request_.panel) PutPanelUnder();
         std::wstring pin;
         if (const HWND bar = drag::TaskbarAt(cursor)) {
             pins_.Look();  // they make room for what is dragged from the Start menu, and move

@@ -3,8 +3,8 @@
 Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel beside it, in the style of
 a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
 scrollbar or pages when there is too much to fit. A folder can also show what is in a directory at the
-moment, such as Downloads; typing finds anything in the folder, however deep; and Ctrl and the mouse
-rearrange them.
+moment, such as Downloads; typing finds anything in the folder, however deep; and apps and files are dragged
+straight into an open folder, and out of it again.
 It works from the Dock of [RustyFiles](#with-rustyfiles) too, and takes on the look of a taskbar
 [styled with Windhawk](#on-a-styled-taskbar).
 In English and Arabic, and [open to other languages](languages/README.md).
@@ -150,7 +150,7 @@ and behaves on the right](docs/settings.png)
 | To | Do |
 |---|---|
 | Make and edit folders | open **Taskbar Folders Settings** from the Start menu |
-| Add to a folder | drag programs, shortcuts, files, directories, Store apps (from the Start menu's app list) or web addresses into the window, or use **Add** |
+| Add to a folder | drag programs, shortcuts, files, directories, Store apps (from the Start menu's app list) or web addresses into the window, or [straight into the folder on the taskbar](#dragging-things-in-and-out), or use **Add** |
 | Rearrange | drag tiles to reorder them, or onto a folder (in the page or the side list) to move them into it |
 | Give something a picture | drag an image onto its tile, or choose one under **Icon**: a picture, or a program or library (`shell32.dll`, say), which then shows all its icons to choose from |
 | Bring over App Group's groups | **Import from App Group…** (as folders of their own, or inside one folder) |
@@ -180,9 +180,12 @@ only those that are shown; in a large one the results come as they are found.
 
 **The cog** at the top right opens the settings window at the folder that is shown, however deep it is.
 
+**The pin** beside it keeps the panel open while you do something else, until you press it again, press Esc or click the
+folder's button.
+
 **Changing the folders.** Hold **Ctrl** and drag an icon: to another place, onto a folder to put it in,
-or onto the way back at the top left to put it in the folder above. Without Ctrl nothing can be moved by
-accident. With the keyboard, Ctrl and the arrows move what is selected, F2 renames it, Ctrl+Delete
+onto the way back at the top left to put it in the folder above, or out of the panel to remove it. Without Ctrl nothing
+can be moved by accident. With the keyboard, Ctrl and the arrows move what is selected, F2 renames it, Ctrl+Delete
 removes it and Ctrl+Z puts it back. Ctrl+right-click (or Shift+right-click) has **Rename** and **Remove
 from the folder**, and what was removed can be put back with **Undo** for a moment. The settings window,
 if it is open, follows.
@@ -202,6 +205,26 @@ The panel's point stays on the folder's button. When the taskbar moves it (a win
 say), the point goes after it, as far as the panel's edge; the panel itself stays where it is. Finding
 the button is done from outside explorer, by `TbfOpen.exe`, which runs for as long as the panel is
 open.
+
+## Dragging things in and out
+
+Drag an app, a file, a directory or a link from a browser onto a folder's button on the taskbar and hold it there for
+half a second. The folder opens, a bar shows where the thing would go, and you let go of it there. Hold it on a folder in
+the panel to step in, on the way back to step out, or at the edge to turn the page or scroll. **Undo** takes it out again.
+Any number of things can be dragged at once.
+
+- From the desktop, File Explorer, the Start menu's pinned apps and its app list, and web browsers.
+- A **live folder** gets the file itself, moved or copied as File Explorer would do it: Ctrl copies, Shift moves, and the
+  right mouse button asks. Windows shows how it is getting on and asks before it replaces anything, as ever.
+- To take something out, hold Ctrl and drag it out of the panel. Only the folder's entry goes, never the program or the
+  file. (In a live folder a file is dragged out without Ctrl, and what you drop it on gets a copy.)
+- With the panel kept open (the pin at the top right) you can drag things in one after the other.
+
+While the Start menu is open the panel opens beside it, as Windows lets nothing be in front of that. Where there is no
+room beside it, on a screen of 1024 × 768, say, add the app in the settings window.
+
+A small helper, `TbfOpen.exe`, is what things are dropped on, from the moment they are dragged over the taskbar until
+they are in the folder. Nothing of what you drag is read inside Explorer.
 
 ## How big, and what when it does not fit
 
@@ -279,7 +302,8 @@ How a folder looks and what it does goes by where you open it:
 | Directories and *Open file location* | open in RustyFiles | open in File Explorer |
 
 On the Dock a folder also has the mark under its icon while something in it is open, a second click closes it,
-and files dropped on its icon go into the folder.
+and files dropped on its icon go into the folder. (Holding something on the icon to have the folder open is for Windows'
+taskbar only.)
 
 The Dock shows what is on Windows' taskbar until you change something on it. From then on it has a list of its
 own, and the folders are kept in that: a folder that you add, rename or give another picture is so on the Dock as
@@ -297,8 +321,9 @@ not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 ## Beside StartAllBack
 
 StartAllBack puts a classic taskbar of its own in the place of Windows'. There nothing is hooked: the taskbar starts what the
-pin points at, and that has the folder opened. So it takes a moment longer than from Windows' own taskbar, and there are no
-bars under folders with something open. Everything else is the same: a second click closes the folder, a click on another
+pin points at, and that has the folder opened. So it takes a moment longer than from Windows' own taskbar, there are no
+bars under folders with something open, and a folder does not open when something is held on its button: let go of it there
+and it goes into the folder, or keep the panel open first and drag it where you want it. Everything else is the same: a second click closes the folder, a click on another
 opens that one, pins come and go with the folders, and a right-click has **Edit folder…**. With *Use enhanced classic
 taskbar* turned off in StartAllBack, it is Windows' taskbar again and everything works as ever.
 
