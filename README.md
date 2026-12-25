@@ -291,7 +291,7 @@ theme leaves something as Windows has it, so does the panel. Contrast themes com
 Glass, blur and pictures are not copied: in their place the panel has one plain colour, the one the taskbar shows at
 that moment. (Opened with a key while the taskbar is hidden, there is nothing to look at, and it is the theme's own
 colour as near as can be told.) Where a theme marks running programs with a frame or a plate behind the icon, or not
-at all, the folder's mark is Windows' bar, in the theme's colour if there is one.
+at all, the folder's mark is Windows' bar, in the theme's colour if there is one that shows on something so small.
 
 Tried with version 1.11.2 of the mod and 16 of its themes, on Windows 11 23H2. It has not been run on 24H2: there only
 the taskbar's files have been checked, and have what this needs.

@@ -32,7 +32,7 @@ struct Surface {
 
 // The bar under the button of a running program.
 struct Mark {
-    UINT32 colour = kNoColour;  // Windows' own
+    UINT32 colour = 0;  // none: Windows' own
     float wide = 6.0f, tall = 3.0f, round = 1.5f;
     float down = 16.0f + 1.5f;  // of its middle, from the button's middle
 };

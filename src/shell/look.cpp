@@ -70,7 +70,7 @@ Mark MarkOf(const std::vector<Button>& buttons) {
         // It is a frame, or a plate behind the icon. Ours would be over the icon: the usual size, then, in that colour.
         const UINT32 colour = Seen(running->frame) && running->frame.colour ? running->frame.colour : mark.colour;
         mark = {};
-        mark.colour = colour;
+        if (Alpha(colour) >= 0x60) mark.colour = colour;  // a plate can be a mere tint, but not something this small
     }
     mark.wide = (std::min)(mark.wide, 44.0f);
     mark.tall = (std::max)(mark.tall, 1.0f);

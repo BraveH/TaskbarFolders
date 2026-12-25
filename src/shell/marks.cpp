@@ -163,7 +163,7 @@ LRESULT Marks::Take(const COPYDATASTRUCT& data) {
 
 Mark Marks::Now() const {
     Mark mark = look::Latest().mark;
-    if (mark.colour == kNoColour) mark.colour = SystemTheme().bar;
+    if (!mark.colour) mark.colour = SystemTheme().bar;
     return mark;
 }
 

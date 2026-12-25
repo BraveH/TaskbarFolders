@@ -284,6 +284,8 @@ void OnTheDock() {
     // Without room beside it the row's icons move along as they grow, on the real one by 24 units where the pointer is at 88:
     // the second is from 76 to 145 then, and a third of the way to the third icon's place is still on it.
     Check(Surely(1, 11, 1, 88, 1.55f, 0) && Surely(1, 11, 1, 88, 1.55f, 40) && Surely(2, 11, 1, 124, 1.55f, 40) && !Surely(2, 11, 1, 124, 1.55f, 0), "in a row without room for it");
+    // editor\\TaskbarSync.cs has it too, and tests\\editor the same number.
+    Check(tbf::NumberOf(L"TaskbarFolders.Folder.6C8FA91b25e5.0a23cf57") == -3597649989441720726, "a folder's number, as the editor has it");
     Check(tbf::NumberOf(L"ab12") == tbf::NumberOf(L"TaskbarFolders.Folder.AB12.0badc0de") && tbf::NumberOf(L"ab12") != tbf::NumberOf(L"ab1") &&
               tbf::NumberOf(L"TaskbarFolders.One") != tbf::NumberOf(L"TaskbarFolders.Two") && tbf::NumberOf(L"") != 0, "a folder's number");
     Check(tbf::dock::PeakOf(L"") == 1.55f && tbf::dock::PeakOf(L"highlight") == 1 && tbf::dock::PeakOf(L"subtle") == 1.25f, "how much they grow");
@@ -370,6 +372,10 @@ void StyledTaskbars() {
     Check(look.styled && look.body == 0xFF171717 && IsRectEmpty(&look.bare) && EqualRect(&look.bar, &bar) && look.corner < 0 && look.plate == 20,
           "a bar of one colour is that colour");
     Check(look.mark.colour == 0x88AAAABB && look.mark.tall == 3 && look.mark.down == Mark().down, "a mark behind the icon is not laid over it");
+    reading.buttons[1].mark.colour = 0x22AAAABB;
+    Check(LookOf(reading).mark == Mark(), "and a tint is nothing for a mark of the usual size");
+    reading.buttons[1].mark = {0xFFFFFFFF, 12, 4, 2, 16};
+    Check(!(LookOf(reading).mark == Mark()) && StyledTheme(MakeTheme(false, false, nullptr), LookOf(reading), 0x202020).mark == 0xFFFFFF, "white is a colour");
 
     reading = {};  // nothing behind the buttons: each is an island, and so is the clock
     reading.bar = {{}, {}, {}};
