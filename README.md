@@ -256,6 +256,8 @@ program, even if it is already running.
 
 ## With RustyFiles
 
+![The folder Create, opened on the Dock of RustyFiles](docs/rustyfiles-dock.webp)
+
 [RustyFiles](https://github.com/gelenmedya/rustyfiles) is a file manager with a taskbar of its own, the Dock.
 If it is on your computer, your folders are on the Dock as they are on Windows' taskbar, with nothing to set up.
 
