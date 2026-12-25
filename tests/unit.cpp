@@ -451,6 +451,19 @@ void StyledTaskbars() {
         Check(look.sure && !look.mark.plate && !look.mark.frame, "and none any more once that is seen");
     }
     {
+        Reading dots;  // two variants of a style, one with a dot and one without, and nothing else to tell them apart
+        dots.bar = {{plain(0xFF2B2B2E), {}, 0, {0, 1032, 1920, 1080}}};
+        dots.buttons = {running(plain(0xFF8F8F8F), {}, 2, 2, 0), running(plain(0xFF8F8F8F), {}, 2, 2, 0)};
+        dots.buttons[0].folder = true;
+        dots.buttons[1].runs = false;
+        const Look dotted = LookOf(dots);
+        Check(dotted.mark.wide == 2 && dotted.sure, "a dot over a folder with something open");
+        dots.buttons[0].mark = {};  // as one is read whose mark has no size
+        Check(LookAfter(dotted, LookOf(dots)).mark == Mark(), "gone in the variant without");
+        dots.buttons[0].runs = false;
+        Check(LookAfter(dotted, LookOf(dots)).mark == dotted.mark, "but not only because nothing is open");
+    }
+    {
         Reading nowhere = reading;
         const float none = std::numeric_limits<float>::quiet_NaN();
         nowhere.buttons = {running(plain(0xFF8F8F8F), {}, none, none, none)};

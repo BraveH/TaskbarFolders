@@ -172,7 +172,9 @@ Look LookAfter(const Look& before, Look now) {
     if (!now.styled || !before.styled || now.body != before.body || now.line != before.line || now.corner != before.corner ||
         now.plate != before.plate)
         return now;
-    if (now.mark == Mark() || (now.touched && !(before.mark == Mark()))) {
+    // With nothing running there is no mark to see. A program that runs and surely has none is another matter: two variants
+    // of a style can differ in that alone.
+    if ((now.mark == Mark() && !now.sure) || (now.touched && !(before.mark == Mark()))) {
         now.mark = before.mark;
         now.sure = before.sure;
         now.touched = before.touched;
