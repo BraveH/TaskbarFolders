@@ -96,6 +96,25 @@ struct Internet {
     }
 };
 
+// What kept a request from being answered, for the log: whether a name filter, a firewall or a broken certificate is in the
+// way cannot be told from outside. The server passes requests on to another, and either can be the one that is blocked.
+std::wstring Reason(HINTERNET request, DWORD error, const wchar_t* host) {
+    wchar_t url[2048] = {}, at[256] = {};
+    DWORD size = sizeof(url);
+    if (request && WinHttpQueryOption(request, WINHTTP_OPTION_URL, url, &size)) {
+        URL_COMPONENTS parts = {sizeof(parts)};
+        parts.lpszHostName = at;
+        parts.dwHostNameLength = ARRAYSIZE(at);
+        if (WinHttpCrackUrl(url, 0, 0, &parts) && at[0]) host = at;
+    }
+    const wchar_t* const what = error == ERROR_WINHTTP_NAME_NOT_RESOLVED ? L"no address is known for"
+                                : error == ERROR_WINHTTP_CANNOT_CONNECT  ? L"no connection to"
+                                : error == ERROR_WINHTTP_TIMEOUT         ? L"no answer in time from"
+                                : error == ERROR_WINHTTP_SECURE_FAILURE  ? L"no secure connection to"
+                                                                         : L"trouble with";
+    return std::wstring(what) + L" " + host + L" (error " + std::to_wstring(error) + L")";
+}
+
 // Fetches `url` into `path`, whole or not at all.
 bool Download(const std::wstring& url, const std::wstring& path, std::wstring& why, bool& worthRetrying) {
     URL_COMPONENTS parts = {sizeof(parts)};
@@ -121,7 +140,7 @@ bool Download(const std::wstring& url, const std::wstring& path, std::wstring& w
         !WinHttpReceiveResponse(request.handle, nullptr) ||
         !WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX))
-        return worthRetrying = true, why = L"the symbol server could not be reached", false;
+        return worthRetrying = true, why = L"the symbol server could not be reached: " + Reason(request.handle, GetLastError(), host), false;
     if (status != 200) return why = L"the symbol server does not have this build's symbols", false;
     // How long it is to be, if the server says: a connection cut short can look like the end.
     DWORD promised = 0;

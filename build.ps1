@@ -52,7 +52,7 @@ $open = $common + @('src\open\open.cpp', 'src\open\change.cpp', 'src\open\dock.c
 
 $targets = @(
     @{ Out = 'TbfShell.dll';         Flags = $release; Sources = $panel + 'src\shell\shell.cpp'; Dll = $true; Link = $hardened + $late; About = 'Taskbar Folders panel' }
-    @{ Out = 'TbfLoader.exe';        Flags = $release; Sources = $common + @('src\loader\loader.cpp', 'src\loader\helper.cpp', 'src\loader\symbols.cpp', 'src\open\dock.cpp'); Link = @('/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup') + $hardened; About = 'Taskbar Folders loader' }
+    @{ Out = 'TbfLoader.exe';        Flags = $release; Sources = $common + @('src\loader\loader.cpp', 'src\loader\helper.cpp', 'src\loader\known.cpp', 'src\loader\symbols.cpp', 'src\open\dock.cpp'); Link = @('/SUBSYSTEM:WINDOWS', '/ENTRY:wmainCRTStartup') + $hardened; About = 'Taskbar Folders loader'; Carries = @{ PLACES = 'src\loader\places.txt' } }
     @{ Out = 'TbfOpen.exe';          Flags = $release; Sources = $open; Link = @('/SUBSYSTEM:WINDOWS') + $hardened; About = 'Taskbar Folders pin' }
     @{ Out = 'TbfOpenTest.exe';      Flags = $release + '/DTBF_TEST'; Sources = $open; Link = , '/SUBSYSTEM:WINDOWS' }  # for trying it on a real Dock
     @{ Out = 'TbfShellTest_d.dll';   Flags = $debug + '/DTBF_TEST'; Sources = $panel; Dll = $true; Link = $late }
@@ -61,7 +61,7 @@ $targets = @(
     @{ Out = 'noop.exe';             Flags = $release; Sources = , 'tests\noop.cpp'; Link = , '/SUBSYSTEM:WINDOWS' }
     @{ Out = 'pictures.exe';         Flags = $release; Sources = , 'tests\pictures.cpp' }
     @{ Out = 'render.exe';           Flags = $release + '/DTBF_TEST'; Sources = $panel + 'tests\render.cpp' }
-    @{ Out = 'unit.exe';             Flags = @("/I$build\gen\test") + $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp', 'src\shell\dots.cpp', 'src\shell\elements.cpp', 'src\shell\look.cpp', 'src\shell\onbar.cpp', 'src\shell\theme.cpp', 'src\open\change.cpp', 'tests\folders.cpp', 'tests\unit.cpp') }
+    @{ Out = 'unit.exe';             Flags = @("/I$build\gen\test") + $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp', 'src\shell\dots.cpp', 'src\shell\elements.cpp', 'src\shell\look.cpp', 'src\shell\onbar.cpp', 'src\shell\theme.cpp', 'src\open\change.cpp', 'src\loader\known.cpp', 'tests\folders.cpp', 'tests\unit.cpp'); Carries = @{ PLACES = 'src\loader\places.txt' } }
     @{ Out = 'listcheck.exe';        Flags = $release; Sources = , 'tests\listcheck.cpp' }
 )
 
@@ -74,11 +74,11 @@ foreach ($target in $targets | Where-Object { $_.Out -like $Only }) {
     if ($target.Dll) { $arguments += '/LD' }
     $arguments += @('/link', '/guard:cf', '/guard:ehcont', "/IMPLIB:$objects\import.lib") + @($target.Link) + $libs
     # What Properties and Task Manager say about what is released, and what code signing asks for.
+    $resources = @(foreach ($name in $target.Carries.Keys) { "$name RCDATA `"$((Join-Path $root $target.Carries[$name]) -replace '\\', '\\')`"" })
     if ($target.About) {
         $commas = (($version -split '\.') + '0')[0..3] -join ','
         $type = if ($target.Dll) { 2 } else { 1 }
-        $resource = Join-Path $objects 'version'
-        Set-Content "$resource.rc" -Encoding ascii @"
+        $resources += @"
 1 VERSIONINFO
 FILEVERSION $commas
 PRODUCTVERSION $commas
@@ -106,6 +106,10 @@ BEGIN
   END
 END
 "@
+    }
+    if ($resources) {
+        $resource = Join-Path $objects 'version'
+        Set-Content "$resource.rc" -Encoding ascii $resources
         & rc.exe /nologo /fo "$resource.res" "$resource.rc"
         if ($LASTEXITCODE -ne 0) { throw "The version details for $($target.Out) did not compile ($LASTEXITCODE)" }
         $arguments += "$resource.res"

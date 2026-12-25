@@ -87,6 +87,17 @@ inline bool RightProcessor() {
     return !IsWow64Process2(GetCurrentProcess(), &process, &computer) || computer == IMAGE_FILE_MACHINE_AMD64;
 }
 
+// The window of a file copy or move under way in that Explorer. It keeps the window after the first one, unseen, and uses it
+// again for the next: only one that can be seen says that something is being copied. Those of other programs are theirs.
+inline HWND Copying(DWORD process) {
+    for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, L"OperationStatusWindow", nullptr)) != nullptr;) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+        if (owner == process && IsWindowVisible(window)) return window;
+    }
+    return nullptr;
+}
+
 // Loads the DLL through a message hook on the taskbar's thread, then removes the hook; the DLL
 // keeps itself mapped. Returns once it has said it is in, or after ten seconds. `error` is Windows' own when the DLL's
 // file could not be loaded here or the hook not be set, neither of which has to do with Explorer.
@@ -100,7 +111,7 @@ inline Result Load(const std::wstring& dll, DWORD& error) {
     if (!FindTaskbar(taskbar)) return Result::NoTaskbar;
     if (IsLoaded(taskbar.process)) return Result::AlreadyLoaded;
     // A crash of explorer would abort a copy or move under way, so do not load while one is open.
-    if (FindWindowW(L"OperationStatusWindow", nullptr)) return Result::Busy;
+    if (Copying(taskbar.process)) return Result::Busy;
 
     const HMODULE module = LoadLibraryW(dll.c_str());
     if (!module) error = GetLastError();

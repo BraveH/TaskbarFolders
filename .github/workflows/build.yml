@@ -38,3 +38,11 @@ jobs:
           if ($loader.ExitCode) { throw "the loader could not follow this taskbar ($($loader.ExitCode))" }
           Get-Content (Join-Path $out 'offsets.txt')
           if (Test-Path (Join-Path $out 'symbols')) { throw 'the symbols were kept' }
+          # A build that is in the table must be there as it has just been worked out.
+          $table = Get-Content src/loader/places.txt
+          foreach ($line in Get-Content (Join-Path $out 'offsets.txt'), (Join-Path $out 'look.txt') -ErrorAction Ignore) {
+            $about = ($line -split ' ')[0..2] -join ' '
+            $known = $table | Where-Object { $_.StartsWith("$about ") }
+            if ($known -and $known -cne $line) { throw "places.txt says something else: $known" }
+            "$about $($known ? 'is in the table, the same' : 'is not in the table')"
+          }

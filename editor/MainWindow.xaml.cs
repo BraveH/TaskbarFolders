@@ -82,7 +82,7 @@ public partial class MainWindow : Window
                 await SyncTaskbar();
             }
             var started = Start();
-            if (Logbook.On) _ = Task.Run(() => Logbook.Report(store, config));
+            Logbook.ReportSoon(store, config);
             // What came of an update, if one was installing: said after the check, which would otherwise
             // cover it with its own news.
             var outcome = Updates.TakeOutcome(store.Directory, final: AfterUpdate);
@@ -946,9 +946,26 @@ public partial class MainWindow : Window
         else if (said.Contains("does not have this build's symbols"))
             Fault(T("Windows was updated, and Microsoft has not yet published what folders need to follow it. They come back at a later sign-in, once it has."), canRepair: true);
         else if (said.Contains("symbol server could not be reached") || said.Contains("download did not finish"))
-            Fault(T("Windows was updated, and what folders need to follow it could not be fetched from Microsoft. It is being tried again for a few minutes; check the internet connection."), canRepair: true);
+            Fault(T("Folders need a file from Microsoft for this version of Windows, and it could not be fetched. It is being tried again for a few minutes. Check the internet connection, and that nothing on this network blocks msdl.microsoft.com."), canRepair: true);
+        else if (said.Contains("file copy or move"))
+            Fault(T("Folders start by themselves once the copy or move that is open in File Explorer has finished. It may be waiting for an answer."), canRepair: false);
         else Fault("Folders are not running in the taskbar.", canRepair: true);
+        if (!running) _ = UntilRunning();
     }
+
+    // The loader may still get there by itself, in the background. The note goes when it has.
+    async Task UntilRunning()
+    {
+        if (waiting) return;
+        waiting = true;
+        while (FaultCard.Visibility == Visibility.Visible && !TaskbarSync.Running) await Task.Delay(1000);
+        waiting = false;
+        if (FaultCard.Visibility != Visibility.Visible) return;
+        Fault(null, canRepair: false);
+        await SyncTaskbar();
+    }
+
+    bool waiting;  // for that
 
     void Fault(string? text, bool canRepair)
     {

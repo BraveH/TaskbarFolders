@@ -58,8 +58,9 @@ The release also carries the plain installer, `TaskbarFolders-<version>-x64.msi`
 It is the same program without the .NET step, and says so if .NET is missing.
 
 There is nothing to switch on: folders work for as long as it is installed. It loads into the
-taskbar at once and at every sign-in, and after a Windows update that changes the taskbar or its
-right-click list it downloads the matching symbol files from Microsoft so that both keep working.
+taskbar at once and at every sign-in. It knows the Windows builds there were when it was released; after a later
+update that changes the taskbar or its right-click list it downloads the matching symbol files from Microsoft so that
+both keep working.
 
 To update, choose **Update** when the settings window says a newer version is available (see
 *Updates*), or run the newer installer yourself. Nothing needs closing first: the installer closes
@@ -246,7 +247,8 @@ A folder never pins anything:
   recent files, pin or unpin, end task, close window.
 - **Shift** or **Ctrl**+right-click opens the plain menu: open, run as administrator, open the file's
   location, rename, remove, edit folder. A right-click on a folder or on the panel's background gives this menu too. **Edit
-  folder…** opens the settings window at that very folder, however deep, with the item picked.
+  folder…** opens the settings window at that very folder, however deep, with the item picked. The list Windows shows
+  for a right-click on a folder's own pin has **Edit folder…** too.
 
 The folder asks Windows the same questions the taskbar does: what each program is filed under, and
 which open windows belong to it. So a closed program's list has its recent files, and a launcher
@@ -422,22 +424,27 @@ newest copy that it can, says so, and keeps the damaged one. Only one settings w
 ## Windows updates
 
 The DLL changes one entry in one table inside Windows' `Taskbar.dll`, so it has to know where that
-is. It knows for the `Taskbar.dll` it was built on. For any other, and when a Windows update changes
-that file, `TbfLoader` fetches the DLL's public symbols from Microsoft (the installer allows this,
-and says so before installing), works the places out (`offsets.txt` in the data folder), deletes the
+is. It knows for the `Taskbar.dll` it was built on. For the others there were when it was released, `TbfLoader`
+carries a table (`src\loader\places.txt`) and writes down what it says of this one (`offsets.txt` in the data
+folder): that needs no internet. For one that is newer than the table it fetches the DLL's public symbols from
+Microsoft (the installer allows this, and says so before installing), works the places out, deletes the
 symbols and loads; it does this at sign-in or on the next click on a folder. The DLL still checks that
 the table holds what it expects, and otherwise leaves the taskbar alone. If Microsoft has not
-published the symbols of an update yet, folders wait for them, and the settings window says that.
+published the symbols of an update yet, folders wait for them, and the settings window says that. It also says when
+Microsoft's server, `msdl.microsoft.com`, cannot be reached; the log then says what stood in the way.
 
 The right-click list is drawn by another DLL, `windows.internal.shell.broker.dll`, which updates
-replace on their own. Its places are built in for build 22631.6199; for any other copy `TbfLoader`
-looks each function up by its full name in that DLL's public symbols and writes `jump.txt`, which
+replace on their own. Its places are built in for build 22631.6199 and in the same table for others; for a newer copy
+`TbfLoader` looks each function up by its full name in that DLL's public symbols. They go to `jump.txt`, which
 only `TbfOpen.exe` reads. Without it, right-click gives the plain menu and folders work as ever.
 `TbfLoader --refresh-offsets` does both by hand.
 
 Where the taskbar's elements are is worked out from the same symbols (`look.txt`): for the bars under the folders, which
 are put on their icons, and for [the look of a styled taskbar](#on-a-styled-taskbar). Without `look.txt` the bars are small
 windows over the taskbar, which follow the icons about a second late, and the panel looks as beside Windows' own.
+
+While a file copy or move is open in File Explorer nothing is loaded into it, since a fault would end that too: the
+loader waits for its end in the background.
 
 This follows things that move, not things that change. An update can also change more than
 addresses; then a newer build is needed.
@@ -473,8 +480,10 @@ and their canaries (`-Only pins,canary-pins`); before a release, run them all.
 
 ## Releasing
 
-Set the version in `VERSION` (the settings window, the installer and the tag all come from it),
-build, run the leak matrix, then `tools\New-Release.ps1`. It makes the setup program, the installer
+Set the version in `VERSION` (the settings window, the installer and the tag all come from it). Run
+`tools\Get-Places.ps1`, which adds the Windows builds that are new since the last release to `src\loader\places.txt`: it
+finds them in [Winbindex](https://winbindex.m417z.com/), downloads the two DLLs of each from Microsoft and has `TbfLoader`
+work their places out. It keeps what it has downloaded, about 6 MB for each DLL, in `symbols\places`. Then build, run the leak matrix, then `tools\New-Release.ps1`. It makes the setup program, the installer
 and their checksums from `build\` and prints the commands that publish them. Do not rebuild between the matrix and the
 release: a rebuild makes different binaries. To build again and still release the ones tested, keep
 `TbfShell.dll`, `TbfLoader.exe` and `TbfOpen.exe` somewhere and pass that folder as `-From`.

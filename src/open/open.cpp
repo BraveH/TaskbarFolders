@@ -653,25 +653,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     tbf::LogOpen(data);
     const wchar_t* why = L"Folders could not load into the taskbar";
     bool opened = false;
+    const auto leaveItToTheLoader = [] {
+        const std::wstring here = tbf::ModuleDirectory(nullptr);
+        if (!here.empty()) ShellExecuteW(nullptr, nullptr, (here + L"\\TbfLoader.exe").c_str(), L"--load", nullptr, SW_HIDE);
+    };
     if (tbf::state::FailedLoads(data) >= tbf::state::kMostFailedLoads) {
         why = L"Folders stopped after explorer kept ending unexpectedly";
     } else if (tbf::inject::Taskbar taskbar; tbf::inject::FindTaskbar(taskbar) &&
                                              !tbf::inject::IsLoaded(taskbar.process) && !tbf::HaveOffsets(data)) {
-        // Windows has been updated. The loader can work out where things are now; it takes a moment,
-        // and the next click finds the folders back.
-        if (tbf::SymbolDownloadAllowed()) {
-            const std::wstring here = tbf::ModuleDirectory(nullptr);
-            if (!here.empty())
-                ShellExecuteW(nullptr, nullptr, (here + L"\\TbfLoader.exe").c_str(), L"--load", nullptr, SW_HIDE);
-            why = L"Windows was updated: folders will be back shortly";
-        } else {
-            why = L"Windows was updated: install Taskbar Folders again";
-        }
+        // Windows has been updated. The loader may know this one, and else can work out where things are now if it may
+        // download what that takes; it takes a moment, and the next click finds the folders back.
+        leaveItToTheLoader();
+        why = tbf::SymbolDownloadAllowed() ? L"Windows was updated: folders will be back shortly"
+                                           : L"Windows was updated: install Taskbar Folders again";
     } else {
         DWORD error = 0;
         const tbf::inject::Result result = tbf::inject::Load(tbf::ModuleDirectory(nullptr) + L"\\TbfShell.dll", error);
         if (error) tbf::Log(L"open: TbfShell.dll could not be loaded, error %lu", error);
         if (result == tbf::inject::Result::WrongProcessor) why = L"Folders need a computer with an x64 processor";
+        if (result == tbf::inject::Result::Busy) {
+            leaveItToTheLoader();  // which waits for its end
+            why = L"Folders will be back when the open file copy or move has finished";
+        }
         if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
             tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process))
             opened = OpenInExplorer(appId, taskbar.process, click);

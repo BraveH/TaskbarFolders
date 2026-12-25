@@ -34,9 +34,13 @@
 #include "../common/util.h"
 #include "../shell/log.h"
 #include "helper.h"
+#include "known.h"
 #include "symbols.h"
 
 namespace {
+
+// What the settings window looks for in what is said (editor\\MainWindow.xaml.cs).
+constexpr wchar_t kNotAllowed[] = L"its symbols are needed, and downloading them is not allowed";
 
 void Say(const wchar_t* text) {
     tbf::Detail(L"loader: says \"%s\"", text);
@@ -89,20 +93,46 @@ bool MakeOffsets(const std::wstring& dll, const std::wstring& directory, bool ma
     return false;
 }
 
+// The loader that waits in the background: one at a time, and only until folders are to leave again.
+constexpr wchar_t kUnwanted[] = L"Local\\TaskbarFolders.Unwanted";
+HANDLE g_unwanted;  // in that loader alone
+
+bool BeTheOneWaiting() {
+    const HANDLE one = CreateMutexW(nullptr, TRUE, L"Local\\TaskbarFolders.Patient");  // until this program ends
+    // The one before may have been told to go and be about to.
+    if (one && GetLastError() == ERROR_ALREADY_EXISTS && WaitForSingleObject(one, 30000) == WAIT_TIMEOUT) return false;
+    g_unwanted = CreateEventW(nullptr, TRUE, FALSE, kUnwanted);
+    if (g_unwanted) ResetEvent(g_unwanted);
+    return true;
+}
+
+void SendTheOneWaitingAway() {
+    if (const tbf::Handle unwanted(OpenEventW(EVENT_MODIFY_STATE, FALSE, kUnwanted)); unwanted) SetEvent(unwanted.Get());
+}
+
+// False if folders are not wanted any more.
+bool Wait(DWORD milliseconds) {
+    if (g_unwanted) return WaitForSingleObject(g_unwanted, milliseconds) == WAIT_TIMEOUT;
+    Sleep(milliseconds);
+    return true;
+}
+
 // Tries for a few minutes if `patient`, else once. False if it is worth trying again later.
 template <typename Try>
 bool Attempt(bool patient, const Try& once) {
     bool worthRetrying = false;
     for (int left = patient ? 10 : 1; left > 0; --left) {
         if (once(worthRetrying) || !worthRetrying) return true;
-        if (left > 1) Sleep(30000);
+        if (left > 1 && !Wait(30000)) break;
     }
     return false;
 }
 
 // After a Windows update has changed Taskbar.dll, if the user lets us fetch its symbols.
 bool RefreshOffsets(const std::wstring& data, bool patient) {
-    if (tbf::HaveOffsets(data) || !tbf::SymbolDownloadAllowed() || !tbf::inject::RightProcessor()) return true;
+    if (!tbf::inject::RightProcessor()) return true;
+    if (tbf::HaveOffsets(data)) return tbf::Detail(L"loader: the places in this Taskbar.dll are known"), true;
+    if (!tbf::SymbolDownloadAllowed()) return Say(kNotAllowed), true;
     tbf::state::Create(data);
     tbf::LogOpen(data);
     return Attempt(patient, [&](bool& worth) { return MakeOffsets(tbf::TaskbarDllPath(), data, true, worth); });
@@ -170,6 +200,30 @@ void RefreshJump(const std::wstring& data) {
     Attempt(true, [&](bool& worth) { return MakeJump(tbf::jumplist::DllPath(), data, true, worth); });
 }
 
+// What is missing of the three and in the table this program carries: written down as if it had been worked out here. It takes
+// no download, so it needs no permission for one.
+void UseKnown(const std::wstring& data) {
+    const bool taskbar = !tbf::HaveOffsets(data), look = !HaveRoute(data), list = !HaveJump(data);
+    if (data.empty() || !tbf::inject::RightProcessor() || (!taskbar && !look && !list)) return;
+    const std::string table = tbf::known::Table();
+    const auto line = [&table](const char* kind, const std::wstring& dll) {
+        std::vector<BYTE> start(4096);
+        const IMAGE_NT_HEADERS64* const headers = HeadersOf(dll, start);
+        return headers ? tbf::known::Line(table, kind, headers->FileHeader.TimeDateStamp, headers->OptionalHeader.SizeOfImage)
+                       : std::string();
+    };
+    tbf::state::Create(data);
+    if (tbf::TaskbarOffsets offsets; taskbar) {
+        const std::string text = line("TBF1", tbf::TaskbarDllPath());
+        if (tbf::ParseOffsets(text.c_str(), text.size(), offsets) && tbf::symbols::Save(data, offsets))
+            tbf::Log(L"loader: this Windows build's taskbar is one it knows");
+    }
+    if (tbf::Route route; look && tbf::Parse(line("TBFL2", tbf::TaskbarDllPath()).c_str(), route))
+        tbf::symbols::SaveRoute(data, route);
+    if (tbf::jumplist::Layout layout; list && tbf::jumplist::Parse(line("TBFJ1", tbf::jumplist::DllPath()).c_str(), layout))
+        tbf::symbols::SaveJump(data, layout);
+}
+
 // Runs this program again with `arguments`, in a process of its own that takes none of our handles:
 // whoever started us, and may be reading what we print, is not kept waiting for a download.
 void Later(const wchar_t* arguments) {
@@ -195,9 +249,15 @@ void ForgetSymbols(const std::wstring& data) {
 
 int Unload();
 
+constexpr ULONGLONG kLongestCopy = 60 * 60 * 1000;  // a loader that nobody waits for waits this long for one to end
+
+// `patient`: at sign-in, or in the background after a try that was too early.
 int Load(bool patient) {
+    if (patient && !BeTheOneWaiting()) return Say(L"another loader is at it already"), 1;
     const std::wstring data = tbf::DefaultDataDirectory();
-    if (!RefreshOffsets(data, patient) && !patient) Later(L"--load-patiently");  // which ends by itself
+    UseKnown(data);
+    const bool later = !RefreshOffsets(data, patient) && !patient;
+    if (!Wait(0)) return Say(L"not wanted any more"), 1;
     ForgetSymbols(data);
     // One that is in but does nothing would only be in the way of a new one.
     if (tbf::inject::Taskbar taskbar; tbf::inject::FindTaskbar(taskbar) && tbf::inject::IsLoaded(taskbar.process) &&
@@ -206,14 +266,19 @@ int Load(bool patient) {
     const std::wstring dll = tbf::ModuleDirectory(nullptr) + L"\\TbfShell.dll";
     tbf::inject::Result result = tbf::inject::Result::NoTaskbar;
     // At sign-in the taskbar may not be there yet.
-    for (int i = 0; i < 60; ++i) {
+    const ULONGLONG start = GetTickCount64();
+    for (int without = 0;;) {
         DWORD error = 0;
+        const tbf::inject::Result before = result;
         result = tbf::inject::Load(dll, error);
         if (error) tbf::Log(L"loader: TbfShell.dll could not be loaded, error %lu", error);
-        if (result != tbf::inject::Result::NoTaskbar) break;
-        Sleep(1000);
+        const bool copying = result == tbf::inject::Result::Busy;
+        if (copying && before != result) tbf::Log(L"loader: a file copy or move is open in explorer%s", patient ? L", waiting for it" : L"");
+        if (copying ? !patient || GetTickCount64() - start > kLongestCopy : result != tbf::inject::Result::NoTaskbar || ++without >= 60) break;
+        if (!Wait(1000)) return Say(L"not wanted any more"), 1;
     }
     Say(tbf::inject::Describe(result));
+    if ((later || result == tbf::inject::Result::Busy) && !patient) Later(L"--load-patiently");  // which ends by itself
     if (result != tbf::inject::Result::WrongProcessor && !HaveJump(data) && tbf::SymbolDownloadAllowed())
         Later(L"--refresh-jump");
     const bool loaded = result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded;
@@ -223,6 +288,7 @@ int Load(bool patient) {
 }
 
 int Unload() {
+    SendTheOneWaitingAway();
     const bool left = tbf::inject::Unload();
     Say(left ? L"unloaded" : L"it did not leave; restarting explorer removes it");
     return left ? 0 : 1;
@@ -374,7 +440,7 @@ int wmain(int argc, wchar_t** argv) {
     AttachConsole(ATTACH_PARENT_PROCESS);
     const std::wstring command = argc > 1 ? argv[1] : L"";
     const std::wstring data = tbf::DefaultDataDirectory();
-    tbf::LogOpen(data);
+    if (command.compare(0, 7, L"--make-") != 0) tbf::LogOpen(data);  // those are not about this computer
     tbf::Detail(L"loader: %s", command.empty() ? L"at sign-in, or without a command" : command.c_str());
     if (command.empty() || command == L"--load-patiently") return Load(true);
     if (command == L"--load") return Load(false);

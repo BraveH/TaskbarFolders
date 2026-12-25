@@ -70,7 +70,7 @@ the way described here; all of it is in this repository.
 |---|---|---|
 | the settings window opens (can be switched off) | `api.github.com`, `github.com` | asks for the latest release |
 | you click **Update** | `github.com` and the download servers it redirects to | the installer and its checksum |
-| after a Windows update changes the taskbar, and once if places are missing that an older version did not need | `msdl.microsoft.com` and the storage it redirects to | Microsoft's public symbol files |
+| when the taskbar of this Windows is newer than the version of Taskbar Folders, and once if places are missing that an older version did not need | `msdl.microsoft.com` and the storage it redirects to | Microsoft's public symbol files |
 | the setup program finds no .NET 10 | `builds.dotnet.microsoft.com` | Microsoft's .NET installer |
 
 All of it is HTTPS. Nothing about you or your folders is sent.

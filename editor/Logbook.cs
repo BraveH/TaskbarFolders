@@ -76,9 +76,17 @@ public static class Logbook
 
     // ---- what this computer is like --------------------------------------------------------
 
-    // Written when the log is switched on, and each time this program starts while it is. May take a few seconds: not for
-    // the thread of the window.
-    public static void Report(Store store, Config config)
+    // Written when the log is switched on, and each time this program starts while it is. It may take a few seconds, so it has
+    // a thread of its own; and one that has to be of this kind, or Windows' list of pins cannot be read from it.
+    public static void ReportSoon(Store store, Config config)
+    {
+        if (!On) return;
+        var thread = new Thread(() => Report(store, config)) { IsBackground = true, Name = "log" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    internal static void Report(Store store, Config config)
     {
         if (!On) return;
         var said = new StringBuilder("---- this computer ----\n");
@@ -93,7 +101,8 @@ public static class Logbook
         Say("Windows", Windows);
         Say("language", () => $"Windows {System.Globalization.CultureInfo.InstalledUICulture.Name}, here {Words.Code}");
         foreach (var name in Programs) Say(name, () => Describe(Path.Combine(AppContext.BaseDirectory, name)));
-        Say("Taskbar.dll", () => Describe(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Taskbar.dll")));
+        foreach (var name in new[] { "Taskbar.dll", "windows.internal.shell.broker.dll" })
+            Say(name, () => DescribeWindows(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), name)));
         Say("antivirus", () => string.Join(", ", Guards()) is { Length: > 0 } guards ? guards : "none registered with Windows");
         Say("policies on pins", () => TaskbarSync.Policy() ?? "none");
         foreach (var explorer in Process.GetProcessesByName("explorer"))
@@ -125,6 +134,17 @@ public static class Logbook
         return $"{version ?? "no version"}, {file.Length} bytes, of {file.LastWriteTimeUtc:yyyy-MM-dd HH:mm}, sha256 {Convert.ToHexString(SHA256.HashData(stream))[..16].ToLowerInvariant()}";
     }
 
+    // One of Windows' own, with the two numbers its places go by (src\common\taskbar.h): what Windows says of its version can
+    // be older than the file.
+    static string DescribeWindows(string path)
+    {
+        if (!File.Exists(path)) return "MISSING";
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var image = new System.Reflection.PortableExecutable.PEReader(stream, System.Reflection.PortableExecutable.PEStreamOptions.LeaveOpen);
+        var headers = image.PEHeaders;
+        return $"{(uint)headers.CoffHeader.TimeDateStamp:X} {headers.PEHeader?.SizeOfImage:X}, {Describe(path)}";
+    }
+
     // The programs against viruses that Windows' own Security Center knows of.
     static List<string> Guards()
     {
@@ -142,6 +162,7 @@ public static class Logbook
     {
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         string? own = null;
+        var taskbar = new List<string>();  // Windows' own; with another program's taskbar they may not be there
         var others = new List<string>();
         foreach (ProcessModule module in explorer.Modules)
             using (module)
@@ -149,7 +170,8 @@ public static class Logbook
                 var path = module.FileName ?? "";
                 if (Path.GetFileName(path).Equals("TbfShell.dll", StringComparison.OrdinalIgnoreCase)) own = path;
                 else if (!path.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) others.Add(Path.GetFileName(path));
+                else if (Path.GetFileName(path).StartsWith("Taskbar.", StringComparison.OrdinalIgnoreCase)) taskbar.Add(Path.GetFileName(path));
             }
-        return (own != null ? $"has {own}" : "has no TbfShell.dll") + (others.Count > 0 ? $"; from elsewhere: {string.Join(", ", others)}" : "");
+        return (own != null ? $"has {own}" : "has no TbfShell.dll") + $"; the taskbar: {(taskbar.Count > 0 ? string.Join(", ", taskbar) : "NONE")}" + (others.Count > 0 ? $"; from elsewhere: {string.Join(", ", others)}" : "");
     }
 }

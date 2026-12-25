@@ -13,10 +13,12 @@
 #include "../src/open/dockplace.h"
 #include "../src/open/patience.h"
 
+#include "../src/common/inject.h"
 #include "../src/common/jumplayout.h"
 #include "../src/common/route.h"
 #include "../src/common/run.h"
 #include "../src/common/taskbar.h"
+#include "../src/loader/known.h"
 #include "../src/shell/apps.h"
 #include "../src/shell/cards.h"
 #include "../src/shell/config.h"
@@ -115,6 +117,60 @@ void Offsets() {
     Check(!tbf::OffsetsFor(directory, headers, read), "but not if the file is for another Taskbar.dll");
     DeleteFileW(path.c_str());
     RemoveDirectoryW(directory.c_str());
+}
+
+// The table TbfLoader carries (this program carries it too).
+void KnownPlaces() {
+    const std::string table = tbf::known::Table();
+    int offsets = 0, routes = 0, lists = 0, bad = 0;
+    for (size_t at = 0, end; (end = table.find('\n', at)) != std::string::npos; at = end + 1) {
+        const std::string line = table.substr(at, end + 1 - at);
+        if (line[0] == '#') continue;
+        tbf::TaskbarOffsets o;
+        tbf::Route route;
+        tbf::jumplist::Layout layout;
+        std::string found;
+        if (tbf::ParseOffsets(line.c_str(), line.size(), o)) ++offsets, found = tbf::known::Line(table, "TBF1", o.timeDateStamp, o.sizeOfImage);
+        else if (tbf::Parse(line.c_str(), route)) ++routes, found = tbf::known::Line(table, "TBFL2", route.timeDateStamp, route.sizeOfImage);
+        else if (tbf::jumplist::Parse(line.c_str(), layout)) ++lists, found = tbf::known::Line(table, "TBFJ1", layout.timeDateStamp, layout.sizeOfImage);
+        if (found != line) ++bad, std::printf("     %s", line.c_str());
+    }
+    Check(!bad, "every line of the table is good and can be found");
+    Check(offsets >= 130 && routes >= 100 && lists >= 80, "the table has the builds there are");
+
+    // What was worked out in other ways, here and in the program, is in it the same.
+    const tbf::TaskbarOffsets ours = tbf::BuiltInOffsets();
+    tbf::TaskbarOffsets same;
+    const std::string line = tbf::known::Line(table, "TBF1", ours.timeDateStamp, ours.sizeOfImage);
+    if (!line.empty())  // this computer's own may be newer than the table
+        Check(tbf::ParseOffsets(line.c_str(), line.size(), same) && std::memcmp(&same, &ours, sizeof(same)) == 0, "the build it was made on, as the build script has it");
+    const tbf::Route route = tbf::BuiltInRoute();
+    Check(tbf::known::Line(table, "TBFL2", route.timeDateStamp, route.sizeOfImage) == tbf::Format(route), "the way that is built in");
+    const tbf::jumplist::Layout list = tbf::jumplist::BuiltIn();
+    Check(tbf::known::Line(table, "TBFJ1", list.timeDateStamp, list.sizeOfImage) == tbf::jumplist::Format(list), "the list's places that are built in");
+
+    const std::string few = "# first\r\nTBF1 1A 2000 3\r\nTBF1 1A 20 4\r\nTBFL2 1A 2000 5\r\nTBF1 7 8 9";
+    Check(tbf::known::Line(few, "TBF1", 0x1A, 0x20) == "TBF1 1A 20 4\r\n", "a line is found by both numbers, whole");
+    Check(tbf::known::Line(few, "TBFL2", 0x1A, 0x2000) == "TBFL2 1A 2000 5\r\n" && tbf::known::Line(few, "TBFL2", 0x1A, 0x20).empty(), "and by its kind");
+    Check(tbf::known::Line(few, "TBF1", 7, 8).empty(), "one cut short is none");
+}
+
+// Explorer keeps the window of its first copy, unseen: that one must not keep the folders out.
+void CopyWindows() {
+    WNDCLASSW type = {};
+    type.lpfnWndProc = DefWindowProcW;
+    type.hInstance = GetModuleHandleW(nullptr);
+    type.lpszClassName = L"OperationStatusWindow";
+    RegisterClassW(&type);
+    const DWORD own = GetCurrentProcessId();
+    const HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, type.lpszClassName, L"", WS_POPUP, -32000, -32000, 1, 1, nullptr, nullptr, type.hInstance, nullptr);
+    Check(window && !tbf::inject::Copying(own), "a copy window that is not shown is no copy");
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    Check(tbf::inject::Copying(own) == window, "one that is shown is");
+    Check(tbf::inject::Copying(own + 1) == nullptr, "but not another program's");
+    DestroyWindow(window);
+    Check(!tbf::inject::Copying(own), "nor when it has gone");
+    UnregisterClassW(type.lpszClassName, type.hInstance);
 }
 
 void JumpPlaces() {
@@ -927,11 +983,13 @@ int main(int argc, char** argv) {
     Matching();
     // Wants windows of other programs to look at, which a build server has none of.
     if (argc < 2 || std::strcmp(argv[1], "--no-desktop") != 0) BusyPoolThread();
+    CopyWindows();
     CommandLines();
     Json();
     Configuration();
     Colours();
     Offsets();
+    KnownPlaces();
     JumpPlaces();
     Anchors();
     OnTheDock();
