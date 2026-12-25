@@ -88,7 +88,8 @@ public partial class MainWindow : Window
             var outcome = Updates.TakeOutcome(store.Directory, final: AfterUpdate);
             failedUpdate = outcome is { Updated: false } ? outcome : null;
             if (config.Settings.CheckForUpdates) await CheckForUpdates(announce: outcome == null);
-            if (outcome is { Updated: true }) ShowToast(outcome.Text);
+            // One that can be pressed stays: "Pin them" is what many have come for with an update.
+            if (outcome is { Updated: true }) { if (toastAction == null) ShowToast(outcome.Text); }
             else if (outcome != null) ShowToast(outcome.Text, "Try again", () => _ = UpdateNow());
             await started;
         };
