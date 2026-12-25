@@ -778,6 +778,8 @@ static class Program
     static int Main()
     {
         TaskbarSync.AsksForPins = false;  // whatever this runs on: one test is about where it does
+        PinMenus.Give = (_, _) => { };  // else this computer's user would get those of the test's folders
+        PinMenus.Take = _ => { };
         Places();
         OnTheDock();
         PinsThatDoNotCome();

@@ -79,6 +79,7 @@ public partial class App : Application
         if (arguments.Contains("--sync-taskbar") || arguments.Contains("--unpin-all"))
         {
             if (arguments.Contains("--later")) await Task.Delay(2000);  // after a window that has just asked for a pin
+            Words.Use(store.Language());  // for what the pins' menus say
             try { Shutdown(arguments.Contains("--unpin-all") ? UnpinAll(store) : await SyncTaskbar(store)); }
             catch (Exception error)
             {
@@ -88,8 +89,8 @@ public partial class App : Application
             }
             return;
         }
-        // From here on there is something to look at, in the user's language. What the others above write is
-        // for programs, and in English.
+        // From here on there is something to look at, in the user's language. What most of the others above write
+        // is for programs, and in English.
         Words.Use(Value("--language") ?? store.Language());
         DispatcherUnhandledException += (_, error) =>
         {
