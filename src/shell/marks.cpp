@@ -247,8 +247,10 @@ bool Marks::Tick(bool open) {
         }
     }
     bool look = false;
-    if (look_ && now >= lookAt_) {
-        look_ = false;
+    // Another look or configuration does not wait for the names of windows that keep coming.
+    const bool named = now >= lookAt_;
+    if (look_ && (named || changed_)) {
+        look_ = !named;
         // Most windows that come and go have no button on the taskbar, and leave the others where they are.
         const size_t windows = apps::Buttons();
         look = changed_ || windows != windows_;

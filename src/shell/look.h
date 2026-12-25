@@ -30,11 +30,15 @@ struct Surface {
     RECT at = {};  // on the screen, in pixels
 };
 
-// The bar under the button of a running program.
+// How the button of a running program is told from others: by a bar under it, and by a plate behind its icon or a frame
+// around that, where a theme has those besides the bar or in its place.
 struct Mark {
     UINT32 colour = 0;  // none: Windows' own
     float wide = 6.0f, tall = 3.0f, round = 1.5f;
     float down = 16.0f + 1.5f;  // of its middle, from the button's middle
+    UINT32 plate = 0, frame = 0;  // 0: there is none
+    float corner = 0;             // of both
+    bool bar = true;
 };
 bool operator==(const Mark& a, const Mark& b);
 
@@ -43,6 +47,8 @@ struct Button {
     bool runs = false;  // it has a mark that is to be seen
     Mark mark;
     Paint frame;        // the mark's outline
+    bool folder = false;   // of ours: it is never in front, so it looks as any program does that runs and is not
+    bool touched = false;  // the pointer is on it, which has a look of its own
 };
 
 // What was read off the elements.
@@ -62,6 +68,8 @@ struct Look {
     UINT32 line = 0;           // around it, 0xAARRGGBB; 0: none
     float corner = -1.0f, plate = -1.0f;  // how round it and a button's plate are; negative: as Windows has them
     Mark mark;
+    bool sure = false;     // of the mark's plate, or that it has none
+    bool touched = false;  // the mark is of a button with the pointer on it, for want of another
     float took = 0;  // milliseconds of the taskbar's own thread
 };
 

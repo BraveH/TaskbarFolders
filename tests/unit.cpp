@@ -372,8 +372,15 @@ void StyledTaskbars() {
     Check(look.styled && look.body == 0xFF171717 && IsRectEmpty(&look.bare) && EqualRect(&look.bar, &bar) && look.corner < 0 && look.plate == 20,
           "a bar of one colour is that colour");
     Check(look.mark.colour == 0x88AAAABB && look.mark.tall == 3 && look.mark.down == Mark().down, "a mark behind the icon is not laid over it");
+    Check(look.mark.plate == 0x88AAAABB && !look.mark.frame && look.mark.corner == 1.5f && !look.mark.bar, "but is a plate, and there is no bar");
+    const Theme dark = MakeTheme(false, false, nullptr);
+    Theme themed = StyledTheme(dark, look, 0x171717);
+    Check(themed.markPlate != kNoColour && themed.markFrame == kNoColour && !themed.markBar && themed.markCorner == 1.5f, "in the panel too");
     reading.buttons[1].mark.colour = 0x22AAAABB;
-    Check(LookOf(reading).mark == Mark(), "and a tint is nothing for a mark of the usual size");
+    Check(!LookOf(reading).mark.colour && LookOf(reading).mark.plate == 0x22AAAABB, "a tint is a plate still, and nothing for a mark of the usual size");
+    reading.buttons[1].mark.colour = 0x10171717;
+    themed = StyledTheme(dark, LookOf(reading), 0x171717);
+    Check(themed.markPlate == kNoColour && themed.markBar, "one that is not to be seen on the panel is a bar there");
     reading.buttons[1].mark = {0xFFFFFFFF, 12, 4, 2, 16};
     Check(!(LookOf(reading).mark == Mark()) && StyledTheme(MakeTheme(false, false, nullptr), LookOf(reading), 0x202020).mark == 0xFFFFFF, "white is a colour");
 
@@ -383,6 +390,7 @@ void StyledTaskbars() {
     reading.buttons = {pin(plain(0xFF302D47), 6), running(plain(0), plain(0xFFEBBCBA), 37, 39, 0)};
     look = LookOf(reading);
     Check(look.body == 0xFF302D47 && look.corner == 6 && IsRectEmpty(&look.bar) && look.mark.colour == 0xFFEBBCBA, "islands, and a frame for a mark");
+    Check(!look.mark.plate && look.mark.frame == 0xFFEBBCBA && !look.mark.bar, "a frame it is in the panel as well");
     Reading later = reading;
     later.buttons[1].runs = false;  // it is no longer in front, and only then has it a mark
     Check(LookOf(later).mark == Mark() && LookAfter(look, LookOf(later)).mark == look.mark, "a mark that was seen is kept");
@@ -400,6 +408,36 @@ void StyledTaskbars() {
     look = LookOf(reading);
     Check(!look.body && look.bare.left == 250 && look.bar.top == 1027 && look.corner == 15 && look.line == 0x20FFFFFF, "a blur has to be looked at");
     Check(look.mark.wide == 6 && look.mark.down == 17.5f, "the mark of a program that is not in front");
+    {
+        // The plate every button has, in another colour while its program runs: with a bar, and told by a button that is not in
+        // front, which one of our folders never is.
+        Reading plates = reading;
+        plates.buttons = {pin(plain(0x10FFFFFF), 6), running(plain(0xFFFFFFFF), {}, 16, 3, 16)};
+        plates.buttons[1].plate = {plain(0x60804020), {}, 6, button};
+        look = LookOf(plates);
+        Check(!look.mark.plate && look.mark.bar && !look.sure, "the only one that runs may be the one in front");
+        plates.buttons.push_back(running(plain(0xFFFFFFFF), {}, 6, 3, 16));
+        plates.buttons[2].plate = {plain(0x50102030), plain(0xFF00FF00), 7, button};
+        plates.buttons[2].folder = true;
+        look = LookOf(plates);
+        Check(look.sure && look.mark.plate == 0x50102030 && look.mark.frame == 0xFF00FF00 && look.mark.corner == 7 && look.mark.bar && look.mark.wide == 6,
+              "a folder's button shows how it is");
+        Reading pressed = plates;
+        pressed.buttons[2].touched = true;
+        pressed.buttons[2].plate.fill = plain(0xC0FFFFFF);
+        const Look under = LookOf(pressed);
+        Check(!under.mark.plate && !under.sure && LookAfter(look, under).mark.plate == 0x50102030, "not while the pointer is on it: then it is what it was");
+        pressed.buttons[1] = pressed.buttons[2];
+        pressed.buttons[1].mark.colour = pressed.buttons[2].mark.colour = 0xFF123456;
+        Check(LookAfter(look, LookOf(pressed)).mark.plate == 0x50102030, "nor when no other runs");
+        Reading bare = plates;  // a theme that hides the marks, and only has the plates
+        for (Button& one : bare.buttons) one.mark = {0, 38, 38, 0, 0};
+        const Look none = LookOf(bare);
+        Check(none.mark.plate == 0x50102030 && !none.mark.bar && !StyledTheme(MakeTheme(false, false, nullptr), none, 0x202020).markBar, "no bar where the theme has none");
+        plates.buttons[2].plate = plates.buttons[0].plate;
+        look = LookAfter(look, LookOf(plates));
+        Check(look.sure && !look.mark.plate && !look.mark.frame, "and none any more once that is seen");
+    }
     {
         Reading nowhere = reading;
         const float none = std::numeric_limits<float>::quiet_NaN();

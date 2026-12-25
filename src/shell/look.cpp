@@ -8,6 +8,7 @@
 #include <wrl/client.h>
 #undef GetCurrentTime
 #include <windows.foundation.h>
+#include <windows.ui.xaml.automation.h>
 #include <windows.ui.xaml.controls.h>
 #include <windows.ui.xaml.h>
 #include <windows.ui.xaml.media.h>
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <memory>
 
+#include "../common/product.h"
 #include "../common/util.h"
 #include "elements.h"
 #include "layout.h"
@@ -56,32 +58,65 @@ bool Coloured(UINT32 colour) {
     return most - least > 24;
 }
 
-// Of a running program that is not the one in front, whose mark is the shorter one. A theme can do without marks and tell
-// a running program by its button, which cannot be done here: then it is Windows' own.
-Mark MarkOf(const std::vector<Button>& buttons) {
-    const Button* running = nullptr;
-    for (const Button& button : buttons)
-        if (button.runs && (!running || button.mark.wide < running->mark.wide)) running = &button;
+// Of a running program that is not the one in front: one of our folders, or else whose mark is the shorter one. `sure`: such
+// a button could be seen as it is when nobody is at it, so whether there is a plate as well is known.
+Mark MarkOf(const std::vector<Button>& buttons, bool& sure, bool& touched) {
+    const Button *running = nullptr, *still = nullptr;  // the second: with nothing running, for what a plate is like then
+    const auto better = [](const Button& a, const Button& b) {
+        if (a.touched != b.touched) return b.touched;
+        if (a.folder != b.folder) return a.folder;
+        return a.mark.wide < b.mark.wide;
+    };
+    for (const Button& button : buttons) {
+        if (button.runs && (!running || better(button, *running))) running = &button;
+        if (!button.runs && !button.touched && !still) still = &button;
+    }
     if (!running) return {};
+    touched = running->touched;
     Mark mark = running->mark;
     // Not a number is not equal to itself either: the marks would be made anew for ever.
     if (!std::isfinite(mark.wide) || !std::isfinite(mark.tall) || !std::isfinite(mark.round) || !std::isfinite(mark.down)) return {};
+    const bool framed = Seen(running->frame) && running->frame.colour, shown = framed || Alpha(mark.colour) >= 0x10;
+    if (!shown && mark.tall > 12.0f) mark = {};  // hidden by a theme that does without
+    mark.corner = running->plate.corner;
     if (mark.tall > 12.0f) {
-        // It is a frame, or a plate behind the icon. Ours would be over the icon: the usual size, then, in that colour.
-        const UINT32 colour = Seen(running->frame) && running->frame.colour ? running->frame.colour : mark.colour;
+        // It is a frame, or a plate behind the icon. Where only a bar will do, that has the usual size, in its colour.
+        const UINT32 fill = Alpha(mark.colour) >= 0x10 ? mark.colour : 0, colour = framed ? running->frame.colour : mark.colour;
+        const float corner = mark.round;
         mark = {};
         if (Alpha(colour) >= 0x60) mark.colour = colour;  // a plate can be a mere tint, but not something this small
+        mark.plate = fill;
+        mark.frame = framed ? running->frame.colour : 0;
+        mark.corner = corner;
+        mark.bar = !mark.plate && !mark.frame;
+        sure = !running->touched;
+    } else if (still && !running->touched) {
+        // The plate every button has can be another one while the program runs. The one in front has a plate in any case, so
+        // it takes a folder, or a second program that looks the same.
+        const auto same = [&](const Button& other) {
+            return &other != running && other.runs && !other.touched && other.plate.fill.colour == running->plate.fill.colour &&
+                   other.plate.line.colour == running->plate.line.colour;
+        };
+        sure = running->folder || std::any_of(buttons.begin(), buttons.end(), same);
+        const auto its = [](const Paint& on, const Paint& off) { return Seen(on) && on.colour != off.colour ? on.colour : 0; };
+        if (sure) {
+            mark.plate = its(running->plate.fill, still->plate.fill);
+            mark.frame = its(running->plate.line, still->plate.line);
+            mark.bar = shown || (!mark.plate && !mark.frame);
+        }
     }
     mark.wide = (std::min)(mark.wide, 44.0f);
     mark.tall = (std::max)(mark.tall, 1.0f);
     mark.down = (std::max)(-30.0f, (std::min)(mark.down, 30.0f));
+    if (!mark.plate && !mark.frame) mark.corner = 0;
     return mark;
 }
 
 }  // namespace
 
 bool operator==(const Mark& a, const Mark& b) {
-    return a.colour == b.colour && a.wide == b.wide && a.tall == b.tall && a.round == b.round && a.down == b.down;
+    return a.colour == b.colour && a.wide == b.wide && a.tall == b.tall && a.round == b.round && a.down == b.down &&
+           a.plate == b.plate && a.frame == b.frame && a.corner == b.corner && a.bar == b.bar;
 }
 
 Look LookOf(const Reading& reading) {
@@ -122,14 +157,24 @@ Look LookOf(const Reading& reading) {
         if (corner > 0) look.corner = corner;
         else if (plain && plain->plate.corner == 0) look.corner = 2.0f;  // everything has corners there
     }
-    look.mark = MarkOf(reading.buttons);
+    look.mark = MarkOf(reading.buttons, look.sure, look.touched);
     return look;
 }
 
 Look LookAfter(const Look& before, Look now) {
-    if (now.styled && before.styled && now.mark == Mark() && now.body == before.body && now.line == before.line && now.corner == before.corner &&
-        now.plate == before.plate)
+    if (!now.styled || !before.styled || now.body != before.body || now.line != before.line || now.corner != before.corner ||
+        now.plate != before.plate)
+        return now;
+    if (now.mark == Mark() || (now.touched && !(before.mark == Mark()))) {
         now.mark = before.mark;
+        now.sure = before.sure;
+        now.touched = before.touched;
+    } else if (!now.sure && before.sure && before.mark.bar && now.mark.colour == before.mark.colour) {
+        now.mark.plate = before.mark.plate;
+        now.mark.frame = before.mark.frame;
+        now.mark.corner = before.mark.corner;
+        now.sure = true;
+    }
     return now;
 }
 
@@ -342,12 +387,27 @@ Look LookUnder(xaml::IDependencyObject* frame, HWND island) {
     if (const auto tray = tree.Find(all.Get(), L"SystemTrayFrameGrid", 2)) reading.tray = SurfaceOf(tree, tray.Get());
     const auto row = tree.Find(root.Get(), L"TaskbarFrameRepeater");
     const int count = (std::min)(tree.Count(row.Get()), kMostButtons);
+    elements::Running running;
+    running.Get();
+    ComPtr<xaml::Automation::IAutomationPropertiesStatics> names;
+    elements::Statics(L"Windows.UI.Xaml.Automation.AutomationProperties", names);
+    POINT pointer = {};
+    GetCursorPos(&pointer);
     for (int i = 0; i < count; ++i) {
-        const auto panel = tree.Find(tree.Child(row.Get(), i).Get(), L"IconPanel");
+        const auto child = tree.Child(row.Get(), i);
+        const auto panel = tree.Find(child.Get(), L"IconPanel");
         if (!panel) continue;  // Start, the search box
         Box at = {};
         if (!tree.Place(panel.Get(), at) || at.left < -1000.0f) continue;  // kept for later use, far out of sight
-        reading.buttons.push_back(ButtonOf(tree, panel.Get()));
+        Button button = ButtonOf(tree, panel.Get());
+        running.Says(child.Get(), button.runs);  // some themes have no mark that could tell
+        Text name;
+        button.folder = names && SUCCEEDED(names->GetAutomationId(child.Get(), &name)) &&
+                        wcsncmp(name.Get(), elements::kNamed, ARRAYSIZE(elements::kNamed) - 1) == 0 &&
+                        IsFolderAppId(name.Get() + ARRAYSIZE(elements::kNamed) - 1);
+        const RECT place = tree.OnScreen(panel.Get());
+        button.touched = PtInRect(&place, pointer) != FALSE;
+        reading.buttons.push_back(button);
     }
     return LookOf(reading);
 }

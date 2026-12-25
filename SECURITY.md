@@ -20,15 +20,20 @@ It installs for one user, without administrator rights, into
   contained: the panel closes, and after three it steps aside until it is repaired.
 - Explorer draws the panel and makes the pins, so Windows does not ask you to confirm each pin.
   Explorer is asked to pin only shortcuts that open one of your folders.
-- The small bars under the folders' buttons are put on their icons, inside Explorer: a drawing on the one place that
-  Windows keeps on each of its elements for this, and only if nobody else has something there. For that the DLL reads
-  the names of the taskbar's buttons, every four seconds while a folder has something open in it. It takes the bars away when
-  it leaves. Where it does not know the way to the icons, the bars are windows of its own inside the taskbar's window,
+- While a program in a folder is open, the DLL tells the taskbar's button of that folder that it is running, inside Explorer,
+  and Windows draws it as it does any running program. It changes nothing else of the button, and no other button. For that
+  it reads the names of the taskbar's buttons, every four seconds while a folder has something open in it, and it sets the
+  buttons back when it leaves. Where the taskbar shows labels, a small bar is put on the folder's icon instead: a drawing on
+  the one place that Windows keeps on each of its elements for this, and only if nobody else has something there. Where it does not know the way to the icons, the bars are windows of its own inside the taskbar's window,
   which take no clicks, and `TbfOpen.exe` asks the taskbar where the buttons are, the way a screen reader does.
 - Explorer never writes your settings. A change made in the panel is written by `TbfOpen.exe`, whole or
   not at all.
 - For a live folder, `TbfOpen.exe` reads the names of the files in that one directory and has Windows make
   their pictures. Both are kept in `%LOCALAPPDATA%\TaskbarFolders\live` and go nowhere else.
+- `shell.log` in `%LOCALAPPDATA%\TaskbarFolders` says in short what the DLL did. A detailed log is written only if you switch
+  it on (**Settings › Help with a problem**). It names your folders, what is in them and where that is, the security programs
+  Windows knows of and the versions of the files involved, with your user directory written as `%USERPROFILE%`. It
+  stays on your computer; read it before you give it to anybody.
 - There is no background service, no driver and no telemetry.
 
 Only if [RustyFiles](https://github.com/gelenmedya/rustyfiles) is on the computer:
@@ -46,7 +51,7 @@ Only if [RustyFiles](https://github.com/gelenmedya/rustyfiles) is on the compute
 Only if the Windhawk mod Windows 11 Taskbar Styler has styled the taskbar:
 
 - When a folder opens, and every four seconds while a folder has a bar for open programs, the DLL reads the places,
-  colours and sizes of the taskbar's elements inside Explorer. It changes none of them, and does not touch Windhawk or
+  colours and sizes of the taskbar's elements inside Explorer. It changes none of them for this, and does not touch Windhawk or
   the mod.
 - Where the taskbar is see-through, its colour is taken from two rows of pixels of the taskbar itself, at its upper and
   lower edge, as they are on the screen at that moment. They become one colour, which `shell.log` on your computer

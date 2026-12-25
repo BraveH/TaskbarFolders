@@ -581,9 +581,9 @@ void Panel::Open(const Opening& request) {
         else if (look_.styled) {
             const UINT32 body = BodyOn(request, now);
             now = StyledTheme(now, look_, body);
-            Log(L"panel: the taskbar is styled: %06lX (%hs), line %08lX, corners %.1f and %.1f, mark %.0f x %.0f in %08lX, read in %.2f ms", now.body,
+            Log(L"panel: the taskbar is styled: %06lX (%hs), line %08lX, corners %.1f and %.1f, mark %.0f x %.0f in %08lX%s, plate %08lX, frame %08lX, read in %.2f ms", now.body,
                 IsRectEmpty(&look_.bare) ? "told" : body == kNoColour ? "not seen" : "seen", look_.line, look_.corner, look_.plate, look_.mark.wide, look_.mark.tall, look_.mark.colour,
-                look_.took);
+                look_.mark.bar ? L"" : L" (not shown)", look_.mark.plate, look_.mark.frame, look_.took);
         }
         if (!(now == Colours())) {
             SetColours(now);

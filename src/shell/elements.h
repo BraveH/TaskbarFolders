@@ -5,6 +5,7 @@
 #undef GetCurrentTime  // a name of XAML's too
 
 #include <windows.ui.xaml.h>
+#include <windows.ui.xaml.markup.h>
 #include <windows.ui.xaml.media.h>
 #include <winstring.h>
 #include <roapi.h>
@@ -44,6 +45,21 @@ bool Statics(const wchar_t* name, ComPtr<T>& out) {
     return SUCCEEDED(WindowsCreateStringReference(name, static_cast<UINT32>(wcslen(name)), &header, &made)) &&
            SUCCEEDED(RoGetActivationFactory(made, IID_PPV_ARGS(&out)));
 }
+
+constexpr wchar_t kNamed[] = L"Appid: ";  // how the taskbar names its buttons for UI Automation, before the identity
+
+// A text that is there anyway, as an HSTRING.
+class Fixed {
+public:
+    explicit Fixed(const wchar_t* text) { WindowsCreateStringReference(text, static_cast<UINT32>(wcslen(text)), &header_, &made_); }
+    Fixed(const Fixed&) = delete;
+    Fixed& operator=(const Fixed&) = delete;
+    HSTRING Get() const { return made_; }
+
+private:
+    HSTRING_HEADER header_ = {};
+    HSTRING made_ = nullptr;
+};
 
 // The elements under one of them.
 class Tree {
@@ -145,6 +161,25 @@ private:
     ComPtr<xaml::IUIElement> root_;
     double scale_ = 1.0;
     RECT island_ = {};
+};
+
+// Windows' own word for it: its buttons have a property that says whether the program is running, and everything a style
+// shows of that comes from it, be it a bar, a frame, a plate behind the icon or another picture. So a folder's button that
+// has it set looks as the others do, whatever that is. The property is found by its name through the list of types that
+// XAML itself uses, and is only ever set on a button of that type with a folder's identity.
+//
+// (Never ask one of these buttons for its interfaces, IInspectable::GetIids: Windows' code for that writes past the end of
+// what it hands out, and Explorer is gone a while later.)
+class Running {
+public:
+    bool Get();
+    // Both false if it does not have that property.
+    bool Says(xaml::IDependencyObject* button, bool& is) const;
+    bool Say(xaml::IDependencyObject* button, bool on, int& changed) const;  // has it say so, or no longer
+
+private:
+    ComPtr<xaml::Markup::IXamlMember> member_;
+    ComPtr<IInspectable> yes_, no_;
 };
 
 // Where TbfLoader leaves the way to them (common\route.h). Before anything else here.

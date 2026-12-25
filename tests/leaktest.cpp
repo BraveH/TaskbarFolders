@@ -204,7 +204,7 @@ DWORD WINAPI SourceWindows(void* ready) {
 
 // A stand-in for the taskbar, so that opening the panel holds it up here as it does in explorer.
 HWND g_tray;
-bool g_trayStyled;
+bool g_trayStyled, g_trayButtons;
 void* g_trayFrames[2];  // what is in it, if it is styled
 constexpr UINT kNameButtons = WM_APP + 1, kLookAtButtons = WM_APP + 2;
 DWORD WINAPI Tray(void* ready) {
@@ -221,7 +221,7 @@ DWORD WINAPI Tray(void* ready) {
     g_tray = CreateWindowExW(WS_EX_TOOLWINDOW, windowClass.lpszClassName, L"", WS_POPUP, GetSystemMetrics(SM_CXSCREEN) / 2,
                              GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 4000, 100, 48,
                              nullptr, nullptr, windowClass.hInstance, nullptr);
-    if (g_trayStyled && !MakeStyledBars(g_tray, g_trayFrames)) g_trayStyled = false;
+    if (g_trayStyled && !MakeStyledBars(g_tray, g_trayFrames, g_trayButtons)) g_trayStyled = false;
     SetEvent(static_cast<HANDLE>(ready));
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) DispatchMessageW(&message);
@@ -2106,9 +2106,10 @@ void OpenOnIcons(HWND window, int cycle) {
         if (look) Sleep(130);
         for (int i = 0; i < 11; ++i) SendMessageW(window, WM_TIMER, 14, 0);  // Marks::kTimer
         SendMessageW(g_tray, kLookAtButtons, 0, reinterpret_cast<LPARAM>(&buttons));
-        right = buttons.marked == wanted && (!wanted || wcsncmp(buttons.layer, colour, wcslen(colour)) == 0);
+        right = g_trayButtons ? buttons.running == wanted && !buttons.marked  // Windows draws it, and nothing is put there
+                              : buttons.marked == wanted && (!wanted || wcsncmp(buttons.layer, colour, wcslen(colour)) == 0);
     }
-    if (!right) wprintf(L"  %d: marked %d, wanted %d: %s\n", cycle, buttons.marked, wanted, buttons.layer);
+    if (!right) wprintf(L"  %d: marked %d, running %d, wanted %d: %s\n", cycle, buttons.marked, buttons.running, wanted, buttons.layer);
     Expect(right, L"the mark is on the folder's icon, as the taskbar has its own, and on no other");
     Expect(LOWORD(Ask(window, tbf::Query::Marks)) == (wanted ? 1 : 0), L"and there is no window for it besides");
     if (cycle % 10 == 0) {
@@ -2437,6 +2438,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--marks") == 0) options.marks = options.preview = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--reader") == 0) options.reader = options.work = true;
         else if (wcscmp(argv[i], L"--styled") == 0) options.styled = g_trayStyled = true;
+        else if (wcscmp(argv[i], L"--buttons") == 0) options.icons = options.preview = g_trayStyled = g_trayButtons = true;
         else if (wcscmp(argv[i], L"--icons") == 0) options.icons = options.preview = g_trayStyled = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--launch-control") == 0 || wcscmp(argv[i], L"--launch-process") == 0) {
             g_controlBare = wcscmp(argv[i], L"--launch-process") == 0;

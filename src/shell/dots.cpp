@@ -19,11 +19,12 @@ namespace xaml = ABI::Windows::UI::Xaml;
 namespace composition = ABI::Windows::UI::Composition;
 using ABI::Windows::Foundation::Numerics::Vector2;
 using ABI::Windows::Foundation::Numerics::Vector3;
+using elements::Running;
 using elements::Text;
 using elements::Tree;
 
 constexpr wchar_t kOurs[] = L"TaskbarFolders.Mark";
-constexpr wchar_t kButton[] = L"Appid: ";  // how the taskbar names its buttons, before the identity
+constexpr float kFarOutside = -5000;
 
 struct Task {
     std::vector<std::wstring> folders;
@@ -43,6 +44,18 @@ struct Tools {
                elements::Statics(L"Windows.UI.Xaml.Hosting.ElementCompositionPreview", layers);
     }
 };
+
+// Whether that taskbar shows a program as one button without words, as it does unless told otherwise. With words, a button
+// has them while its program runs, and what a folder would then get has not been tried.
+bool WithoutLabels(HWND tray) {
+    wchar_t name[32] = {};
+    GetClassNameW(tray, name, ARRAYSIZE(name));
+    const wchar_t* const setting = wcscmp(name, L"Shell_SecondaryTrayWnd") == 0 ? L"MMTaskbarGlomLevel" : L"TaskbarGlomLevel";
+    DWORD level = 0, size = sizeof(level);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", setting, RRF_RT_REG_DWORD,
+                        nullptr, &level, &size) != ERROR_SUCCESS ||
+           level == 0;
+}
 
 // Whose the layer is and what it looks like, in one line.
 void Name(wchar_t (&out)[128], const Mark& mark, float left, float top) {
@@ -139,20 +152,26 @@ int PutNow(HWND tray, const Task& task, int& changed) {
     const auto root = tree.Find(frame.Get(), L"RootGrid");
     const auto row = tree.Find(root.Get(), L"TaskbarFrameRepeater");
     int named = 0, found = 0;
-    // Those kept for later use are looked at too: one may have been a folder's button.
+    Running running;
+    const bool saying = running.Get() && WithoutLabels(tray);
     for (int i = 0, count = (std::min)(tree.Count(row.Get()), 4 * elements::kMostButtons); i < count; ++i) {
         const auto button = tree.Child(row.Get(), i);
         const auto panel = tree.Find(button.Get(), L"IconPanel");
         if (!panel) continue;
         Text id;
         const wchar_t* appId = L"";
-        if (SUCCEEDED(tools.names->GetAutomationId(button.Get(), &id)) && wcsncmp(id.Get(), kButton, ARRAYSIZE(kButton) - 1) == 0) {
-            appId = id.Get() + ARRAYSIZE(kButton) - 1;
+        if (SUCCEEDED(tools.names->GetAutomationId(button.Get(), &id)) && wcsncmp(id.Get(), elements::kNamed, ARRAYSIZE(elements::kNamed) - 1) == 0) {
+            appId = id.Get() + ARRAYSIZE(elements::kNamed) - 1;
             ++named;
         }
-        const bool marked = std::any_of(task.folders.begin(), task.folders.end(), [&](const std::wstring& folder) { return Belongs(appId, folder); });
+        Box at = {};
+        // One that Windows keeps for later use lies far outside, still with the name it had. It has to be as it was made.
+        const bool marked = std::any_of(task.folders.begin(), task.folders.end(), [&](const std::wstring& folder) { return Belongs(appId, folder); }) &&
+                            !(tree.Place(button.Get(), at) && at.right < kFarOutside);
+        const bool said = IsFolderAppId(appId) && running.Say(button.Get(), marked && saying, changed) && saying;
         // On all of them or on none: the others would have a window and a layer.
-        if (!PutOn(tools, tree, panel.Get(), marked ? &task.mark : nullptr, changed) && marked) return PutNow(tray, {}, changed), kNoWay;
+        if (!PutOn(tools, tree, panel.Get(), marked && !said ? &task.mark : nullptr, changed) && marked && !said)
+            return PutNow(tray, {}, changed), kNoWay;
         found += marked;
     }
     return named ? found : kNoWay;

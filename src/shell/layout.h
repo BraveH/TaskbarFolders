@@ -13,6 +13,7 @@ constexpr float kCellWidth = 84.0f;
 constexpr float kCellHeight = 66.0f;
 constexpr float kIconTop = 9.0f;
 constexpr float kLabelGap = 6.0f;      // between an icon and its name
+constexpr float kMarkOut = 6.0f;       // how far a plate or a frame around an icon goes past it
 constexpr float kLabelHeight = 19.0f;
 constexpr float kSecondLine = 15.0f;   // more for each further line under an icon
 constexpr float kLiveIcon = 40.0f;     // files are told apart by their pictures, which need the room

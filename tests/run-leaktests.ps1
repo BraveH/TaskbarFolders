@@ -108,6 +108,9 @@ $runs = @(
     # of another look, so every layer is made for one pass and taken away or changed in the next.
     @('icons',           'TbfShellTest_d.dll', 100,   0,   @('--icons'),                    0, ''),
     @('canary-icons',    'TbfShellTest_d.dll', 60,   0,   @('--icons'),                    20, 'blocks of one size'),
+    # And with buttons of Windows' own kind, which are only told that something is running.
+    @('buttons',         'TbfShellTest_d.dll', 100,   0,   @('--buttons'),                  0, ''),
+    @('canary-buttons',  'TbfShellTest_d.dll', 60,   0,   @('--buttons'),                  20, 'blocks of one size'),
     # The same work as above while another process reads the panel without a pause, as Narrator would, and goes
     # on reading while the DLL leaves.
     @('reader',          'TbfShell.dll',       60,   0,   @('--reader'),                   0, ''),
@@ -151,7 +154,7 @@ function Start-Run($run, $again = $false) {
     $env:TBF_TEST_THEMES = if ($name -eq 'themes') { '1' } else { $null }
     $env:TBF_TEST_REMAKE = if ($name -eq 'remake') { '1' } else { $null }
     $env:TBF_TEST_STILL = if ($name -like 'still-*') { '1' } else { $null }
-    $env:TBF_TEST_MARKS = if ($name -match '(marks|icons)$') { '1' } else { $null }
+    $env:TBF_TEST_MARKS = if ($name -match '(marks|icons|buttons)$') { '1' } else { $null }
     $env:TBF_TEST_SIDE = if ($name -like 'side-*') { $name.Substring(5) } else { $null }
     $process = Start-Process (Join-Path $work 'leaktest.exe') -ArgumentList $arguments -RedirectStandardOutput $log -NoNewWindow -PassThru
     $null = $process.Handle  # or the exit code is lost
@@ -179,6 +182,7 @@ function Complete-Run($job) {
     # A row that lost a step says nothing about leaks: at a computer in use, a real key or a slow program can get between.
     # It is run once more. One that found a leak is not.
     if ($code -eq 4 -and -not $job.Again) {
+        Copy-Item $job.Log ($job.Log -replace '\.log$', '.lost.log') -Force
         Write-Host ("{0,-20} lost a step, and is run again: {1}" -f $name, [regex]::Match($text, 'NOT AS ASKED: ([^\r\n]*)').Groups[1].Value)
         return 'again'
     }

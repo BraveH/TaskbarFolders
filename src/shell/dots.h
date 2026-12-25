@@ -1,7 +1,10 @@
-// The marks under the folders' icons (marks.h), put on the icons themselves: a layer on the element Windows draws a button
-// with. It goes where the icon goes, by itself, and is gone when the icon is. Windows keeps one place on each element for a
-// layer from outside, and only a free one is taken. What is put there is made of Windows' own objects, with none of our
-// code in them, and says whose it is: nothing has to be remembered, and any later look can change it or take it away.
+// The marks of the folders on the taskbar (marks.h), by way of Windows' own elements. Windows' buttons have a property for
+// "running", and a folder's button that has it set is drawn by Windows, or by whatever theme it has, exactly as a program's.
+//
+// Where there is no such property, a mark is put on the icon: a layer on the element Windows draws the button with. It goes
+// where the icon goes, by itself, and is gone when the icon is. Windows keeps one place on each element for a layer from
+// outside, and only a free one is taken. What is put there is made of Windows' own objects, with none of our code in them,
+// and says whose it is. Either way nothing has to be remembered: any later look can change it or take it away.
 #pragma once
 #include <windows.h>
 

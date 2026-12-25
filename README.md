@@ -32,6 +32,17 @@ which starts it and ends at once, so that nothing from starting programs stays b
 - The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64), for the
   settings window. The setup program installs it if it is missing.
 
+## Compatibility
+
+Taskbar Folders is made to work together with these two. Neither is needed, and with either there is nothing to set up:
+
+| | What it is | Together |
+|---|---|---|
+| [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) | a mod for Windhawk that gives the taskbar another look | the folders take on the style you chose: the panel its colours, frame and corners, and a folder with an open program is marked as the style marks running programs. [More](#on-a-styled-taskbar) |
+| [RustyFiles](https://github.com/gelenmedya/rustyfiles) | a file manager with a taskbar of its own, the Dock | your folders are on the Dock too, and look and behave as things do there. [More](#with-rustyfiles) |
+
+Both are projects of other people, who have no part in this one. Tried with version 1.11.2 of the mod and with RustyFiles 1.3.3.
+
 ## Installing
 
 Download `TaskbarFolders-<version>-x64-setup.exe` from the
@@ -273,15 +284,16 @@ not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 ## On a styled taskbar
 
 With the Windhawk mod [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) the folders
-follow the look you gave the taskbar, by one of its themes or by rules of your own. There is nothing to set up. The
-panel takes another theme up at the next click, and the bars under the folders take its shape and colour within a few
-seconds. They sit on the icons themselves, so they are never anywhere else:
+follow the look you gave the taskbar, by one of its themes or by rules of your own. There is nothing to set up, and the
+panel takes another theme up at the next click:
 
 - the panel, its right-click menu and the pictures of open windows have the colour of the bar, or of the islands the
   buttons and the clock stand on where there is no bar, with dark or light writing to go with it; and the bar's
   frame and corners
 - what is under the pointer in the panel is as round as the taskbar's buttons
-- the bar under a folder with an open program has the shape, colour and height that the theme gives running programs
+- a folder with an open program looks on the taskbar as any running program does in that theme, whether that is a bar, a
+  plate behind the icon, a frame or a glow: Windows itself is told that the folder's button is running, and draws it
+- open programs inside the panel are marked in the same way, by a bar, a plate or a frame in the theme's colours
 - above a taskbar that stands free, the panel does too
 
 It is read off the taskbar's elements at each click, and every four seconds while a folder has something open, in about
@@ -290,8 +302,10 @@ theme leaves something as Windows has it, so does the panel. Contrast themes com
 
 Glass, blur and pictures are not copied: in their place the panel has one plain colour, the one the taskbar shows at
 that moment. (Opened with a key while the taskbar is hidden, there is nothing to look at, and it is the theme's own
-colour as near as can be told.) Where a theme marks running programs with a frame or a plate behind the icon, or not
-at all, the folder's mark is Windows' bar, in the theme's colour if there is one that shows on something so small.
+colour as near as can be told.) In the panel a plate has one plain colour too, and where a theme has no mark at all, or
+one that could not be seen there, it is Windows' bar. With **Combine taskbar buttons and hide labels** set to anything but
+*Always*, the folder's button is not told that it runs, because Windows would then write the folder's name beside it: there
+the mark is a bar put on the icon, in the theme's colour and shape.
 
 Tried with version 1.11.2 of the mod and 16 of its themes, on Windows 11 23H2. It has not been run on 24H2: there only
 the taskbar's files have been checked, and have what this needs.
@@ -330,6 +344,31 @@ started: it steps aside, and a repair loads it afresh.
 
 `TbfLoader.exe --unload` takes it out of explorer until the next sign-in or click.
 
+## If a folder cannot be pinned
+
+The settings window says why, and what to do. What it can be:
+
+- **Security software** (Avast, for one) keeps the program from its own files. Allow both of its directories:
+  `%LOCALAPPDATA%\Programs\TaskbarFolders`, where the program is, and `%LOCALAPPDATA%\TaskbarFolders`, where your folders
+  are. Allowing only the first is not enough.
+- **The computer's rules** do not let anybody pin to the taskbar, as on some computers of a company or a school.
+- **Another copy** of the program is in Explorer. The settings window puts its own there and tries again.
+- Windows itself refuses. **Show the shortcut** then opens the place with the folder's shortcut; right-click it and choose
+  **Pin to taskbar** (on Windows 11 under **Show more options**).
+
+If that does not help, switch on **Settings › Help with a problem › Keep a detailed log**, try again, and put the file it
+shows into an [issue](https://github.com/BraveH/TaskbarFolders/issues), after a look at what it says.
+
+### The detailed log
+
+It is off until you switch it on, there or with `TbfLoader.exe --log on` (and `off`), and works at once. It is
+`TaskbarFolders-log.txt` in `%LOCALAPPDATA%\TaskbarFolders`; at 4 MB it becomes `TaskbarFolders-log-older.txt` and a new one
+begins. In it are what the program does and what fails, step by step, the versions of Windows and of the program's files, the
+names of the security programs Windows knows of, and the names and places of your folders and what is in them. Your
+user directory is written as `%USERPROFILE%`. It stays on your computer: nothing sends it, and **Delete it** is beside the switch.
+
+The setup program has a log of its own, in `%TEMP%`.
+
 ## Updates
 
 The settings window asks GitHub for the latest release when it opens, and on **Help › Check for
@@ -357,7 +396,8 @@ instead. `tests\updates.ps1` tries all of this against a stand-in for GitHub on 
 
 ## Data
 
-`%LOCALAPPDATA%\TaskbarFolders`: `config.json`, `icons\`, `pins\`, `live\`, `undo.json`, `shell.log`, `state\`,
+`%LOCALAPPDATA%\TaskbarFolders`: `config.json`, `icons\`, `pins\`, `live\`, `undo.json`, `shell.log`, `state\`, if you switched it on
+the [detailed log](#the-detailed-log),
 `targets.tsv` (what the taskbar files each item under), `jump\` (a shortcut for each program named by
 its path, so that the right-click list can name and pin it), with RustyFiles `dock.json` (which folders its Dock
 has had) and `entries\` (the recent files of a program whose list is open, cleared after a week) and, after a Windows update,

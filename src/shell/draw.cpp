@@ -544,10 +544,24 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
             Fill(target, {cell.left + 3.0f, cell.top + 2.0f, cell.right - 3.0f, cell.bottom - 2.0f}, Colours().wash, brush.Get());
         }
         const float iconLeft = cell.left + (kCellWidth - layout.icon) / 2, iconTop = cell.top + kIconTop;
+        // The taskbar's mark for an open program: a short bar under its icon, or what a theme has instead or besides. A folder
+        // has it for any of those in it.
+        const bool runs = view.running && i < static_cast<int>(view.running->size()) && (*view.running)[i];
+        if (runs && (theme.markPlate != kNoColour || theme.markFrame != kNoColour)) {
+            const Box around = {iconLeft - kMarkOut, iconTop - kMarkOut, iconLeft + layout.icon + kMarkOut, iconTop + layout.icon + kMarkOut};
+            if (theme.markPlate != kNoColour) {
+                brush->SetColor(D2D1::ColorF(theme.markPlate, strength));
+                Fill(target, around, theme.markCorner, brush.Get());
+            }
+            if (theme.markFrame != kNoColour) {
+                brush->SetColor(D2D1::ColorF(theme.markFrame, strength));
+                const D2D1_RECT_F ring = D2D1::RectF(around.left + 0.75f, around.top + 0.75f, around.right - 0.75f, around.bottom - 0.75f);
+                target->DrawRoundedRectangle(D2D1::RoundedRect(ring, theme.markCorner, theme.markCorner), brush.Get(), 1.5f);
+            }
+        }
         Icon(target, item, {iconLeft, iconTop, iconLeft + layout.icon, iconTop + layout.icon}, view.scale, icons, wic,
              iconDirectory, brush.Get(), strength);
-        // The taskbar's mark for an open program: a short bar under its icon. A folder has it for any of those in it.
-        if (view.running && i < static_cast<int>(view.running->size()) && (*view.running)[i]) {
+        if (runs && theme.markBar) {
             const float middle = (cell.left + cell.right) / 2, top = iconTop + layout.icon + 2.5f;
             brush->SetColor(D2D1::ColorF(theme.mark, strength));
             Fill(target, {middle - 3.5f, top, middle + 3.5f, top + 3.0f}, 1.5f, brush.Get());

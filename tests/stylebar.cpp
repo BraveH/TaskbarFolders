@@ -10,6 +10,7 @@
 #include <winrt/Windows.UI.Xaml.Automation.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
+#include <winrt/Windows.UI.Xaml.Interop.h>
 #include <winrt/Windows.UI.Xaml.Markup.h>
 #include <winrt/Windows.UI.Xaml.h>
 
@@ -17,6 +18,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "stylebar.h"
 
@@ -50,7 +52,67 @@ constexpr wchar_t kMixed[] = LR"(<Grid x:Name="RootGrid" CornerRadius="16" Borde
 
 constexpr wchar_t kEnd[] = LR"(</Grid><Grid x:Name="Tray"><Grid x:Name="SystemTrayFrameGrid" HorizontalAlignment="Right" Width="200" Height="40" CornerRadius="6" Background="#80302D47"/></Grid></Grid>)";
 
+// Windows' own kind of button, as far as the DLL uses it: it has a property that says whether its program is running, which
+// is found by name through the application's list of types.
+struct TaskListButton : Controls::GridT<TaskListButton> {
+    bool running = false;
+    winrt::hstring GetRuntimeClassName() const { return L"Taskbar.TaskListButton"; }
+};
+std::vector<winrt::com_ptr<TaskListButton>> g_buttons[2];  // of each taskbar
+
+using winrt::hstring;
+using Thing = winrt::Windows::Foundation::IInspectable;
+
+struct IsRunning : winrt::implements<IsRunning, Markup::IXamlMember> {
+    static TaskListButton& Of(const Thing& button) {
+        for (auto& buttons : g_buttons)
+            for (auto& known : buttons)
+                if (known->operator Thing() == button) return *known;
+        throw winrt::hresult_invalid_argument();
+    }
+    bool IsAttachable() const { return false; }
+    bool IsDependencyProperty() const { return true; }
+    bool IsReadOnly() const { return false; }
+    hstring Name() const { return L"IsRunning"; }
+    Markup::IXamlType TargetType() const { return nullptr; }
+    Markup::IXamlType Type() const { return nullptr; }
+    Thing GetValue(const Thing& button) const { return winrt::box_value(Of(button).running); }
+    void SetValue(const Thing& button, const Thing& value) const { Of(button).running = winrt::unbox_value<bool>(value); }
+};
+
+struct ButtonType : winrt::implements<ButtonType, Markup::IXamlType> {
+    Markup::IXamlType BaseType() const { return nullptr; }
+    Markup::IXamlMember ContentProperty() const { return nullptr; }
+    hstring FullName() const { return L"Taskbar.TaskListButton"; }
+    bool IsArray() const { return false; }
+    bool IsCollection() const { return false; }
+    bool IsConstructible() const { return false; }
+    bool IsDictionary() const { return false; }
+    bool IsMarkupExtension() const { return false; }
+    bool IsBindable() const { return false; }
+    Markup::IXamlType ItemType() const { return nullptr; }
+    Markup::IXamlType KeyType() const { return nullptr; }
+    Interop::TypeName UnderlyingType() const { return {FullName(), Interop::TypeKind::Custom}; }
+    Thing ActivateInstance() const { return nullptr; }
+    Thing CreateFromString(const hstring&) const { return nullptr; }
+    Markup::IXamlMember GetMember(const hstring& name) const {
+        return name == L"IsRunning" ? winrt::make<IsRunning>() : Markup::IXamlMember{nullptr};
+    }
+    void AddToVector(const Thing&, const Thing&) const {}
+    void AddToMap(const Thing&, const Thing&, const Thing&) const {}
+    void RunInitializer() const {}
+};
+
+struct App : ApplicationT<App, Markup::IXamlMetadataProvider> {
+    Markup::IXamlType GetXamlType(const Interop::TypeName&) const { return nullptr; }
+    Markup::IXamlType GetXamlType(const hstring& name) const {
+        return name == L"Taskbar.TaskListButton" ? winrt::make<ButtonType>() : Markup::IXamlType{nullptr};
+    }
+    winrt::com_array<Markup::XmlnsDefinition> GetXmlnsDefinitions() const { return {}; }
+};
+
 struct Bars {
+    winrt::com_ptr<App> application;
     Hosting::WindowsXamlManager manager{nullptr};
     Hosting::DesktopWindowXamlSource sources[2]{nullptr, nullptr};
     winrt::Windows::Foundation::IInspectable frames[2]{nullptr, nullptr};
@@ -66,6 +128,23 @@ void ForButtons(int frame, Each each) {
     int number = 0;
     for (const auto& child : row.Children())
         if (const auto button = child.as<Controls::Panel>(); button.Children().Size()) each(number++, button, button.Children().GetAt(0));
+}
+
+// Puts one of those in the place of every button of that taskbar, with what was in it.
+void AsWindowsHas(int frame) {
+    const auto root = g_bars->frames[frame].as<Controls::Panel>().Children().GetAt(0).as<Controls::Panel>();
+    const auto row = root.FindName(L"TaskbarFrameRepeater").as<Controls::Panel>().Children();
+    for (uint32_t i = 0; i < row.Size(); ++i) {
+        const auto before = row.GetAt(i).as<Controls::Grid>();
+        if (!before.Children().Size()) continue;
+        const auto icon = before.Children().GetAt(0);
+        before.Children().Clear();
+        auto button = winrt::make_self<TaskListButton>();
+        button->Width(44);
+        button->Children().Append(icon);
+        row.SetAt(i, *button);
+        g_buttons[frame].push_back(button);
+    }
 }
 
 }  // namespace
@@ -84,12 +163,15 @@ void LookAtButtons(Buttons& buttons) {
         buttons.marked |= 1 << number;
         wcscpy_s(buttons.layer, layer.Comment().c_str());
     });
+    buttons.running = 0;
+    for (size_t i = 0; i < g_buttons[buttons.frame].size(); ++i) buttons.running |= g_buttons[buttons.frame][i]->running << i;
 }
 
-bool MakeStyledBars(HWND bar, void* (&frames)[2]) {
+bool MakeStyledBars(HWND bar, void* (&frames)[2], bool windowsButtons) {
     Bars* const bars = g_bars = new Bars;  // for good: XAML does not like its thread to end
     try {
         winrt::init_apartment(winrt::apartment_type::single_threaded);
+        if (windowsButtons) bars->application = winrt::make_self<App>();
         bars->manager = Hosting::WindowsXamlManager::InitializeForCurrentThread();
         for (int i = 0; i < 2; ++i) {
             const std::wstring markup = std::wstring(kStart) + (i ? kMixed : kPlain) + kEnd;
@@ -103,6 +185,7 @@ bool MakeStyledBars(HWND bar, void* (&frames)[2]) {
             bars->sources[i].Content(root);
             root.UpdateLayout();
             bars->frames[i] = root.Children().GetAt(0);
+            if (windowsButtons) AsWindowsHas(i);
             frames[i] = winrt::get_abi(bars->frames[i]);
         }
     } catch (const winrt::hresult_error& error) {

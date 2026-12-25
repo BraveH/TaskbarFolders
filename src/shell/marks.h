@@ -1,8 +1,7 @@
-// The bars under the folders' own buttons on the taskbar, for those with an open program somewhere inside.
-// Windows puts such a bar under a button that has windows; a folder's has none, so this one is ours. It is on the
-// button's icon itself, and goes where that goes (dots.h). While there are some, the buttons are looked through every few
-// seconds, and when something has happened that can change them: a pin made anew needs a new one. On a taskbar that
-// another program has styled its look is read as often (look.h), for these to be as its own are.
+// The marks of the folders' own buttons on the taskbar, for those with an open program somewhere inside.
+// Windows marks a button that has windows; a folder's has none, so this is done here. Where it can be, Windows is told that
+// the folder's button runs, or else a bar is put on its icon (dots.h). That is looked after every four seconds, and when
+// something has happened that can change them: a pin made anew needs a new one.
 //
 // For a taskbar whose icons there is no known way to, a bar is a small window inside the taskbar's, over the button. Then
 // TbfOpen.exe asks where the buttons are (open\spots.h), when they may have moved: a window came or went, the bar came up,

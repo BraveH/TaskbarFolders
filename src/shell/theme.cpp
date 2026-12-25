@@ -48,7 +48,8 @@ DWORD Setting(const wchar_t* name, DWORD otherwise) {
 
 bool operator==(const Theme& a, const Theme& b) {
     return a.light == b.light && a.body == b.body && a.edge == b.edge && a.ink == b.ink && a.accent == b.accent &&
-           a.onAccent == b.onAccent && a.mark == b.mark && a.bar == b.bar && a.rim == b.rim && a.line == b.line &&
+           a.onAccent == b.onAccent && a.mark == b.mark && a.markPlate == b.markPlate && a.markFrame == b.markFrame &&
+           a.markCorner == b.markCorner && a.markBar == b.markBar && a.bar == b.bar && a.rim == b.rim && a.line == b.line &&
            a.text == b.text && a.quiet == b.quiet && a.hover == b.hover && a.press == b.press && a.rule == b.rule &&
            a.lined == b.lined && a.corner == b.corner && a.wash == b.wash;
 }
@@ -141,6 +142,19 @@ Theme StyledTheme(const Theme& system, const Look& look, UINT32 body) {
         theme.edge = Mix(theme.body, theme.ink, theme.line);
     }
     if (look.mark.colour && look.mark.colour != system.bar) theme.mark = Mix(theme.body, look.mark.colour, (look.mark.colour >> 24) / 255.0f);
+    // Only where it is to be seen on this body: a bar there is in any case.
+    const auto shown = [&theme](UINT32 colour) {
+        if (!(colour >> 24)) return kNoColour;
+        const UINT32 over = Mix(theme.body, colour, (colour >> 24) / 255.0f);
+        const auto apart = [&](int shift) { return std::abs(static_cast<int>(over >> shift & 0xFF) - static_cast<int>(theme.body >> shift & 0xFF)); };
+        return apart(16) + apart(8) + apart(0) < 18 ? kNoColour : over;
+    };
+    theme.markPlate = shown(look.mark.plate);
+    theme.markFrame = shown(look.mark.frame);
+    if (theme.markPlate != kNoColour || theme.markFrame != kNoColour) {
+        theme.markCorner = (std::max)(0.0f, (std::min)(look.mark.corner, 18.0f));
+        theme.markBar = look.mark.bar;
+    }
     if (look.corner >= 0) theme.corner = (std::max)(1.0f, (std::min)(look.corner, 20.0f));
     // As a button's plate, on something twice its size: 4 is Windows' own there and 9 here, and a round button's is 20.
     if (look.plate >= 0) theme.wash = (std::min)(look.plate <= 4.0f ? look.plate * 2.25f : 9.0f + (look.plate - 4.0f) * 0.69f, 20.0f);
