@@ -12,7 +12,8 @@
 //   TbfLoader.exe --close <directory>  close the programs installed there (Setup and uninstall)
 //   TbfLoader.exe --refresh-offsets    work out where things are in this Windows build's taskbar,
 //                                      and in the DLL behind its right-click list
-//   TbfLoader.exe --refresh-look       work out where the taskbar's elements are, for the look of a styled one
+//   TbfLoader.exe --refresh-look       work out where the taskbar's elements are, for the folders' marks and
+//                                      for the look of a styled one
 //   TbfLoader.exe --dock       beside the Dock of RustyFiles, for as long as that is there (helper.h)
 //   TbfLoader.exe --make-offsets <Taskbar.dll> <directory>   the first into a directory, for testing
 //   TbfLoader.exe --make-jump <broker DLL> <directory>       the second, the same way
@@ -152,14 +153,7 @@ bool HaveRoute(const std::wstring& data) {
     return headers && tbf::RouteFor(data, *headers, route);
 }
 
-// Whether something may style the taskbar here: Windhawk, which has a service unless it is a portable copy.
-bool StylerMayCome(DWORD explorer) {
-    return tbf::inject::HasModule(explorer, L"windhawk.dll") ||
-           RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\Windhawk", L"ImagePath",
-                        RRF_RT_ANY | RRF_NOEXPAND, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
-}
-
-// Only for those who have that, and whose offsets are from before there was this.
+// For those whose offsets are from before there was this: they come together otherwise.
 void RefreshLook(const std::wstring& data) {
     if (HaveRoute(data) || !tbf::SymbolDownloadAllowed()) return;
     tbf::state::Create(data);
@@ -219,9 +213,7 @@ int Load(bool patient) {
     if (result != tbf::inject::Result::WrongProcessor && !HaveJump(data) && tbf::SymbolDownloadAllowed())
         Later(L"--refresh-jump");
     const bool loaded = result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded;
-    if (tbf::inject::Taskbar taskbar; loaded && !HaveRoute(data) && tbf::SymbolDownloadAllowed() &&
-                                      tbf::inject::FindTaskbar(taskbar) && StylerMayCome(taskbar.process))
-        Later(L"--refresh-look");
+    if (loaded && !HaveRoute(data) && tbf::SymbolDownloadAllowed()) Later(L"--refresh-look");
     if (loaded && tbf::helper::Wanted()) Later(tbf::run::kDock);
     return loaded ? 0 : 1;
 }

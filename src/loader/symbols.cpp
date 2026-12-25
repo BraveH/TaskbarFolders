@@ -367,6 +367,8 @@ bool FindRoute(const std::wstring& dll, const std::wstring& cache, bool mayDownl
     Search search;
     search.wanted = {{L"??_7CTaskBand@@6BITaskListWndSite@@@"},
                      {L"?GetTaskbarHost@CTaskBand@@UEBA?AV?$shared_ptr@VTaskbarHost@@@std@@XZ"},
+                     {L"??_7CSecondaryTaskBand@@6BITaskListWndSite@@@"},
+                     {L"?GetTaskbarHost@CSecondaryTaskBand@@UEBA?AV?$shared_ptr@VTaskbarHost@@@std@@XZ"},
                      {L"?FrameHeight@TaskbarHost@@QEBAHXZ"}};
     const bool all = Publics(image, dll, cache, L"Taskbar.pdb", mayDownload, search, why, worthRetrying);
     Forget(image, cache, L"Taskbar.pdb");
@@ -375,14 +377,17 @@ bool FindRoute(const std::wstring& dll, const std::wstring& cache, bool mayDownl
     Route found;
     found.timeDateStamp = image.headers->FileHeader.TimeDateStamp;
     found.sizeOfImage = image.headers->OptionalHeader.SizeOfImage;
-    found.table = search.wanted[0].address;
-    found.host = search.wanted[1].address;
-    if (!Slot(image, found.table, Next(search.addresses, found.table), found.host, found.slot))
-        return why = L"Windows changed too much: the taskbar's host is not in its table", false;
+    int next = 0;
+    for (Route::Way* const way : {&found.main, &found.other}) {
+        way->table = search.wanted[next++].address;
+        way->host = search.wanted[next++].address;
+        if (!Slot(image, way->table, Next(search.addresses, way->table), way->host, way->slot))
+            return why = L"Windows changed too much: the taskbar's host is not in its table", false;
+    }
     // FrameHeight is this short: it asks the host's element, if there is one, how tall it is. So it says where that is.
     //   sub rsp,28h / add rcx,<the element> / cmp qword ptr [rcx],0
     static constexpr BYTE kStart[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x83, 0xC1}, kThen[] = {0x48, 0x83, 0x39, 0x00};
-    const BYTE* const code = image.At(search.wanted[2].address, sizeof(kStart) + 1 + sizeof(kThen));
+    const BYTE* const code = image.At(search.wanted[next].address, sizeof(kStart) + 1 + sizeof(kThen));
     if (!code || memcmp(code, kStart, sizeof(kStart)) != 0 || memcmp(code + sizeof(kStart) + 1, kThen, sizeof(kThen)) != 0)
         return why = L"Windows changed too much: the taskbar's host is another one", false;
     found.element = code[sizeof(kStart)];

@@ -6,6 +6,7 @@
 
 #include "../common/run.h"
 #include "apps.h"
+#include "dots.h"
 #include "launch.h"
 #include "log.h"
 #include "motion.h"
@@ -16,7 +17,7 @@ namespace {
 
 constexpr wchar_t kClass[] = L"TaskbarFolders.Mark";
 constexpr UINT kCalmMs = 400, kMoveMs = 15;
-constexpr ULONGLONG kBetweenMs = 1500, kAfterFailureMs = 60000;
+constexpr ULONGLONG kBetweenMs = 1500, kAfterFailureMs = 60000, kBetweenDotsMs = 500;
 constexpr int kFrames = 11;
 
 // A window made on the taskbar's thread: a child from another thread would tie the two threads' input together.
@@ -57,22 +58,13 @@ bool Up(HWND bar) {
            IntersectRect(&visible, &at, &monitor.rcMonitor) && EqualRect(&visible, &at);
 }
 
-// The taskbars that are up: the main one, and those of the other screens.
-std::vector<HWND> BarsUp() {
-    std::vector<HWND> up;
+// The taskbars: the main one, and those of the other screens.
+std::vector<HWND> Taskbars() {
+    std::vector<HWND> all;
     for (const wchar_t* name : {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"})
         for (HWND bar = FindWindowExW(nullptr, nullptr, name, nullptr); bar; bar = FindWindowExW(nullptr, bar, name, nullptr))
-            if (IsBar(bar) && Up(bar)) up.push_back(bar);
-    return up;
-}
-
-// The folder's identifier in a pin's identity: what tells one name or picture from another comes after it.
-bool Belongs(const wchar_t* appId, const std::wstring& folder) {
-    constexpr size_t kPrefix = ARRAYSIZE(kAppIdPrefix) - 1;
-    if (_wcsicmp(appId, folder.c_str()) == 0) return true;
-    if (_wcsnicmp(appId, kAppIdPrefix, kPrefix) != 0) return false;
-    const wchar_t* const id = appId + kPrefix;
-    return wcscspn(id, L".") == folder.size() && _wcsnicmp(id, folder.c_str(), folder.size()) == 0;
+            if (IsBar(bar)) all.push_back(bar);
+    return all;
 }
 
 unsigned long long Written(const std::wstring& path) {
@@ -106,11 +98,16 @@ void Marks::Stop() {
     if (!panel_) return;
     KillTimer(panel_, kTimer);
     DeregisterShellHookWindow(panel_);
+    folders_ = {};
+    // From a taskbar that stays busy they are not taken: there is no code of ours in them that could be missed.
+    for (const HWND bar : onIcons_)
+        for (int i = 0; i < 10 && IsWindow(bar) && dots::Put(bar, {}, mark_) == dots::kBusy; ++i) Sleep(50);
+    onIcons_ = {};
+    dots_ = 0;
     for (Bar& bar : bars_) Drop(bar);
     for (const Bar& bar : bars_)
         for (int i = 0; i < 200 && IsWindow(bar.window); ++i) Sleep(10);
     bars_ = {};
-    folders_ = {};
     spots_ = {};
     up_ = {};
     UnregisterClassW(kClass, instance_);
@@ -122,6 +119,27 @@ void Marks::Set(std::vector<std::wstring> folders, const Mark& mark) {
     folders_ = std::move(folders);
     mark_ = mark;
     Log(L"marks: %zu folders have something open", folders_.size());
+    Dots();
+    Arrange();
+}
+
+bool Marks::OnIcons(HWND bar) const { return std::find(onIcons_.begin(), onIcons_.end(), bar) != onIcons_.end(); }
+
+// On the icons themselves, wherever there is a way to them. Tucked away or not: they are the same icons.
+void Marks::Dots() {
+    std::vector<HWND> now;
+    int all = 0;
+    for (const HWND bar : Taskbars()) {
+        const int found = dots::Put(bar, folders_, mark_);
+        if (found == dots::kNoWay || (found == dots::kBusy && !OnIcons(bar))) continue;
+        now.push_back(bar);
+        all += (std::max)(found, 0);
+    }
+    dots_ = all;
+    if (now == onIcons_) return;
+    Log(L"marks: on the icons themselves on %zu taskbars", now.size());
+    if (now.size() < onIcons_.size()) ask_ = true;  // for where the windows go that stand in for them
+    onIcons_ = std::move(now);
     Arrange();
 }
 
@@ -192,21 +210,18 @@ bool Marks::Tick(bool open) {
         const bool on = under && IsBar(under);
         if (onBar_ && !on) ask_ = true;  // buttons are moved, pinned and unpinned with the pointer there
         onBar_ = on;
-        std::vector<HWND> up = BarsUp();
+        std::vector<HWND> up = Taskbars();
+        up.erase(std::remove_if(up.begin(), up.end(), [](HWND bar) { return !Up(bar); }), up.end());
         for (const HWND bar : up)  // while it was away nobody could say where its buttons are
             if (std::find(up_.begin(), up_.end(), bar) == up_.end()) ask_ = true;
         up_ = std::move(up);
-        // A theme changes the taskbar, and moves its buttons, without a word to anyone. So one that is styled is looked at
-        // now and then, but not while the panel is up, which has done so itself and may be moving. After a change once more:
-        // it takes a theme a moment.
-        if (ticks_ % 10 == 0 && !open && !up_.empty() && look::Styled()) look::Ask();
-        if (ticks_ % 5 == 0) {
-            if (!(Now() == mark_)) look_ = changed_ = ask_ = true;
-            if (const UINT32 laid = look::Latest().laid; laid != laid_) {
-                laid_ = laid;
-                ask_ = true;
-            }
+        // Buttons are made anew without a word to anyone, and a theme changes them. So they are looked at now and then, but
+        // not while the panel is up, which has done so itself and may be moving.
+        if (ticks_ % 10 == 0 && !open) {
+            if (look::Styled()) look::Ask();
+            if (!onIcons_.empty()) Dots();
         }
+        if (ticks_ % 5 == 0 && !(Now() == mark_)) look_ = changed_ = ask_ = true;
         // One at a time, not in a row, and after one that got no answer not for a while.
         bool failed = false;
         const bool asking = launch::FindingSpots(&failed);
@@ -215,7 +230,13 @@ bool Marks::Tick(bool open) {
             askAgain_ = now + kAfterFailureMs;
             ask_ = true;
         }
-        if (ask_ && !asking && !up_.empty() && now >= askAgain_) {
+        const auto allOnIcons = [this] { return std::all_of(up_.begin(), up_.end(), [this](HWND bar) { return OnIcons(bar); }); };
+        if (ask_ && !open && now >= dotsAt_) {
+            dotsAt_ = now + kBetweenDotsMs;
+            Dots();
+            if (allOnIcons()) ask_ = false;
+        }
+        if (ask_ && !asking && !allOnIcons() && now >= askAgain_) {
             ask_ = false;
             askAgain_ = now + kBetweenMs;
             if (look::Styled()) look::Ask();  // another theme may have been chosen since
@@ -244,8 +265,8 @@ bool Marks::Tick(bool open) {
 void Marks::Arrange() {
     std::vector<Bar> kept;
     for (const Spot& spot : spots_) {
-        const auto folder = std::find_if(folders_.begin(), folders_.end(), [&](const std::wstring& id) { return Belongs(spot.appId, id); });
-        if (folder == folders_.end() || !IsWindow(spot.bar)) continue;
+        const auto folder = std::find_if(folders_.begin(), folders_.end(), [&](const std::wstring& id) { return dots::Belongs(spot.appId, id); });
+        if (folder == folders_.end() || !IsWindow(spot.bar) || OnIcons(spot.bar)) continue;
         const float scale = GetDpiForWindow(spot.bar) / 96.0f;
         const auto had = std::find_if(bars_.begin(), bars_.end(), [&](const Bar& bar) {
             return bar.window && bar.tray == spot.bar && bar.folder == *folder && IsWindow(bar.window);

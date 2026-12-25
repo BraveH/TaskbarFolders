@@ -17,8 +17,8 @@
 #include <cmath>
 #include <memory>
 
-#include "../common/route.h"
 #include "../common/util.h"
+#include "elements.h"
 #include "layout.h"
 #include "log.h"
 #include "onbar.h"
@@ -27,13 +27,15 @@ using Microsoft::WRL::ComPtr;
 namespace xaml = ABI::Windows::UI::Xaml;
 namespace controls = ABI::Windows::UI::Xaml::Controls;
 namespace media = ABI::Windows::UI::Xaml::Media;
+using tbf::elements::kMostButtons;
+using tbf::elements::Text;
+using tbf::elements::Tree;
 namespace shapes = ABI::Windows::UI::Xaml::Shapes;
 using ABI::Windows::UI::Color;
 
 namespace tbf {
 namespace {
 
-constexpr int kMostButtons = 64;
 constexpr UINT32 kOpaque = 0xE6;
 
 UINT32 Alpha(UINT32 colour) { return colour >> 24; }
@@ -151,18 +153,7 @@ namespace {
 
 SRWLOCK g_lock = SRWLOCK_INIT;
 Look g_look;  // read last
-wchar_t g_data[MAX_PATH];
 HMODULE g_styler;
-
-class Text {
-public:
-    ~Text() { WindowsDeleteString(text_); }
-    HSTRING* operator&() { return &text_; }
-    bool Is(const wchar_t* other) const { return wcscmp(WindowsGetStringRawBuffer(text_, nullptr), other) == 0; }
-
-private:
-    HSTRING text_ = nullptr;
-};
 
 UINT32 Packed(Color colour, double strength) {
     const double alpha = colour.A * (std::max)(0.0, (std::min)(strength, 1.0));
@@ -261,112 +252,6 @@ Paint PaintOf(media::IBrush* brush, double strength = 1.0) {
     return paint;
 }
 
-// The elements under one of them, by the names Windows gave them.
-class Tree {
-public:
-    explicit Tree(HWND island) {
-        const wchar_t kClass[] = L"Windows.UI.Xaml.Media.VisualTreeHelper";
-        HSTRING_HEADER header;
-        HSTRING name = nullptr;
-        if (SUCCEEDED(WindowsCreateStringReference(kClass, ARRAYSIZE(kClass) - 1, &header, &name)))
-            RoGetActivationFactory(name, IID_PPV_ARGS(&helper_));
-        GetWindowRect(island, &island_);
-    }
-
-    // What the places of the others are measured from.
-    void Root(xaml::IDependencyObject* any) {
-        ComPtr<xaml::IDependencyObject> top = any;
-        for (int i = 0; top && i < 40; ++i) {
-            ComPtr<xaml::IDependencyObject> above;
-            if (!helper_ || FAILED(helper_->GetParent(top.Get(), &above)) || !above) break;
-            top = above;
-        }
-        if (top) top.As(&root_);
-        ComPtr<xaml::IUIElement10> element;
-        ComPtr<xaml::IXamlRoot> about;
-        if (root_ && SUCCEEDED(root_.As(&element)) && SUCCEEDED(element->get_XamlRoot(&about)) && about)
-            about->get_RasterizationScale(&scale_);
-    }
-    double Scale() const { return scale_; }
-
-    int Count(xaml::IDependencyObject* under) const {
-        INT32 count = 0;
-        return under && helper_ && SUCCEEDED(helper_->GetChildrenCount(under, &count)) ? count : 0;
-    }
-    ComPtr<xaml::IDependencyObject> Child(xaml::IDependencyObject* under, int index) const {
-        ComPtr<xaml::IDependencyObject> child;
-        if (helper_) helper_->GetChild(under, index, &child);
-        return child;
-    }
-    ComPtr<xaml::IDependencyObject> Above(xaml::IDependencyObject* element) const {
-        ComPtr<xaml::IDependencyObject> above;
-        if (element && helper_) helper_->GetParent(element, &above);
-        return above;
-    }
-
-    // The first of that name, at most `deep` levels down.
-    ComPtr<xaml::IDependencyObject> Find(xaml::IDependencyObject* under, const wchar_t* name, int deep = 1) const {
-        const int count = (std::min)(Count(under), kMostButtons);
-        for (int i = 0; i < count; ++i) {
-            const auto child = Child(under, i);
-            ComPtr<xaml::IFrameworkElement> element;
-            Text named;
-            if (child && SUCCEEDED(child.As(&element)) && SUCCEEDED(element->get_Name(&named)) && named.Is(name)) return child;
-        }
-        for (int i = 0; deep > 1 && i < count; ++i)
-            if (const auto child = Child(under, i))
-                if (auto found = Find(child.Get(), name, deep - 1)) return found;
-        return nullptr;
-    }
-
-    // 0 for one that is not to be seen.
-    static double Strength(xaml::IDependencyObject* element) {
-        ComPtr<xaml::IUIElement> seen;
-        xaml::Visibility visible = xaml::Visibility_Collapsed;
-        double opacity = 0;
-        if (!element || FAILED(element->QueryInterface(IID_PPV_ARGS(&seen))) || FAILED(seen->get_Visibility(&visible)) ||
-            visible != xaml::Visibility_Visible || FAILED(seen->get_Opacity(&opacity)))
-            return 0;
-        return opacity;
-    }
-
-    // In units, from the root's corner.
-    bool Place(xaml::IDependencyObject* element, Box& at) const {
-        ComPtr<xaml::IUIElement> placed;
-        ComPtr<xaml::IFrameworkElement> sized;
-        ComPtr<media::IGeneralTransform> way;
-        ABI::Windows::Foundation::Point point = {};
-        double wide = 0, tall = 0;
-        if (!root_ || !element || FAILED(element->QueryInterface(IID_PPV_ARGS(&placed))) || FAILED(placed.As(&sized)) ||
-            FAILED(sized->get_ActualWidth(&wide)) || FAILED(sized->get_ActualHeight(&tall)) ||
-            FAILED(placed->TransformToVisual(root_.Get(), &way)) || !way || FAILED(way->TransformPoint({0, 0}, &point)))
-            return false;
-#ifdef TBF_TEST
-        if (GetEnvironmentVariableW(L"TBF_TEST_LEAK", nullptr, 0)) way.Detach();
-#endif
-        at = {point.X, point.Y, point.X + static_cast<float>(wide), point.Y + static_cast<float>(tall)};
-        // What a theme has scaled down to nothing is at no place that is a number.
-        return std::isfinite(at.left) && std::isfinite(at.top) && std::isfinite(at.right) && std::isfinite(at.bottom);
-    }
-
-    RECT OnScreen(xaml::IDependencyObject* element) const {
-        Box at = {};
-        if (!Place(element, at)) return {};
-        const auto pixels = [this](float units) { return static_cast<LONG>(std::lround(units * scale_)); };
-        const RECT whole = {island_.left + pixels(at.left), island_.top + pixels(at.top), island_.left + pixels(at.right),
-                            island_.top + pixels(at.bottom)};
-        RECT shown = {};  // some themes have pictures taller than the taskbar
-        IntersectRect(&shown, &whole, &island_);
-        return shown;
-    }
-
-private:
-    ComPtr<media::IVisualTreeHelperStatics> helper_;
-    ComPtr<xaml::IUIElement> root_;
-    double scale_ = 1.0;
-    RECT island_ = {};
-};
-
 float Roundest(const xaml::CornerRadius& corners) {
     return static_cast<float>((std::max)({corners.TopLeft, corners.TopRight, corners.BottomLeft, corners.BottomRight}));
 }
@@ -457,49 +342,19 @@ Look LookUnder(xaml::IDependencyObject* frame, HWND island) {
     if (const auto tray = tree.Find(all.Get(), L"SystemTrayFrameGrid", 2)) reading.tray = SurfaceOf(tree, tray.Get());
     const auto row = tree.Find(root.Get(), L"TaskbarFrameRepeater");
     const int count = (std::min)(tree.Count(row.Get()), kMostButtons);
-    UINT32 laid = 0;
     for (int i = 0; i < count; ++i) {
         const auto panel = tree.Find(tree.Child(row.Get(), i).Get(), L"IconPanel");
         if (!panel) continue;  // Start, the search box
         Box at = {};
         if (!tree.Place(panel.Get(), at) || at.left < -1000.0f) continue;  // kept for later use, far out of sight
         reading.buttons.push_back(ButtonOf(tree, panel.Get()));
-        for (const float side : {at.left, at.top, at.right, at.bottom}) laid = laid * 16777619u + static_cast<UINT32>(std::lround(side));
     }
-    Look look = LookOf(reading);
-    look.laid = laid;
-    return look;
-}
-
-BYTE* Taskbar() { return reinterpret_cast<BYTE*>(GetModuleHandleW(L"Taskbar.dll")); }
-
-// The element of the taskbar of `tray`. The host is Windows' own, and is given back when `host` goes.
-IUnknown* ElementOf(HWND tray, std::shared_ptr<void>& host) {
-#ifdef TBF_TEST
-    if (const HANDLE frame = GetPropW(tray, L"TaskbarFolders.TestFrame")) return static_cast<IUnknown*>(frame);  // tests\stylebar.cpp
-#endif
-    BYTE* const taskbar = Taskbar();
-    if (!taskbar) return nullptr;
-    const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(taskbar);
-    Route route;
-    if (!RouteFor(g_data, *reinterpret_cast<const IMAGE_NT_HEADERS64*>(taskbar + dos->e_lfanew), route)) return nullptr;
-    const HWND band = static_cast<HWND>(GetPropW(tray, L"TaskbandHWND"));
-    if (!band || GetWindowThreadProcessId(band, nullptr) != GetCurrentThreadId()) return nullptr;
-    void** const table = reinterpret_cast<void**>(taskbar + route.table);
-    if (table[route.slot] != taskbar + route.host) return nullptr;
-    void** self = reinterpret_cast<void**>(GetWindowLongPtrW(band, 0));
-    for (int i = 0; self && *self != table; ++self)
-        if (++i == 32) return nullptr;
-    if (!self) return nullptr;
-    // Its result is one that does not fit a register: the place for it is the second argument.
-    using GetHost = std::shared_ptr<void>* (*)(void* self, std::shared_ptr<void>* result);
-    reinterpret_cast<GetHost>(table[route.slot])(self, &host);
-    return host ? *reinterpret_cast<IUnknown**>(static_cast<BYTE*>(host.get()) + route.element) : nullptr;
+    return LookOf(reading);
 }
 
 Look ReadNow(HWND tray) {
     std::shared_ptr<void> host;
-    IUnknown* const element = ElementOf(tray, host);
+    IUnknown* const element = elements::Of(tray, host);
     ComPtr<xaml::IDependencyObject> frame;
     if (!element || FAILED(element->QueryInterface(IID_PPV_ARGS(&frame)))) return {};
     const HWND island = FindWindowExW(tray, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr);
@@ -559,7 +414,7 @@ bool IsStyler(HMODULE module) {
 namespace look {
 
 void Start(const std::wstring& dataDirectory) {
-    if (dataDirectory.size() < ARRAYSIZE(g_data)) wcscpy_s(g_data, dataDirectory.c_str());
+    elements::Start(dataDirectory);
 }
 
 bool Styled() {

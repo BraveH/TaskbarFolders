@@ -80,6 +80,7 @@ struct Options {
     bool work;     // search, ask before opening everything, rename, move, remove and put back
     bool files;    // a live folder, with other files in it every time
     bool marks;    // the bars under the folders' buttons on the taskbar
+    bool icons;    // the same on the icons themselves, of a taskbar there is a way into
     bool dock;     // opened from the Dock of RustyFiles, with a window that stands in for the folder
     bool menus;    // from there and from Windows' taskbar by turns, and the menus either has
     bool reader;   // another program reads the panel all the while, as Narrator does
@@ -204,9 +205,14 @@ DWORD WINAPI SourceWindows(void* ready) {
 HWND g_tray;
 bool g_trayStyled;
 void* g_trayFrames[2];  // what is in it, if it is styled
+constexpr UINT kNameButtons = WM_APP + 1, kLookAtButtons = WM_APP + 2;
 DWORD WINAPI Tray(void* ready) {
     WNDCLASSW windowClass = {};
-    windowClass.lpfnWndProc = DefWindowProcW;
+    windowClass.lpfnWndProc = [](HWND window, UINT message, WPARAM wParam, LPARAM lParam) -> LRESULT {
+        if (message == kNameButtons) return NameButtons(*reinterpret_cast<const Buttons*>(lParam)), 0;
+        if (message == kLookAtButtons) return LookAtButtons(*reinterpret_cast<Buttons*>(lParam)), 0;
+        return DefWindowProcW(window, message, wParam, lParam);
+    };
     windowClass.hInstance = GetModuleHandleW(nullptr);
     windowClass.lpszClassName = L"Shell_TrayWnd";
     RegisterClassW(&windowClass);
@@ -2041,8 +2047,50 @@ void OpenOnStyled(HWND window, int cycle) {
     Toggle(window, false);
 }
 
+// The mark on the icons themselves: on the button that is the folder's, in the look of the taskbar it is on, and off the one
+// that no longer is.
+void OpenOnIcons(HWND window, int cycle) {
+    static const wchar_t* const kPins[] = {L"TaskbarFolders.Folder.windows.0badc0de", L"TaskbarFolders.Folder.eight"};
+    static const UINT heard = RegisterWindowMessageW(L"SHELLHOOK");
+    Buttons buttons;
+    buttons.frame = cycle % 2;
+    const int first = cycle / 2 % 2;
+    buttons.pins[0] = kPins[first];
+    buttons.pins[1] = kPins[1 - first];
+    SetPropW(g_tray, L"TaskbarFolders.TestFrame", g_trayFrames[buttons.frame]);
+    SendMessageW(g_tray, kNameButtons, 0, reinterpret_cast<LPARAM>(&buttons));
+    if (cycle % 5 == 0) {
+        SendMessageW(window, heard, cycle % 2 ? 1 : 2, 0);
+        Sleep(125);
+    }
+    const int wanted = buttons.frame ? !first : 1 << first;  // the second taskbar has one button
+    const wchar_t* const colour = buttons.frame ? L"TaskbarFolders.Mark FF8BE9FD " : L"TaskbarFolders.Mark FFEBBCBA ";
+    // For a moment after any window has come up, here or in a run beside this one, the DLL waits for its name before it
+    // looks again (Marks::Heard). So a second look, and a third.
+    bool right = false;
+    for (int look = 0; look < 3 && !right; ++look) {
+        if (look) Sleep(130);
+        for (int i = 0; i < 11; ++i) SendMessageW(window, WM_TIMER, 14, 0);  // Marks::kTimer
+        SendMessageW(g_tray, kLookAtButtons, 0, reinterpret_cast<LPARAM>(&buttons));
+        right = buttons.marked == wanted && (!wanted || wcsncmp(buttons.layer, colour, wcslen(colour)) == 0);
+    }
+    if (!right) wprintf(L"  %d: marked %d, wanted %d: %s\n", cycle, buttons.marked, wanted, buttons.layer);
+    Expect(right, L"the mark is on the folder's icon, as the taskbar has its own, and on no other");
+    Expect(LOWORD(Ask(window, tbf::Query::Marks)) == (wanted ? 1 : 0), L"and there is no window for it besides");
+    if (cycle % 10 == 0) {
+        Toggle(window, true, L"TaskbarFolders.Folder.windows");
+        Sleep(30);
+        Toggle(window, false, L"TaskbarFolders.Folder.windows");
+    }
+}
+
 void OpenAndClose(HWND window, const Options& options, int cycle) {
     if (!window) return;
+    if (options.icons) {
+        OpenOnIcons(window, cycle);
+        if (options.paced) HideNow(window);
+        return;
+    }
     if (options.work || options.files || options.marks) {
         if (options.reader) {
             static const HHOOK counting = SetWindowsHookExW(WH_GETMESSAGE, SwallowForCom, nullptr, GetWindowThreadProcessId(window, nullptr));
@@ -2119,6 +2167,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
             : options.work   ? L", searching and changing things"
             : options.files  ? L", with files"
             : options.marks  ? L", with bars on the taskbar"
+            : options.icons  ? L", with marks on the icons"
             : options.styled ? L", on styled taskbars"
                              : L"");
     const Snapshot unloaded = Take();
@@ -2147,7 +2196,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     // Heap size was measured to level off at about 2000 fast opens; anything less counts
     // the filling of caches as growth.
     const int warmUp = options.paced ? std::min(200, cycles)
-                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.marks || options.styled
+                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.marks || options.icons || options.styled
                            ? std::min(600, cycles)
                                                       : std::min(2000, cycles);
     const int step = cycles >= 24 ? cycles / 24 : 1;
@@ -2225,6 +2274,12 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     }
     if (options.reader) Expect(Ask(panel.window, tbf::Query::Readers) >= 0, L"a word on what readers hold");
     const bool gone = Unload(path, panel, ownBlocks);  // with the reader still at it
+    if (options.icons) {
+        Buttons buttons;
+        buttons.frame = (warmUp + cycles - 1) % 2;
+        SendMessageW(g_tray, kLookAtButtons, 0, reinterpret_cast<LPARAM>(&buttons));
+        Expect(!buttons.marked, L"the DLL has taken its mark off the icon");
+    }
     if (options.reader) {
         DWORD names = 0;  // it says so as its exit code
         const bool ended = Comes(readerProcess.hProcess, 20) &&
@@ -2348,6 +2403,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--marks") == 0) options.marks = options.preview = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--reader") == 0) options.reader = options.work = true;
         else if (wcscmp(argv[i], L"--styled") == 0) options.styled = g_trayStyled = true;
+        else if (wcscmp(argv[i], L"--icons") == 0) options.icons = options.preview = g_trayStyled = true;  // with the same windows about
         else if (wcscmp(argv[i], L"--launch-control") == 0 || wcscmp(argv[i], L"--launch-process") == 0) {
             g_controlBare = wcscmp(argv[i], L"--launch-process") == 0;
             options.launch = true;
@@ -2418,7 +2474,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!trayReady || !CreateThread(nullptr, 0, Tray, trayReady, 0, nullptr) ||
         WaitForSingleObject(trayReady, 20000) != WAIT_OBJECT_0)
         return wprintf(L"could not make the stand-in taskbar\n"), 4;
-    if (options.styled && !g_trayStyled) return wprintf(L"could not style the stand-in taskbar\n"), 4;
+    if ((options.styled || options.icons) && !g_trayStyled) return wprintf(L"could not style the stand-in taskbar\n"), 4;
 
     WatchModules();
     HostGraphics host;

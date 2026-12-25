@@ -104,6 +104,10 @@ $runs = @(
     # The bars under the folders' buttons, as windows come and go and the buttons move.
     @('marks',           'TbfShellTest_d.dll', 100,   0,   @('--marks'),                    0, ''),
     @('canary-marks',    'TbfShellTest_d.dll', 60,   0,   @('--marks'),                    15, 'blocks of one size'),
+    # The same on the icons themselves, where there is a way to them: another button is the folder's each time, on a taskbar
+    # of another look, so every layer is made for one pass and taken away or changed in the next.
+    @('icons',           'TbfShellTest_d.dll', 100,   0,   @('--icons'),                    0, ''),
+    @('canary-icons',    'TbfShellTest_d.dll', 60,   0,   @('--icons'),                    20, 'blocks of one size'),
     # The same work as above while another process reads the panel without a pause, as Narrator would, and goes
     # on reading while the DLL leaves.
     @('reader',          'TbfShell.dll',       60,   0,   @('--reader'),                   0, ''),
@@ -147,7 +151,7 @@ function Start-Run($run, $again = $false) {
     $env:TBF_TEST_THEMES = if ($name -eq 'themes') { '1' } else { $null }
     $env:TBF_TEST_REMAKE = if ($name -eq 'remake') { '1' } else { $null }
     $env:TBF_TEST_STILL = if ($name -like 'still-*') { '1' } else { $null }
-    $env:TBF_TEST_MARKS = if ($name -like '*marks') { '1' } else { $null }
+    $env:TBF_TEST_MARKS = if ($name -match '(marks|icons)$') { '1' } else { $null }
     $env:TBF_TEST_SIDE = if ($name -like 'side-*') { $name.Substring(5) } else { $null }
     $process = Start-Process (Join-Path $work 'leaktest.exe') -ArgumentList $arguments -RedirectStandardOutput $log -NoNewWindow -PassThru
     $null = $process.Handle  # or the exit code is lost

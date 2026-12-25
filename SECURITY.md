@@ -20,8 +20,11 @@ It installs for one user, without administrator rights, into
   contained: the panel closes, and after three it steps aside until it is repaired.
 - Explorer draws the panel and makes the pins, so Windows does not ask you to confirm each pin.
   Explorer is asked to pin only shortcuts that open one of your folders.
-- The small bars under the folders' buttons are windows of the DLL's own inside the taskbar's window. They
-  take no clicks. Where the buttons are, `TbfOpen.exe` asks the taskbar the way a screen reader does.
+- The small bars under the folders' buttons are put on their icons, inside Explorer: a drawing on the one place that
+  Windows keeps on each of its elements for this, and only if nobody else has something there. For that the DLL reads
+  the names of the taskbar's buttons, every four seconds while a folder has something open in it. It takes the bars away when
+  it leaves. Where it does not know the way to the icons, the bars are windows of its own inside the taskbar's window,
+  which take no clicks, and `TbfOpen.exe` asks the taskbar where the buttons are, the way a screen reader does.
 - Explorer never writes your settings. A change made in the panel is written by `TbfOpen.exe`, whole or
   not at all.
 - For a live folder, `TbfOpen.exe` reads the names of the files in that one directory and has Windows make
@@ -42,9 +45,9 @@ Only if [RustyFiles](https://github.com/gelenmedya/rustyfiles) is on the compute
 
 Only if the Windhawk mod Windows 11 Taskbar Styler has styled the taskbar:
 
-- When a folder opens, when the taskbar's buttons have moved, and every four seconds while a folder has a bar for open
-  programs, the DLL reads the places, colours and sizes of the taskbar's elements inside Explorer. It changes none of
-  them, and does not touch Windhawk or the mod.
+- When a folder opens, and every four seconds while a folder has a bar for open programs, the DLL reads the places,
+  colours and sizes of the taskbar's elements inside Explorer. It changes none of them, and does not touch Windhawk or
+  the mod.
 - Where the taskbar is see-through, its colour is taken from two rows of pixels of the taskbar itself, at its upper and
   lower edge, as they are on the screen at that moment. They become one colour, which `shell.log` on your computer
   names; the pixels are not kept, and nothing of this goes anywhere.
@@ -58,7 +61,7 @@ the way described here; all of it is in this repository.
 |---|---|---|
 | the settings window opens (can be switched off) | `api.github.com`, `github.com` | asks for the latest release |
 | you click **Update** | `github.com` and the download servers it redirects to | the installer and its checksum |
-| after a Windows update changes the taskbar, or for a styled taskbar | `msdl.microsoft.com` and the storage it redirects to | Microsoft's public symbol files |
+| after a Windows update changes the taskbar, and once if places are missing that an older version did not need | `msdl.microsoft.com` and the storage it redirects to | Microsoft's public symbol files |
 | the setup program finds no .NET 10 | `builds.dotnet.microsoft.com` | Microsoft's .NET installer |
 
 All of it is HTTPS. Nothing about you or your folders is sent.

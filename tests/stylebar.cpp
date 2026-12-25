@@ -6,6 +6,8 @@
 #undef GetCurrentTime
 
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.Composition.h>
+#include <winrt/Windows.UI.Xaml.Automation.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Markup.h>
@@ -54,10 +56,38 @@ struct Bars {
     winrt::Windows::Foundation::IInspectable frames[2]{nullptr, nullptr};
 };
 
+Bars* g_bars;
+
+// The buttons of one of them: whatever has an icon.
+template <class Each>
+void ForButtons(int frame, Each each) {
+    const auto root = g_bars->frames[frame].as<Controls::Panel>().Children().GetAt(0).as<Controls::Panel>();
+    const auto row = root.FindName(L"TaskbarFrameRepeater").as<Controls::Panel>();
+    int number = 0;
+    for (const auto& child : row.Children())
+        if (const auto button = child.as<Controls::Panel>(); button.Children().Size()) each(number++, button, button.Children().GetAt(0));
+}
+
 }  // namespace
 
+void NameButtons(const Buttons& buttons) {
+    ForButtons(buttons.frame, [&](int number, const Controls::Panel& button, const UIElement&) {
+        Automation::AutomationProperties::SetAutomationId(button, std::wstring(L"Appid: ") + buttons.pins[number]);
+    });
+}
+
+void LookAtButtons(Buttons& buttons) {
+    buttons.marked = 0;
+    ForButtons(buttons.frame, [&](int number, const Controls::Panel&, const UIElement& icon) {
+        const auto layer = Hosting::ElementCompositionPreview::GetElementChildVisual(icon);
+        if (!layer) return;
+        buttons.marked |= 1 << number;
+        wcscpy_s(buttons.layer, layer.Comment().c_str());
+    });
+}
+
 bool MakeStyledBars(HWND bar, void* (&frames)[2]) {
-    static Bars* const bars = new Bars;  // for good: XAML does not like its thread to end
+    Bars* const bars = g_bars = new Bars;  // for good: XAML does not like its thread to end
     try {
         winrt::init_apartment(winrt::apartment_type::single_threaded);
         bars->manager = Hosting::WindowsXamlManager::InitializeForCurrentThread();

@@ -274,7 +274,8 @@ not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 
 With the Windhawk mod [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) the folders
 follow the look you gave the taskbar, by one of its themes or by rules of your own. There is nothing to set up. The
-panel takes another theme up at the next click, and the bars under the folders do within a few seconds:
+panel takes another theme up at the next click, and the bars under the folders take its shape and colour within a few
+seconds. They sit on the icons themselves, so they are never anywhere else:
 
 - the panel, its right-click menu and the pictures of open windows have the colour of the bar, or of the islands the
   buttons and the clock stand on where there is no bar, with dark or light writing to go with it; and the bar's
@@ -383,9 +384,9 @@ looks each function up by its full name in that DLL's public symbols and writes 
 only `TbfOpen.exe` reads. Without it, right-click gives the plain menu and folders work as ever.
 `TbfLoader --refresh-offsets` does both by hand.
 
-Where the taskbar's elements are, for [the look of a styled one](#on-a-styled-taskbar), is worked out from the same
-symbols (`look.txt`). They are fetched for this alone only where Windhawk is on the computer. Without `look.txt` the panel looks as
-beside Windows' own taskbar.
+Where the taskbar's elements are is worked out from the same symbols (`look.txt`): for the bars under the folders, which
+are put on their icons, and for [the look of a styled taskbar](#on-a-styled-taskbar). Without `look.txt` the bars are small
+windows over the taskbar, which follow the icons about a second late, and the panel looks as beside Windows' own.
 
 This follows things that move, not things that change. An update can also change more than
 addresses; then a newer build is needed.

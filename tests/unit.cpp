@@ -477,9 +477,11 @@ void StyledTaskbars() {
     Route route;
     const std::string good = Format(BuiltInRoute());
     Check(Parse(good.c_str(), route) && Format(route) == good, "look.txt reads back as written");
-    for (const char* bad : {"", "TBFL1", "TBF1 1 2 3 4 5 6\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50 40",
-                            "TBFL1 CB8CDBEF 3B5000 3B4FF0 1D 12AC50 40\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50 41\r\n",
-                            "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50 4000\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 3B5000 40\r\n"})
+    for (const char* bad : {"", "TBFL2", "TBF1 1 2 3 4 5 6 7 8 9\r\n", "TBFL1 CB8CDBEF 3B5000 235280 1D 12AC50 40\r\n",
+                            "TBFL2 CB8CDBEF 3B5000 235280 1D 12AC50 26FC40 1D 1DE3B0\r\n", "TBFL2 CB8CDBEF 3B5000 235280 1D 12AC50 26FC40 1D 1DE3B0 40",
+                            "TBFL2 CB8CDBEF 3B5000 3B4FF0 1D 12AC50 26FC40 1D 1DE3B0 40\r\n", "TBFL2 CB8CDBEF 3B5000 235280 1D 12AC50 3B4FF0 1D 1DE3B0 40\r\n",
+                            "TBFL2 CB8CDBEF 3B5000 235280 1D 12AC50 26FC40 1D 1DE3B0 41\r\n", "TBFL2 CB8CDBEF 3B5000 235280 1D 12AC50 26FC40 1D 1DE3B0 4000\r\n",
+                            "TBFL2 CB8CDBEF 3B5000 235280 1D 3B5000 26FC40 1D 1DE3B0 40\r\n", "TBFL2 CB8CDBEF 3B5000 235280 1D 12AC50 26FC40 1D 0 40\r\n"})
         Check(!Parse(bad, route), "a damaged look.txt is refused");
 }
 

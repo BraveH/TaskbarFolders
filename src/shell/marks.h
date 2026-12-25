@@ -1,12 +1,12 @@
 // The bars under the folders' own buttons on the taskbar, for those with an open program somewhere inside.
-// Windows puts such a bar under a button that has windows; a folder's has none, so this one is ours: a small
-// window inside the taskbar's, over its button. Being inside, it hides, slides and moves with the bar.
+// Windows puts such a bar under a button that has windows; a folder's has none, so this one is ours. It is on the
+// button's icon itself, and goes where that goes (dots.h). While there are some, the buttons are looked through every few
+// seconds, and when something has happened that can change them: a pin made anew needs a new one. On a taskbar that
+// another program has styled its look is read as often (look.h), for these to be as its own are.
 //
-// Where the buttons are is asked by TbfOpen.exe (open\spots.h), and only when they may have moved: a window
-// came or went, the bar came up, the pointer has been on it, or the display changed. Nothing is running
-// besides, and nothing of ours runs on the taskbar's thread but the making of these windows. On a taskbar that another
-// program has styled there is more to it, as nobody says when it changes: its look is read every few seconds (look.h),
-// for these to be as its own are, and to see whether the buttons have moved.
+// For a taskbar whose icons there is no known way to, a bar is a small window inside the taskbar's, over the button. Then
+// TbfOpen.exe asks where the buttons are (open\spots.h), when they may have moved: a window came or went, the bar came up,
+// the pointer has been on it, or the display changed. Nothing of ours runs on the taskbar's thread but all this.
 #pragma once
 #include <windows.h>
 
@@ -37,7 +37,7 @@ public:
     bool Tick(bool open);                     // true when it is time to look at the open windows again
 
     const std::vector<std::wstring>& Folders() const { return folders_; }  // those with something open
-    int Shown() const { return static_cast<int>(bars_.size()); }
+    int Shown() const { return static_cast<int>(bars_.size()) + dots_; }
     DWORD Token() const { return token_; }
 
 private:
@@ -49,6 +49,8 @@ private:
         SIZE size = {};
         Mark mark;
     };
+    void Dots();
+    bool OnIcons(HWND bar) const;
     void Arrange();
     void Move();
     bool Paint(Bar& bar, float scale);
@@ -61,10 +63,12 @@ private:
     std::vector<std::wstring> folders_;
     std::vector<Spot> spots_;
     std::vector<Bar> bars_;
+    std::vector<HWND> onIcons_;  // the taskbars where they are on the icons themselves
+    int dots_ = 0;               // and how many there are
     Mark mark_;
     DWORD token_ = 0;
     bool look_ = true, ask_ = true;
-    ULONGLONG lookAt_ = 0, askAgain_ = 0;
+    ULONGLONG lookAt_ = 0, askAgain_ = 0, dotsAt_ = 0;
     size_t windows_ = 0;            // what the taskbar has buttons for, as a number that changes with it
     bool compare_ = false;          // that may have changed without a notice
     bool onBar_ = false;
@@ -72,7 +76,6 @@ private:
     unsigned long long written_ = 0;  // the times of those two files
     bool changed_ = true;             // they are others than when the windows were last looked at
     int ticks_ = 0;
-    UINT32 laid_ = 0;  // a styled taskbar's buttons, when their places were last asked for (look.h)
 };
 
 }  // namespace tbf

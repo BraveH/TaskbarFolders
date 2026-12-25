@@ -46,7 +46,7 @@ $libs = 'user32.lib', 'gdi32.lib', 'ole32.lib', 'shell32.lib', 'uuid.lib', 'adva
         'dwrite.lib', 'dcomp.lib', 'shcore.lib', 'windowscodecs.lib', 'dxgi.lib', 'ntdll.lib', 'imm32.lib', 'dwmapi.lib',
         'msi.lib', 'propsys.lib', 'shlwapi.lib', 'runtimeobject.lib', 'oleaut32.lib', 'uiautomationcore.lib'
 $common = 'src\shell\log.cpp', 'src\shell\json.cpp', 'src\shell\config.cpp', 'src\shell\edit.cpp', 'src\common\words.cpp'
-$panel = $common + @('src\shell\apps.cpp', 'src\shell\chrome.cpp', 'src\shell\dragout.cpp', 'src\shell\draw.cpp', 'src\shell\hold.cpp', 'src\shell\launch.cpp', 'src\shell\layer.cpp', 'src\shell\live.cpp', 'src\shell\look.cpp', 'src\shell\marks.cpp', 'src\shell\menu.cpp', 'src\shell\onbar.cpp', 'src\shell\reader.cpp', 'src\shell\search.cpp', 'src\shell\panel.cpp', 'src\shell\panelreader.cpp', 'src\shell\panelwork.cpp', 'src\shell\pins.cpp', 'src\shell\preview.cpp', 'src\shell\signs.cpp', 'src\shell\theme.cpp', 'src\shell\exports.cpp')
+$panel = $common + @('src\shell\apps.cpp', 'src\shell\chrome.cpp', 'src\shell\dots.cpp', 'src\shell\dragout.cpp', 'src\shell\draw.cpp', 'src\shell\elements.cpp', 'src\shell\hold.cpp', 'src\shell\launch.cpp', 'src\shell\layer.cpp', 'src\shell\live.cpp', 'src\shell\look.cpp', 'src\shell\marks.cpp', 'src\shell\menu.cpp', 'src\shell\onbar.cpp', 'src\shell\reader.cpp', 'src\shell\search.cpp', 'src\shell\panel.cpp', 'src\shell\panelreader.cpp', 'src\shell\panelwork.cpp', 'src\shell\pins.cpp', 'src\shell\preview.cpp', 'src\shell\signs.cpp', 'src\shell\theme.cpp', 'src\shell\exports.cpp')
 
 $open = $common + @('src\open\open.cpp', 'src\open\change.cpp', 'src\open\dock.cpp', 'src\open\entries.cpp', 'src\open\find.cpp', 'src\open\jump.cpp', 'src\open\list.cpp', 'src\open\shortcut.cpp', 'src\open\spots.cpp', 'src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp')
 
@@ -61,7 +61,7 @@ $targets = @(
     @{ Out = 'noop.exe';             Flags = $release; Sources = , 'tests\noop.cpp'; Link = , '/SUBSYSTEM:WINDOWS' }
     @{ Out = 'pictures.exe';         Flags = $release; Sources = , 'tests\pictures.cpp' }
     @{ Out = 'render.exe';           Flags = $release + '/DTBF_TEST'; Sources = $panel + 'tests\render.cpp' }
-    @{ Out = 'unit.exe';             Flags = @("/I$build\gen\test") + $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp', 'src\shell\look.cpp', 'src\shell\onbar.cpp', 'src\shell\theme.cpp', 'src\open\change.cpp', 'tests\folders.cpp', 'tests\unit.cpp') }
+    @{ Out = 'unit.exe';             Flags = @("/I$build\gen\test") + $release; Sources = $common + @('src\shell\apps.cpp', 'src\shell\live.cpp', 'src\shell\search.cpp', 'src\shell\dots.cpp', 'src\shell\elements.cpp', 'src\shell\look.cpp', 'src\shell\onbar.cpp', 'src\shell\theme.cpp', 'src\open\change.cpp', 'tests\folders.cpp', 'tests\unit.cpp') }
     @{ Out = 'listcheck.exe';        Flags = $release; Sources = , 'tests\listcheck.cpp' }
 )
 
