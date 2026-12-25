@@ -98,6 +98,9 @@ struct PinRequest {
 // PinOutcome in the upper half of the answer and Windows' own error, if it gave one, in the lower. The editor
 // (TaskbarSync.cs) has the same list and says it in words.
 constexpr UINT kPinOutcome = WM_APP + 20;
+// SendMessage(window, kGiveFront, process, 0): Windows' question whether to pin a folder (open\pinask.h) leaves a window of
+// Explorer's in front that nobody sees, and only Explorer can give its place away. True if that process may take it now.
+constexpr UINT kGiveFront = WM_APP + 21;
 enum class PinOutcome : DWORD {
     Unknown,          // nothing was asked for that folder; also what a panel from before this question answers
     Waiting,          // not done yet, or being tried again

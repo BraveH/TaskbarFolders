@@ -104,15 +104,21 @@ public partial class MainWindow
     async Task AskUser(Node folder)
     {
         folder.Pinned = null;  // it is not the user who took it off
-        var asked = TaskbarSync.AskUser(store, folder, question, () =>
+        var asked = TaskbarSync.AskUser(store, folder, question, async () =>
         {
-            if (folder.Off || !config.Folders.Contains(folder)) return null;  // no longer wanted
+            // Windows only listens to the program in front. If the user has gone elsewhere, the question waits for them.
+            while (IsLoaded && !IsActive && Wanted()) await Task.Delay(200);
+            if (!IsLoaded || !Wanted()) return null;
+            bool Wanted() => !folder.Off && config.Folders.Contains(folder);
             ShowToast(T("Windows is asking whether to pin “{0}”. Choose Yes there.", folder.Name));
             return new System.Windows.Interop.WindowInteropHelper(this).Handle;
         });
         UpdatePin();
         var answer = await asked;
         if (!IsLoaded) return;  // the window has gone meanwhile; the next one sees the pin
+        for (var i = 0; i < 20 && !IsActive; i++)
+            if (TaskbarSync.MayComeBack()) Activate();
+            else await Task.Delay(100);
         try { Pins.RemoveStale(store, config); }  // the shortcut kept for the question, if the folder was renamed since
         catch (Exception e) when (Files.IsTrouble(e)) { }  // with the next change then
         HideToast();

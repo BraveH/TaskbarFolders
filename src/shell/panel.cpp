@@ -505,6 +505,16 @@ LRESULT Panel::OutcomeOfPin(LPARAM folder) const {
     return 0;
 }
 
+// product.h: kGiveFront. Nobody loses the front by it who can be seen to have it.
+static bool GiveFront(DWORD process) {
+    const HWND front = GetForegroundWindow();
+    DWORD owner = 0;
+    wchar_t type[64] = L"";
+    if (!front || !GetWindowThreadProcessId(front, &owner) || owner != GetCurrentProcessId() || !GetClassNameW(front, type, ARRAYSIZE(type)))
+        return false;
+    return wcscmp(type, L"ApplicationManager_DesktopShellWindow") == 0 && AllowSetForegroundWindow(process);
+}
+
 void Panel::OnToggle() {
     Opening request;
     {
@@ -1972,6 +1982,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         case kPinMessage: PinsWaiting(); return 0;
         case kPinOutcome: return OutcomeOfPin(lParam);
+        case kGiveFront: return GiveFront(static_cast<DWORD>(wParam));
         case kStandInMessage: return TakeStandIn(reinterpret_cast<HWND>(wParam), static_cast<DWORD>(lParam));
         case kHelperMessage: return TakeHelper(reinterpret_cast<HWND>(wParam));
         case kTakeFocus:

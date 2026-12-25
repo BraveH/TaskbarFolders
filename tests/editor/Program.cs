@@ -522,7 +522,7 @@ static class Program
         Task<TaskbarSync.Answer> Question(Node folder, bool wanted = true)
         {
             answer = new();
-            return TaskbarSync.AskUser(store, folder, turn, () => wanted ? 1 : null);
+            return TaskbarSync.AskUser(store, folder, turn, () => Task.FromResult<IntPtr?>(wanted ? 1 : null));
         }
 
         var watch = System.Diagnostics.Stopwatch.StartNew();

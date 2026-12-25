@@ -357,8 +357,8 @@ The settings window says why, and what to do. What it can be:
 - **Windows 11 24H2 and later** let no program pin anything by itself: Windows asks you, at the edge of the screen, and you
   choose **Yes**. It does so once for each folder. A new name or picture later needs no question. If you say no, the folder
   stays in the settings window without a pin, and its pin button asks again. If Windows does not ask, install its updates:
-  24H2 and 25H2 let programs like this one ask since the beginning of 2026. By hand it always works: in Start, under
-  *All apps › Taskbar Folders*, right-click the folder and choose **Pin to taskbar**.
+  24H2 and 25H2 let programs like this one ask since the beginning of 2026. By hand it works too: type the folder's name
+  in Start and choose **Pin to taskbar** beside it.
 - Windows itself refuses. **Show the shortcut** then opens the place with the folder's shortcut; right-click it and choose
   **Pin to taskbar** (on Windows 11 under **Show more options**).
 

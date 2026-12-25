@@ -166,9 +166,9 @@ public static class TaskbarSync
     public static Answer Said(Node folder) => answers.GetValueOrDefault(folder.Id ?? "");
 
     // Has the user asked by Windows, and says what came of it. The folder's shortcut stays as it is until then. `turn`: one
-    // question at a time. `begin` is called as it is put: it returns the window to go back to, or null if the pin is no
-    // longer wanted.
-    public static async Task<Answer> AskUser(Store store, Node folder, System.Threading.SemaphoreSlim turn, Func<IntPtr?> begin)
+    // question at a time. `begin` is called before it is put: it says which window to go back to, or null if the pin is no
+    // longer wanted, and may take its time.
+    public static async Task<Answer> AskUser(Store store, Node folder, System.Threading.SemaphoreSlim turn, Func<Task<IntPtr?>> begin)
     {
         var key = folder.Id ?? "";
         var (_, identity) = Pins.Write(store, folder);
@@ -182,7 +182,7 @@ public static class TaskbarSync
             await turn.WaitAsync();
             try
             {
-                if (begin() is { } settings) answer = await AskWindows(identity, settings);
+                if (await begin() is { } settings) answer = await AskWindows(identity, settings);
             }
             finally { turn.Release(); }
             Logbook.Write($"pins: Windows was asked for {identity}: {answer}");
@@ -247,6 +247,16 @@ public static class TaskbarSync
     }
 
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
+
+    // Whether this program may come to the front again: Windows leaves an unseen window of Explorer's there once its question
+    // is answered, and no other place is ever taken. As in src\common\product.h.
+    public static bool MayComeBack()
+    {
+        const int GiveFront = 0x8000 + 21;
+        var window = Panel();
+        return window != IntPtr.Zero && SendMessageTimeout(window, GiveFront, Environment.ProcessId, IntPtr.Zero, 2, 500, out var given) != IntPtr.Zero &&
+            given != IntPtr.Zero;
+    }
 
     // By folder, why its pin did not come, with Windows' own error if there was one.
     static readonly Dictionary<string, (Outcome What, int Error)> failures = new(StringComparer.OrdinalIgnoreCase);

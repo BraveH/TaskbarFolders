@@ -22,7 +22,7 @@ public partial class MainWindow : Window
     readonly Store store;
     readonly Config config;
     readonly DispatcherTimer saveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
-    readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+    readonly DispatcherTimer toastTimer = new();
     bool dirty;
     bool filling;        // fields are being filled in, not typed into
     bool settingsShown;
@@ -748,6 +748,7 @@ public partial class MainWindow : Window
         ToastButton.Visibility = action == null ? Visibility.Collapsed : Visibility.Visible;
         Toast.Visibility = Visibility.Visible;
         toastTimer.Stop();
+        toastTimer.Interval = TimeSpan.FromSeconds(action == null ? 8 : 15);  // time to reach the button
         toastTimer.Start();
         Prompt.Announce(ToastText);
     }
