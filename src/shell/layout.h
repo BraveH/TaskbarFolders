@@ -187,6 +187,7 @@ struct Limits {
     bool paged = false;
     Side side = Side::Bottom;
     float roomWide = 0;  // for the body beside an upright bar, or the Start menu; 0: as much as the monitor has
+    float leastWide = 0, leastTall = 0;  // of the body, with room around the grid if need be
 };
 
 // How a page's cells are: as tall as its names and notes need, with icons of one size.
@@ -263,9 +264,11 @@ inline Layout LayoutFor(int items, int fixedColumns, const Limits& limits, const
 
     const float grid = layout.columns * kCellWidth;
     layout.width = grid + 2 * kPadding < kMinWidth ? kMinWidth : grid + 2 * kPadding;
+    if (layout.width < limits.leastWide) layout.width = limits.leastWide;
     layout.gridLeft = (layout.width - grid) / 2;
     layout.gridTop = kHeader;
     layout.bodyHeight = layout.gridTop + layout.GridHeight() + (layout.Pages() ? kPager : kFooter);
+    if (layout.bodyHeight < limits.leastTall) layout.bodyHeight = limits.leastTall;
     return layout;
 }
 

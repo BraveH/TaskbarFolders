@@ -85,6 +85,8 @@ void Panel::DragOn() {
             outside_.resting = kNothing;
             outside_.landing = {};
             outside_.back = false;
+            outside_.wide = (std::max)(outside_.wide, page.layout.width);
+            outside_.tall = (std::max)(outside_.tall, page.layout.bodyHeight);
             if (resting == kOnBack) Back(false);
             else Step(resting, false);
             if (open_) Aim(outside_.at);
@@ -175,7 +177,9 @@ LRESULT Panel::DragAt(DWORD token, LPARAM where) {
     if (!token || token != outside_.token) return 0;
     if (where == kDragOver || where == kDragDropped) return EndOutside(where == kDragDropped), 1;
     if (!open_) return 0;
-    if (where == kDragAway) {
+    if (where == kDragAway || where == kDragAsking) {
+        // While it asks what to do with it, the pointer is on that menu, and the panel is there until it has been answered.
+        if (where == kDragAsking) outside_.opened = false;
         outside_.over = false;
         outside_.on = DropOn::Nothing;
         outside_.landing = {};
@@ -262,14 +266,15 @@ LRESULT Panel::TellWhere(DWORD token) {
 // Let go: here, or somewhere else.
 void Panel::EndOutside(bool dropped) {
     const bool leave = outside_.opened && !dropped && open_ && !kept_;
-    const bool over = outside_.over;
+    const bool over = outside_.over, larger = outside_.wide > 0;
     outside_ = {};
     dragSpent_ = true;
     KillTimer(window_, kDragTimer);
     presses_ = 0;
     if (leave) return Close(L"what was dragged went elsewhere");
     if (!open_) return;
-    if (over) Repaint();
+    if (larger && !dropped) Changed(Shape());  // what has been dropped changes it anyway
+    else if (over) Repaint();
     if (dropped) droppedAt_ = GetTickCount64(), refocused_ = 0;
     // So that the next press elsewhere closes it, and Esc. Where it cannot be had, the watch timer sees to that.
     if (dropped && options_.takeFocus && GetForegroundWindow() != window_) SetForegroundWindow(window_);

@@ -172,6 +172,7 @@ constexpr UINT kDropPlace = WM_APP + 1;
 // and above its byte a number that is another one wherever the folder or directory is another.
 constexpr UINT kDragMessage = WM_APP + 22;
 constexpr LPARAM kDragAway = 0x7FFF7FFF, kDragOver = 0x7FFF7FFE, kDragDropped = 0x7FFF7FFD;  // not on the panel; let go elsewhere; here
+constexpr LPARAM kDragAsking = 0x7FFF7FFC;  // let go here with the right button: Windows asks what to do with it
 enum class DropOn : BYTE {
     Nothing,
     Folder,     // an item of it is made

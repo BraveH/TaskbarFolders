@@ -200,6 +200,8 @@ void Panel::Lay(Page& page) {
     const bool results = page.kind == Kind::Results;
     Limits limits = limits_;
     if (results) limits.maxColumns = limits.maxRows = 0, limits.paged = false;
+    limits.leastWide = outside_.wide;
+    limits.leastTall = outside_.tall;
     // While letters are typed the panel keeps at least the width of four.
     page.layout = LayoutFor(results ? (std::max)(count, 4) : count, results ? 0 : page.folder->columns, limits,
                             CellsFor(!page.folder->live.empty(), results ? (std::max)(lines, 2) : lines));

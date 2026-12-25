@@ -408,6 +408,7 @@ private:
         Landing landing;
         bool back = false;
         int resting = kNothing;  // on this folder of the page, or kOnBack
+        float wide = 0, tall = 0;  // the body has been this large: a smaller folder must not open away from under the pointer
         ULONGLONG since = 0, edge = 0, away = 0;
     } outside_;
     static constexpr int kOnBack = -2;

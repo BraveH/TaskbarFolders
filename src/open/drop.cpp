@@ -433,6 +433,11 @@ public:
                 std::wstring there = directory + (directory.empty() || directory.back() == L'\\' ? L"" : L"\\") + path.substr(path.find_last_of(L'\\') + 1);
                 if (!list::There(there)) coming_.push_back(std::move(there));
             }
+            if (dragKeys_ & MK_RBUTTON) {
+                asks_ = true;
+                Tell(kDragAsking);
+                SetForegroundWindow(window_);  // or the menu would not go away again
+            }
             if (CanWait(data)) files_ = DataFor(paths);
             if (files_) {
                 // The window it came from is let go of at once, however long this takes. It is told of no move, or it
@@ -447,8 +452,9 @@ public:
                 *effect = allowed;
                 shell_->Drop(data, keys, at, effect);
                 shell_.Reset();
+                asks_ = false;
             }
-            Finish(true);
+            if (!asks_) Finish(true);
         }
         data_.Reset();
         result_.on = on;
@@ -470,6 +476,9 @@ private:
             case WM_TIMER: return self->Tick(), 0;
             case kDropPlace: return self->Place(wParam, lParam), 0;
             case kWork: return self->Work(), 0;
+            case WM_EXITMENULOOP:
+                if (self->asks_) self->Finish(true);  // answered: how long it takes from here on is not the panel's concern
+                return 0;
             case WM_COPYDATA: {
                 const auto* const data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
                 if (reinterpret_cast<HWND>(wParam) != self->request_.panel || data->dwData != kDropInto || data->cbData != sizeof(DropInto)) return 0;
@@ -568,8 +577,19 @@ private:
             which_ = which;
             const std::wstring path = Where() && into_.on == DropOn::Directory ? list::PathOf(into_.text) : std::wstring();
             ComPtr<IShellItem> item;
-            if (!path.empty() && SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item))))
-                item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&shell_));
+            if (!path.empty() && SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item)))) {
+                // With the right button it asks what to do, in a menu, which has to be some window's.
+                ComPtr<IParentAndItem> both;
+                ComPtr<IShellFolder> parent;
+                PITEMID_CHILD child = nullptr;
+                if (dragKeys_ & MK_RBUTTON && SUCCEEDED(item.As(&both)) && SUCCEEDED(both->GetParentAndItem(nullptr, &parent, &child)) && parent && child) {
+                    PCUITEMID_CHILD one = child;
+                    parent->GetUIObjectOf(window_, 1, &one, __uuidof(IDropTarget), nullptr, reinterpret_cast<void**>(shell_.GetAddressOf()));
+                } else {
+                    item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&shell_));
+                }
+                CoTaskMemFree(child);
+            }
             const std::vector<std::wstring> paths = Paths(data_.Get());
             isThere_ = !paths.empty() && std::all_of(paths.begin(), paths.end(), [&path](const std::wstring& one) {
                 const size_t end = one.find_last_of(L'\\');
@@ -606,6 +626,9 @@ private:
 
     // The drag is over. The panel may take the keyboard now, if it was this program's turn to.
     void Finish(bool here) {
+        asks_ = false;
+        if (finished_) return;
+        finished_ = true;
         DWORD explorer = 0;
         GetWindowThreadProcessId(request_.panel, &explorer);
         AllowSetForegroundWindow(explorer);
@@ -628,6 +651,7 @@ private:
                     shell_->Drop(files_.Get(), keys_ & ~(MK_LBUTTON | MK_RBUTTON), at_, &effect);  // with the right button it asks what to do
                 }
                 shell_.Reset();
+                if (asks_) Finish(true);
             }
             for (const std::wstring& path : coming_)
                 if (list::There(path) && !result_.count++)
@@ -669,6 +693,7 @@ private:
     std::vector<std::wstring> coming_;  // files that were not in the directory before
     ComPtr<IDataObject> files_;         // to be copied or moved there, and how
     DWORD allowed_ = 0, keys_ = 0, dragKeys_ = 0;
+    bool asks_ = false, finished_ = false;
     POINTL at_ = {};
 };
 

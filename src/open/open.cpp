@@ -614,6 +614,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         tbf::words::Use(arguments[6]);
         LocalFree(arguments);
         tbf::LogOpen(request.data);
+        // What Windows shows and asks while files are copied is on File Explorer's button, as when it copies them itself. Without
+        // a name of its own this program would be taken for one of the folders, whose pins start it.
+        SetCurrentProcessExplicitAppUserModelID(L"Microsoft.Windows.Explorer");
         tbf::drop::Take(request);
         OleUninitialize();
         return 0;

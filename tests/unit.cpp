@@ -816,6 +816,16 @@ void Layouts() {
           "beside an upright taskbar");
     Check(tbf::LayoutFor(7, 3, hd).columns == 3, "a folder's own column count");
     Check(tbf::LayoutFor(2, 3, hd).columns == 2, "but no empty columns");
+    {
+        tbf::Limits large = hd;
+        large.leastWide = tbf::LayoutFor(12, 0, hd).width;
+        large.leastTall = tbf::LayoutFor(12, 0, hd).bodyHeight;
+        const tbf::Layout one = tbf::LayoutFor(1, 0, large), many = tbf::LayoutFor(200, 0, large);
+        Check(one.width == large.leastWide && one.bodyHeight == large.leastTall && one.rows == 1 && !one.Scrolls(), "a panel kept as large as it was");
+        Check(one.Cell(0, 0).left + one.Cell(0, 0).right == one.width && one.ItemAt(one.width / 2, one.gridTop + 1, 0) == 0 &&
+                  one.ItemAt(one.width / 2, one.bodyHeight - 1, 0) == -1, "with its item in the middle and nothing below it");
+        Check(many.width == tbf::LayoutFor(200, 0, hd).width && many.bodyHeight == tbf::LayoutFor(200, 0, hd).bodyHeight, "and no smaller for it");
+    }
     Check(tbf::LayoutFor(8, 0, hd).columns == 4 && tbf::LayoutFor(8, 0, hd).rows == 2, "eight items are 4 x 2");
 
     // A folder limited to so many columns and rows.
