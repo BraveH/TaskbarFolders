@@ -2084,6 +2084,10 @@ int ReadPanel(HWND window) {
     if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))) ||
         FAILED(automation->get_ControlViewWalker(&walker)))
         return -1;
+    // Asked for what comes next just as the panel closes, UI Automation goes on to the desktop's other windows, and waits
+    // two seconds for each that does not answer: programs that are paused or hang. That is not about the panel.
+    ComPtr<IUIAutomation2> patience;
+    if (SUCCEEDED(automation.As(&patience))) patience->put_ConnectionTimeout(200);
     long read = 0;
     for (; IsWindow(window); Sleep(15)) {
         ComPtr<IUIAutomationElement> whole, child, focused;
@@ -2504,11 +2508,12 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     }
     if (options.reader) {
         DWORD names = 0;  // it says so as its exit code
-        const bool ended = Comes(readerProcess.hProcess, 20) &&
+        const bool ended = Comes(readerProcess.hProcess, 60) &&  // it may be among the other windows just then
                            GetExitCodeProcess(readerProcess.hProcess, &names);
         const double seconds = (GetTickCount64() - readingSince) / 1000.0;
         wprintf(L"  names read by the other program: %ld in %.0f s, %.1f a second\n", static_cast<long>(names), seconds, names / seconds);
-        Expect(ended && static_cast<long>(names) > (std::min)(100, cycles), L"the reader read a good deal, and saw the panel go");
+        Expect(ended, L"the reader saw the panel go");  // else it has not said how much it read either
+        Expect(!ended || static_cast<long>(names) > (std::min)(100, cycles), L"the reader read a good deal");
         CloseHandle(readerProcess.hProcess);
     }
     const Snapshot after = Settled();
