@@ -348,6 +348,8 @@ not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 
 ## On Windows 10
 
+![The folder Create open above its button on the taskbar of Windows 10: a square dark panel with eight icons, and the line of Windows 10 under the button](docs/windows-10.png)
+
 It is the same program, and there is nothing to set up. The folders go by Windows 10 there:
 
 - The panel, its menus and the pictures of open windows are square, in Windows 10's font and the colours of its taskbar: dark,

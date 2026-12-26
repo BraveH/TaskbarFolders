@@ -32,6 +32,9 @@ namespace {
 
 constexpr wchar_t kAppsFolder[] = L"shell:AppsFolder\\";
 constexpr ULONGLONG kMostMs = 10 * 60 * 1000;  // the list is never waited on for longer
+// How long it may take to come: the first one after sign-in takes a second and a half. The panel shows its own menu instead
+// 2.5 s after it asked (kJumpWaitMs), our start included.
+constexpr ULONGLONG kComesMs = 1900, kFrontMs = 500;
 
 // The shell's application resolver again (see apps.cpp), for an answer only this list needs.
 MIDL_INTERFACE("DE25675A-72DE-44b4-9373-05170450C140")
@@ -299,6 +302,7 @@ bool NamedItself(const std::vector<HWND>& windows, const std::wstring& appId) {
 }
 
 bool ShowList(const Request& request) {
+    const ULONGLONG asked = GetTickCount64();
     apps::Resolver resolver;
     Program program;
     if (!Identify(request, resolver, program) || program.appId.empty()) return false;
@@ -364,9 +368,13 @@ bool ShowList(const Request& request) {
         return false;
 
     // The list takes the foreground; its window is what a press has to be inside. One that Windows
-    // would not give the foreground (the user busy elsewhere) is called off at once.
-    for (int i = 0; i < 20 && !shown && !cancelled; ++i) Pump(10);
-    for (int i = 0; i < 50 && !cancelled && !IsListWindow(GetForegroundWindow()); ++i) Pump(10);
+    // would not give the foreground (the user busy elsewhere) is called off soon.
+    for (ULONGLONG until = asked + kComesMs, late = 0; !cancelled && !IsListWindow(GetForegroundWindow()); Pump(10)) {
+        const ULONGLONG now = GetTickCount64();
+        if (shown && !late) late = until = now + kFrontMs;
+        if (now >= until || !IsWindowVisible(request.panel)) break;
+    }
+    for (int i = 0; i < 20 && !shown && !cancelled; ++i) Pump(10);  // and is where it stays
     const HWND list = GetForegroundWindow();
     RECT bounds = {};
     if (cancelled || !IsListWindow(list) || !GetWindowRect(list, &bounds)) {
