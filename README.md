@@ -558,6 +558,7 @@ you choose to install, nothing here goes on the network.
 | `tests\run-leaktests.ps1` | the leak matrix, canaries included; about half an hour. Rows run side by side, as many as the computer bears without its mouse and windows getting slow; `-NoPictures` leaves the pictures of the test's own panel out |
 | `tests\live-check.ps1 -Step click` | real clicks against the running taskbar |
 | `tests\switch-check.ps1` | real clicks on two folders' pins, one ever sooner after the other: the second is the one that has to be open in the end |
+| `tests\hands-check.ps1` | the right-click list on a program in a folder, and a file held over a folder's pin until it opens; nothing is chosen or dropped |
 | `tests\live-check.ps1 -Step list -Into name -Items a,b` | the right-click list on those items |
 | `tests\updates.ps1 -Installer <new msi> -Older <other msi>` | updating, against `tests\fake-github.py` on this computer: what is downloaded, what is refused and what the window says after; installs nothing. It builds its own test copy of the settings window |
 

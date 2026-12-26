@@ -73,18 +73,20 @@ try {
     Add-Type -AssemblyName System.Windows.Forms
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $tray = [PinClicks]::FindWindowEx(0, 0, 'Shell_TrayWnd', $null)
-    $bar = $null
-    foreach ($nudge in 0..40) {
-        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($screen.Left + $screen.Width / 2 + $nudge % 2, $screen.Bottom - $(if ($nudge -gt 10) { 20 } else { 1 }))
-        if ($nudge -eq 10) { [PinClicks]::WinT() }
-        Start-Sleep -Milliseconds 150
-        $bar = [Windows.Automation.AutomationElement]::FromHandle($tray)
-        if ($bar.Current.BoundingRectangle.Top -lt $screen.Bottom - 30 -and
-            $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition).Count -gt 10) { break }
-        $bar = $null
+    $bar = [Windows.Automation.AutomationElement]::FromHandle($tray)
+    $isUp = { $bar.Current.BoundingRectangle.Top -lt $screen.Bottom - 30 -and $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition).Count -gt 10 }
+    # Before every round: with another program in front it goes down again in between.
+    $raise = {
+        if (& $isUp) { return }
+        foreach ($nudge in 0..40) {
+            [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($screen.Left + $screen.Width / 2 + $nudge % 2, $screen.Bottom - $(if ($nudge -gt 10) { 20 } else { 1 }))
+            if ($nudge -eq 10) { [PinClicks]::WinT() }
+            Start-Sleep -Milliseconds 150
+            if (& $isUp) { Start-Sleep -Milliseconds 400; return }
+        }
+        throw 'the taskbar did not come up (is a full-screen program in front?)'
     }
-    if (-not $bar) { 'the taskbar did not come up (is a full-screen program in front?)'; exit 4 }
-    Start-Sleep -Milliseconds 400
+    & $raise
     # Looked for again before every round: any window that opens or closes meanwhile moves the buttons along.
     $find = {
         $all = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
@@ -98,8 +100,9 @@ try {
     # What must go on working: one click stays open, and the same pin again closes.
     foreach ($gap in 0, 20, 40, 60, 80, 110, 150, 400, 900) {
         $good = 0; $said = @()
-        $pins = @(& $find)
         foreach ($n in 1..$Times) {
+            & $raise
+            $pins = @(& $find)
             $a = $pins[$n % 2]
             $trouble = [PinClicks]::Try($panel, $a.X, $a.Y, $a.X, $a.Y, $gap)
             Start-Sleep -Milliseconds 800
@@ -115,8 +118,9 @@ try {
     }
     foreach ($gap in $Gaps) {
         $good = 0; $said = @()
-        $pins = @(& $find)
         foreach ($n in 1..$Times) {
+            & $raise
+            $pins = @(& $find)
             $a, $b = if ($n % 2) { $pins[0], $pins[1] } else { $pins[1], $pins[0] }
             $trouble = [PinClicks]::Try($panel, $a.X, $a.Y, $b.X, $b.Y, $gap)
             if ($trouble) { $said += $trouble; continue }
