@@ -135,7 +135,7 @@ enum class PinOutcome : DWORD {
 constexpr ULONG_PTR kSpots = 0x54424603;
 constexpr size_t kMostSpots = 64;
 struct Spot {
-    HWND bar;  // the taskbar it is on
+    HWND bar;  // the taskbar it is on; or on Windows 10, for the marks, the list of buttons in it
     RECT at;   // from that window's corner, in pixels
     wchar_t appId[96];
 };

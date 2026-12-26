@@ -174,6 +174,32 @@ Theme StyledTheme(const Theme& system, const Look& look, UINT32 body) {
     return theme;
 }
 
+Theme SquareTheme(Theme theme) {
+    theme.corner = 1.0f;  // the least a bubble has, as on a styled taskbar
+    theme.wash = theme.markCorner = theme.markRound = 0.0f;
+    return theme;
+}
+
+Theme OlderTheme(bool light, bool accentOnTaskbar, bool clear, const BYTE* palette) {
+    Theme theme = MakeTheme(light, accentOnTaskbar, palette);
+    if (light) {
+        theme.body = 0xE4E4E4;
+    } else if (!accentOnTaskbar || !palette) {
+        theme.body = clear ? 0x1F1F1F : 0x101010;  // as its volume control, or as its taskbar and lists when those are solid
+    }
+    theme.edge = Mix(theme.body, theme.ink, theme.line);
+    // The line under what runs, on the taskbar and in the panel: the accent itself, or a shade that is seen on dark.
+    if (palette) theme.mark = light ? Shade(palette, 3) : accentOnTaskbar ? Mix(0, Shade(palette, 0), 0.93f) : Shade(palette, 1);
+    theme.bar = 0xFF000000 | theme.mark;
+    return SquareTheme(theme);
+}
+
+bool SmallButtons() {
+    DWORD little = 0, size = sizeof(little);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"TaskbarSmallIcons", RRF_RT_REG_DWORD, nullptr, &little, &size) == ERROR_SUCCESS && little;
+}
+
 Theme SystemTheme() {
     // From the registry: SystemParametersInfo(SPI_GETHIGHCONTRAST) hands out a string at every call
     // that nothing can give back.
@@ -182,8 +208,11 @@ Theme SystemTheme() {
     if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Accessibility\\HighContrast", L"Flags", RRF_RT_REG_SZ, nullptr,
                      flags, &bytes) == ERROR_SUCCESS &&
         (_wtoi(flags) & HCF_HIGHCONTRASTON))
-        return ContrastTheme(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_HIGHLIGHT),
-                             GetSysColor(COLOR_HIGHLIGHTTEXT));
+    {
+        const Theme theme = ContrastTheme(GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_HIGHLIGHT),
+                                          GetSysColor(COLOR_HIGHLIGHTTEXT));
+        return Windows10() ? SquareTheme(theme) : theme;
+    }
     BYTE palette[32] = {};
     DWORD size = sizeof(palette);
     const bool has = RegGetValueW(HKEY_CURRENT_USER,
@@ -196,7 +225,9 @@ Theme SystemTheme() {
     static bool other = false;
     if (GetEnvironmentVariableW(L"TBF_TEST_THEMES", nullptr, 0)) light = other = !other;
 #endif
-    return MakeTheme(light, Setting(L"ColorPrevalence", 0) != 0, has ? palette : nullptr);
+    const bool accent = Setting(L"ColorPrevalence", 0) != 0;
+    return Windows10() ? OlderTheme(light, accent, Setting(L"EnableTransparency", 1) != 0, has ? palette : nullptr)
+                       : MakeTheme(light, accent, has ? palette : nullptr);
 }
 
 const Theme& Colours() {

@@ -1,5 +1,5 @@
-Taskbar Folders adds folders you can pin to the Windows 11 taskbar. It works for as long as it is
-installed; to stop it, uninstall it.
+Taskbar Folders adds folders you can pin to the taskbar of Windows 10 and 11. It works for as long
+as it is installed; to stop it, uninstall it.
 
 Installing or uninstalling closes the Taskbar Folders settings window and its helpers if they are
 running. What you had typed in the window is saved as it closes.

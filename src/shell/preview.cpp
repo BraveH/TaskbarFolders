@@ -34,7 +34,7 @@ long Preview::Registered() {
 #endif
 
 HRESULT Preview::Prepare() {
-    HRESULT hr = tools_.dwrite->CreateTextFormat(L"Segoe UI Variable Text", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+    HRESULT hr = tools_.dwrite->CreateTextFormat(SystemFont(), nullptr, DWRITE_FONT_WEIGHT_NORMAL,
                                                  DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.0f, words::Language(), &title_);
     ComPtr<IDWriteInlineObject> ellipsis;
     if (SUCCEEDED(hr)) hr = tools_.dwrite->CreateEllipsisTrimmingSign(title_.Get(), &ellipsis);

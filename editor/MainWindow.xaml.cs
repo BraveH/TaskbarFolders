@@ -570,7 +570,7 @@ public partial class MainWindow : Window
     }
 
     void About_Click(object sender, RoutedEventArgs e) => new Notice("About",
-        $"Taskbar Folders {Updates.Current}\n\n" + T("Folders on the Windows 11 taskbar open a panel of their contents, and folders can hold folders."))
+        $"Taskbar Folders {Updates.Current}\n\n" + T("Folders on the Windows taskbar open a panel of their contents, and folders can hold folders."))
         { Owner = this }.ShowDialog();
 
     ContextMenu MenuUnder(Button button) => new()

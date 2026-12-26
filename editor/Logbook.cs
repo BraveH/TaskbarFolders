@@ -101,8 +101,11 @@ public static class Logbook
         Say("Windows", Windows);
         Say("language", () => $"Windows {System.Globalization.CultureInfo.InstalledUICulture.Name}, here {Words.Code}");
         foreach (var name in Programs) Say(name, () => Describe(Path.Combine(AppContext.BaseDirectory, name)));
-        foreach (var name in new[] { "Taskbar.dll", "windows.internal.shell.broker.dll" })
-            Say(name, () => DescribeWindows(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), name)));
+        // The one the taskbar is in: on Windows 10 explorer.exe.
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        foreach (var path in new[] { Windows10 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") : Path.Combine(system, "Taskbar.dll"),
+                                     Path.Combine(system, "windows.internal.shell.broker.dll") })
+            Say(Path.GetFileName(path), () => DescribeWindows(path));
         Say("antivirus", () => string.Join(", ", Guards()) is { Length: > 0 } guards ? guards : "none registered with Windows");
         Say("policies on pins", () => TaskbarSync.Policy() ?? "none");
         foreach (var explorer in Process.GetProcessesByName("explorer"))
@@ -117,6 +120,8 @@ public static class Logbook
 
     // What has to be beside this program.
     public static readonly string[] Programs = { "TbfShell.dll", "TbfLoader.exe", "TbfOpen.exe" };
+
+    static bool Windows10 => Environment.OSVersion.Version.Build < 22000;
 
     static string Windows()
     {

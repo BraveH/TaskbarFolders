@@ -78,7 +78,7 @@ void Panel::DragOn() {
     if (outside_.helper ? !IsWindow(outside_.helper) : now - outside_.asked > kComeMs) return EndOutside(false);
     if (!open_) return;
     if (outside_.over) {
-        if (GoOn(outside_.at, outside_.edge)) Aim(outside_.at);
+        if (!outside_.pin && GoOn(outside_.at, outside_.edge)) Aim(outside_.at);
         const Page& page = Current();
         const int into = outside_.landing.into;
         const int resting = outside_.back ? kOnBack : into >= 0 && into < ItemCount() && page.folder->items[into].isFolder ? into : kNothing;
@@ -202,6 +202,8 @@ LRESULT Panel::DragAt(DWORD token, LPARAM where) {
     }
     const POINTS at = MAKEPOINTS(where);
     outside_.at = PagePoint(MAKELPARAM(at.x - bounds_.left, at.y - bounds_.top));
+    const Bubble body = BubbleOf(Current());
+    outside_.pin = !Box{body.left, body.top, body.right, body.bottom}.Has(static_cast<float>(at.x - bounds_.left), static_cast<float>(at.y - bounds_.top));
     Aim(outside_.at);
     return static_cast<LRESULT>(outside_.on) | static_cast<LRESULT>(outside_.serial & 0xFFFFFF) << 8;
 }
@@ -217,7 +219,7 @@ void Panel::Aim(POINTF point) {
     outside_.folder = {};
     outside_.directory.clear();
     outside_.index = -1;
-    outside_.back = page.kind == Kind::Folder && pages_.size() > 1 && BackBox().Has(point.x, point.y);
+    outside_.back = !outside_.pin && page.kind == Kind::Folder && pages_.size() > 1 && BackBox().Has(point.x, point.y);
     const auto to = [this](const Page& there) {
         if (there.own) outside_.directory = there.own->live;
         else if (Editable(there)) outside_.folder = there.at;
@@ -228,7 +230,7 @@ void Panel::Aim(POINTF point) {
     } else if (page.kind == Kind::Folder) {
         // The last of a directory's is the way to all of it, not a folder in it.
         const int count = ItemCount(), folders = page.own ? count - 1 : count;
-        outside_.landing = LandingAt(page.layout, point.x, point.y, page.scroll, kNothing, [&](int i) { return i < folders && items[i].isFolder; });
+        if (!outside_.pin) outside_.landing = LandingAt(page.layout, point.x, point.y, page.scroll, kNothing, [&](int i) { return i < folders && items[i].isFolder; });
         const int into = outside_.landing.into;
         if (page.own) outside_.landing.before = -1;  // they have an order of their own
         else if (into < 0 && outside_.landing.before < 0 && count) outside_.landing.before = count;

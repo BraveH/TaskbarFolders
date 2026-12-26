@@ -17,7 +17,8 @@
 //   TbfLoader.exe --refresh-look       work out where the taskbar's elements are, for the folders' marks and
 //                                      for the look of a styled one
 //   TbfLoader.exe --dock       beside the Dock of RustyFiles, for as long as that is there (helper.h)
-//   TbfLoader.exe --make-offsets <Taskbar.dll> <directory>   the first into a directory, for testing
+//   TbfLoader.exe --make-offsets <Taskbar.dll> <directory>   the first into a directory, for testing (Windows 10 has it in
+//                              explorer.exe)
 //   TbfLoader.exe --make-jump <broker DLL> <directory>       the second, the same way
 #include <windows.h>
 
@@ -74,14 +75,17 @@ bool MakeRoute(const std::wstring& dll, const std::wstring& directory, bool mayD
     return false;
 }
 
-// Works the offsets out for the Taskbar.dll now on disk, and leaves them in `directory`.
+// Windows 10's taskbar, in explorer.exe, has no elements to look at: it is drawn as in Windows 7.
+bool OfWindows10(const std::wstring& file) { return _wcsicmp(file.substr(file.find_last_of(L'\\') + 1).c_str(), L"explorer.exe") == 0; }
+
+// Works the offsets out for the taskbar now on disk, and leaves them in `directory`.
 bool MakeOffsets(const std::wstring& dll, const std::wstring& directory, bool mayDownload, bool& worthRetrying) {
     tbf::TaskbarOffsets offsets;
     std::wstring why;
     if (tbf::symbols::Find(dll, directory + L"\\symbols", mayDownload, offsets, why, worthRetrying)) {
         const bool saved = tbf::symbols::Save(directory, offsets);
         bool ignored = false;
-        MakeRoute(dll, directory, false, ignored);  // from the same symbols, which are here now
+        if (!OfWindows10(dll)) MakeRoute(dll, directory, false, ignored);  // from the same symbols, which are here now
         if (saved) {
             tbf::Log(L"loader: worked out where things are in this Windows build's taskbar");
             Say(L"offsets written");
@@ -129,7 +133,7 @@ bool Attempt(bool patient, const Try& once) {
     return false;
 }
 
-// After a Windows update has changed Taskbar.dll, if the user lets us fetch its symbols.
+// After a Windows update has changed the taskbar, if the user lets us fetch its symbols.
 bool RefreshOffsets(const std::wstring& data, bool patient) {
     if (!tbf::inject::RightProcessor()) return true;
     const auto unneeded = [] {
@@ -138,11 +142,11 @@ bool RefreshOffsets(const std::wstring& data, bool patient) {
                (tbf::Detail(L"loader: another program draws the taskbar, Taskbar.dll is not needed"), true);
     };
     if (unneeded()) return true;
-    if (tbf::HaveOffsets(data)) return tbf::Detail(L"loader: the places in this Taskbar.dll are known"), true;
+    if (tbf::HaveOffsets(data)) return tbf::Detail(L"loader: the places in this taskbar are known"), true;
     if (!tbf::SymbolDownloadAllowed()) return Say(kNotAllowed), true;
     tbf::state::Create(data);
     tbf::LogOpen(data);
-    return Attempt(patient, [&](bool& worth) { return unneeded() || MakeOffsets(tbf::TaskbarDllPath(), data, true, worth); });
+    return Attempt(patient, [&](bool& worth) { return unneeded() || MakeOffsets(tbf::TaskbarFile(), data, true, worth); });
 }
 
 // The same for the DLL behind the right-click list, which updates replace on their own. Without it
@@ -184,11 +188,12 @@ bool HaveJump(const std::wstring& data) {
     return headers && tbf::jumplist::For(data, headers->FileHeader.TimeDateStamp, headers->OptionalHeader.SizeOfImage, layout);
 }
 
-// Whether the DLL will find the way to the elements of the Taskbar.dll now on disk.
+// Whether the DLL will find the way to the elements of the Taskbar.dll now on disk, if this Windows has one.
 bool HaveRoute(const std::wstring& data) {
+    if (tbf::Windows10()) return true;
     std::vector<BYTE> start(4096);
     tbf::Route route;
-    const IMAGE_NT_HEADERS64* const headers = HeadersOf(tbf::TaskbarDllPath(), start);
+    const IMAGE_NT_HEADERS64* const headers = HeadersOf(tbf::TaskbarFile(), start);
     return headers && tbf::RouteFor(data, *headers, route);
 }
 
@@ -197,7 +202,7 @@ void RefreshLook(const std::wstring& data) {
     if (HaveRoute(data) || !tbf::SymbolDownloadAllowed()) return;
     tbf::state::Create(data);
     tbf::LogOpen(data);
-    Attempt(true, [&](bool& worth) { return MakeRoute(tbf::TaskbarDllPath(), data, true, worth); });
+    Attempt(true, [&](bool& worth) { return MakeRoute(tbf::TaskbarFile(), data, true, worth); });
 }
 
 void RefreshJump(const std::wstring& data) {
@@ -221,11 +226,11 @@ void UseKnown(const std::wstring& data) {
     };
     tbf::state::Create(data);
     if (tbf::TaskbarOffsets offsets; taskbar) {
-        const std::string text = line("TBF1", tbf::TaskbarDllPath());
+        const std::string text = line("TBF1", tbf::TaskbarFile());
         if (tbf::ParseOffsets(text.c_str(), text.size(), offsets) && tbf::symbols::Save(data, offsets))
             tbf::Log(L"loader: this Windows build's taskbar is one it knows");
     }
-    if (tbf::Route route; look && tbf::Parse(line("TBFL2", tbf::TaskbarDllPath()).c_str(), route))
+    if (tbf::Route route; look && tbf::Parse(line("TBFL2", tbf::TaskbarFile()).c_str(), route))
         tbf::symbols::SaveRoute(data, route);
     if (tbf::jumplist::Layout layout; list && tbf::jumplist::Parse(line("TBFJ1", tbf::jumplist::DllPath()).c_str(), layout))
         tbf::symbols::SaveJump(data, layout);
@@ -507,7 +512,7 @@ int wmain(int argc, wchar_t** argv) {
         tbf::state::Create(data);
         tbf::LogOpen(data);
         bool worthRetrying = false;
-        const bool offsets = MakeOffsets(tbf::TaskbarDllPath(), data, true, worthRetrying);
+        const bool offsets = MakeOffsets(tbf::TaskbarFile(), data, true, worthRetrying);
         const bool jump = MakeJump(tbf::jumplist::DllPath(), data, true, worthRetrying);
         return offsets && jump ? 0 : 1;
     }

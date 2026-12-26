@@ -400,6 +400,7 @@ private:
         ULONGLONG asked = 0;    // when it was started
         bool opened = false;    // the panel, for this
         bool over = false;      // the panel
+        bool pin = false;       // or rather the folder's pin, which stands for what is shown (Windows 10)
         POINTF at = {};
         DropOn on = DropOn::Nothing;
         edit::Address folder;   // where to

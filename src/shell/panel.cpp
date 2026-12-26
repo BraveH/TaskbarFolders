@@ -708,7 +708,8 @@ bool Panel::Show(const Opening& request) {
         anchor_ = request.dock.icon;
     } else if (const HWND tray = options_.takeFocus ? TaskbarOn(monitor) : nullptr; tray && GetWindowRect(tray, &bar)) {
         side_ = SideOf(bar, monitor_);
-        anchor_ = ButtonOn({request.anchorX, request.anchorY}, bar, monitor_, side_, Upright(side_) ? buttonTall : buttonWide);
+        const float along = ButtonAlong(Upright(side_), Windows10(), SmallButtons());
+        anchor_ = ButtonOn({request.anchorX, request.anchorY}, bar, monitor_, side_, std::lround(along * scale_));
         // A bar that stands free can reach higher than its buttons.
         if (RECT both; side_ == Side::Bottom && IntersectRect(&both, &look_.bar, &anchor_)) anchor_.top = (std::min)(anchor_.top, look_.bar.top);
     }
@@ -2604,7 +2605,8 @@ void RunPanel() {
 }
 
 DWORD WINAPI ThreadMain(void*) {
-    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))  // from Windows 10 1703 on
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
     // The panel takes plain keys only. Without this, Windows attaches input-method state to the
     // thread when it makes a window, and keeps part of it after the thread has gone.
     ImmDisableIME(GetCurrentThreadId());

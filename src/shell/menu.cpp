@@ -23,7 +23,7 @@ constexpr float kMargin = 8.0f;  // to the edges of the screen
 
 HRESULT Menu::Prepare() {
     const auto make = [this](ComPtr<IDWriteTextFormat>& format, float size, DWRITE_FONT_WEIGHT weight) {
-        HRESULT hr = tools_.dwrite->CreateTextFormat(L"Segoe UI Variable Text", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+        HRESULT hr = tools_.dwrite->CreateTextFormat(SystemFont(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
                                                      DWRITE_FONT_STRETCH_NORMAL, size, words::Language(), &format);
         ComPtr<IDWriteInlineObject> ellipsis;
         if (SUCCEEDED(hr)) hr = tools_.dwrite->CreateEllipsisTrimmingSign(format.Get(), &ellipsis);

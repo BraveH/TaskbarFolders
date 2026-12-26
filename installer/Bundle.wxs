@@ -14,7 +14,7 @@
           UpgradeCode="5546793F-0836-44A9-AC65-7FD9860029DE" IconSourceFile="$(var.Root)\editor\app.ico"
           AboutUrl="https://github.com/BraveH/TaskbarFolders">
     <BootstrapperApplication>
-      <bal:WixStandardBootstrapperApplication Theme="rtfLargeLicense" LicenseFile="$(var.License)"
+      <bal:WixStandardBootstrapperApplication Theme="rtfLargeLicense" LicenseFile="$(var.License)" LogoFile="$(var.Root)\installer\logo.png"
           SuppressOptionsUI="yes" SuppressRepair="yes" ShowVersion="yes"
           LaunchTarget="[LocalAppDataFolder]Programs\TaskbarFolders\TbfSettings.exe" />
     </BootstrapperApplication>

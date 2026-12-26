@@ -14,11 +14,11 @@ It installs for one user, without administrator rights, into
 
 - `TbfLoader.exe` runs at sign-in and loads `TbfShell.dll` into File Explorer with the documented
   `SetWindowsHookEx` function, then exits.
-- The DLL changes one entry in one table inside `Taskbar.dll`, in memory only, so that clicking a
-  folder's pin opens the folder. No Windows file is changed. It refuses if the entry is not what it
+- The DLL changes one entry in one table inside `Taskbar.dll`, or on Windows 10 inside `explorer.exe`, in memory only, so that
+  clicking a folder's pin opens the folder. No Windows file is changed. It refuses if the entry is not what it
   expects, and stops loading after three crashes in a row. A fault in the panel's own code is
   contained: the panel closes, and after three it steps aside until it is repaired.
-- Explorer draws the panel and makes the pins, and you are not asked to confirm each one: up to Windows 11 23H2 through its
+- Explorer draws the panel and makes the pins, and you are not asked to confirm each one: on Windows 10 and up to Windows 11 23H2 through its
   list of pins, from 24H2 on with its own command "Pin to taskbar". Only if no pin comes of it, Windows is asked to ask you,
   through its public `TaskbarManager`, and a no is kept to. Explorer is asked to pin only shortcuts that open one of your
   folders, and a folder you unpin stays unpinned.

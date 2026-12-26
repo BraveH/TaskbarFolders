@@ -636,7 +636,7 @@ bool Wanted() {
 int Run(const std::wstring& data, DWORD host) {
     const Handle only(CreateMutexW(nullptr, TRUE, L"Local\\TaskbarFolders.Dock"));
     if (!only || GetLastError() == ERROR_ALREADY_EXISTS) return 0;
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    tbf::CountInPixels();
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
     g_data = data;
     g_host = host;

@@ -18,6 +18,9 @@ D2D1_RECT_F Rect(const Box& box) {
     return D2D1::RectF(box.left, box.top, box.right, box.bottom);
 }
 
+// How round a field, a button or a name's plate is.
+float Bent(float radius) { return Windows10() ? 0.0f : radius; }
+
 void Fill(ID2D1RenderTarget* target, const Box& box, float radius, ID2D1Brush* brush) {
     target->FillRoundedRectangle(D2D1::RoundedRect(Rect(box), radius, radius), brush);
 }
@@ -147,7 +150,7 @@ ID2D1Bitmap* IconCache::Get(ID2D1RenderTarget* target, IWICImagingFactory* wic, 
 bool Painter::Create(IDWriteFactory* dwrite) {
     dwrite_ = dwrite;
     const auto make = [&](float size, DWRITE_FONT_WEIGHT weight, ComPtr<IDWriteTextFormat>& format) {
-        if (FAILED(dwrite->CreateTextFormat(L"Segoe UI Variable Text", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+        if (FAILED(dwrite->CreateTextFormat(SystemFont(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
                                             DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", &format)))
             return false;
         format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -345,7 +348,7 @@ void Painter::DrawTyping(ID2D1RenderTarget* target, const Typing& typing, IDWrit
     target->PushAxisAlignedClip(Rect({box.left - 1.0f, box.top, box.right + 1.0f, box.bottom}), D2D1_ANTIALIAS_MODE_ALIASED);
     if (typing.all && !typing.text.empty()) {
         brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
-        Fill(target, {left + metrics.left - 1.0f, box.top + 2.0f, left + metrics.left + ink + 1.0f, box.bottom - 2.0f}, 3.0f, brush);
+        Fill(target, {left + metrics.left - 1.0f, box.top + 2.0f, left + metrics.left + ink + 1.0f, box.bottom - 2.0f}, Bent(3.0f), brush);
     }
     brush->SetColor(D2D1::ColorF(typing.all ? theme.onAccent : theme.ink, 0.96f));
     target->DrawTextLayout(D2D1::Point2F(left, box.top), layout.Get(), brush);
@@ -373,7 +376,7 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
     if (view.search) {
         const Box field = {10.0f, 6.0f, layout.width - 10.0f, 32.0f};
         brush->SetColor(D2D1::ColorF(theme.ink, 0.10f));
-        Fill(target, flip(field), 6.0f, brush);
+        Fill(target, flip(field), Bent(6.0f), brush);
         brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
         target->FillRectangle(Rect(flip({field.left + 4.0f, field.bottom - 1.5f, field.right - 4.0f, field.bottom})), brush);
         glass(field.left + 14.0f, 19.0f, 0.75f);
@@ -390,7 +393,7 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
     float before = 10.0f, after = 10.0f;  // what the buttons take on either side
     const auto wash = [&](const Box& box) {
         brush->SetColor(D2D1::ColorF(theme.ink, 0.12f));
-        Fill(target, flip(box), 6.0f, brush);
+        Fill(target, flip(box), Bent(6.0f), brush);
     };
     if (view.back) {
         const Box button = BackButton(view.back, layout);
@@ -408,7 +411,7 @@ void Painter::DrawHead(ID2D1RenderTarget* target, const PageView& view, ID2D1Sol
         const Box button = ActionButton(view.action, layout);
         after = layout.width - button.left + 4.0f;
         brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Action ? 0.20f : 0.12f));
-        Fill(target, flip(button), 6.0f, brush);
+        Fill(target, flip(button), Bent(6.0f), brush);
         brush->SetColor(D2D1::ColorF(theme.ink, 0.95f));
         Text(target, view.action, back_.Get(), flip(button), brush);
     } else if (!view.asked && !view.hint) {
@@ -446,7 +449,7 @@ void Painter::DrawQuestion(ID2D1RenderTarget* target, const PageView& view, Icon
     const auto ring = [&](const Box& box, float radius) {  // what the keyboard is on
         brush->SetColor(D2D1::ColorF(theme.ink, 0.9f));
         const Box at = flip({box.left - 2.5f, box.top - 2.5f, box.right + 2.5f, box.bottom + 2.5f});
-        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(at), radius, radius), brush, 1.5f);
+        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(at), Bent(radius), Bent(radius)), brush, 1.5f);
     };
 
     // What would start, as far as there is room.
@@ -481,11 +484,11 @@ void Painter::DrawQuestion(ID2D1RenderTarget* target, const PageView& view, Icon
     const Box box = {from, line - 8.0f, from + 16.0f, line + 8.0f};
     if (view.over == Part::Check) {
         brush->SetColor(D2D1::ColorF(theme.ink, 0.08f));
-        Fill(target, flip({from - 6.0f, ask.check.top, from + 26.0f + text + 6.0f, ask.check.bottom}), 6.0f, brush);
+        Fill(target, flip({from - 6.0f, ask.check.top, from + 26.0f + text + 6.0f, ask.check.bottom}), Bent(6.0f), brush);
     }
     if (view.ticked) {
         brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
-        Fill(target, flip(box), 4.0f, brush);
+        Fill(target, flip(box), Bent(4.0f), brush);
         brush->SetColor(D2D1::ColorF(theme.onAccent, 1.0f));
         const float left = flip(box).left;  // a tick is a tick in either direction
         target->DrawLine(D2D1::Point2F(left + 4.0f, line + 0.5f), D2D1::Point2F(left + 7.0f, line + 3.5f), brush, 1.7f);
@@ -493,18 +496,18 @@ void Painter::DrawQuestion(ID2D1RenderTarget* target, const PageView& view, Icon
     } else {
         brush->SetColor(D2D1::ColorF(theme.ink, 0.6f));
         const Box edge = flip({box.left + 0.5f, box.top + 0.5f, box.right - 0.5f, box.bottom - 0.5f});
-        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(edge), 4.0f, 4.0f), brush, 1.2f);
+        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(edge), Bent(4.0f), Bent(4.0f)), brush, 1.2f);
     }
     brush->SetColor(D2D1::ColorF(theme.ink, 0.92f));
     Text(target, words, label_.Get(), flip({from + 24.0f, ask.check.top, from + 30.0f + text, ask.check.bottom}), brush);
     if (view.focus == Part::Check) ring({from - 4.0f, ask.check.top + 2.0f, from + 28.0f + text + 4.0f, ask.check.bottom - 2.0f}, 6.0f);
 
     brush->SetColor(D2D1::ColorF(theme.accent, view.over == Part::Open ? 0.88f : 1.0f));
-    Fill(target, flip(ask.open), 6.0f, brush);
+    Fill(target, flip(ask.open), Bent(6.0f), brush);
     brush->SetColor(D2D1::ColorF(theme.onAccent, 1.0f));
     Fitted(target, words::Say(L"Open all"), title_.Get(), flip(ask.open), brush);
     brush->SetColor(D2D1::ColorF(theme.ink, view.over == Part::Cancel ? 0.18f : 0.11f));
-    Fill(target, flip(ask.cancel), 6.0f, brush);
+    Fill(target, flip(ask.cancel), Bent(6.0f), brush);
     brush->SetColor(D2D1::ColorF(theme.ink, 0.95f));
     Fitted(target, words::Say(L"Cancel"), title_.Get(), flip(ask.cancel), brush);
     if (view.focus == Part::Open) ring(ask.open, 8.0f);
@@ -594,7 +597,7 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
             const float wide = (std::max)(Measure(lines[0], label_.Get()), Measure(lines[1], label_.Get()));
             const float half = (std::min)((wide + 10.0f) / 2, kCellWidth / 2), middle = (cell.left + cell.right) / 2;
             brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
-            Fill(target, {middle - half, top + 1.0f, middle + half, bottom - 1.0f}, 5.0f, brush.Get());
+            Fill(target, {middle - half, top + 1.0f, middle + half, bottom - 1.0f}, Bent(5.0f), brush.Get());
         }
         brush->SetColor(D2D1::ColorF(selected ? theme.onAccent : theme.ink, 0.94f * strength));
         for (int line = 0; line < 2 && !lines[line].empty(); ++line)
@@ -627,11 +630,11 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
         const float top = cell.top + layout.LabelTop() - 2.0f;
         const Box field = flip({middle - half, top, middle + half, top + 23.0f});
         brush->SetColor(D2D1::ColorF(theme.body, 1.0f));
-        Fill(target, field, 4.0f, brush.Get());
+        Fill(target, field, Bent(4.0f), brush.Get());
         brush->SetColor(D2D1::ColorF(theme.ink, 0.12f));
-        Fill(target, field, 4.0f, brush.Get());
+        Fill(target, field, Bent(4.0f), brush.Get());
         brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
-        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(field), 4.0f, 4.0f), brush.Get(), 1.4f);
+        target->DrawRoundedRectangle(D2D1::RoundedRect(Rect(field), Bent(4.0f), Bent(4.0f)), brush.Get(), 1.4f);
         DrawTyping(target, *view.name, label_.Get(), {field.left + 7.0f, field.top + 1.0f, field.right - 7.0f, field.bottom - 1.0f},
                    view.scale, brush.Get());
     }
@@ -648,7 +651,7 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
         const float left = layout.width - kScrollbarWidth - 4.0f;
         const auto bar = [&](float top, float height, float opacity) {
             brush->SetColor(D2D1::ColorF(theme.ink, opacity));
-            Fill(target, flip({left, top, left + kScrollbarWidth, top + height}), kScrollbarWidth / 2, brush.Get());
+            Fill(target, flip({left, top, left + kScrollbarWidth, top + height}), Bent(kScrollbarWidth / 2), brush.Get());
         };
         bar(layout.gridTop, layout.GridHeight(), 0.08f);
         bar(layout.ThumbTop(view.scroll), layout.ThumbHeight(), 0.42f);

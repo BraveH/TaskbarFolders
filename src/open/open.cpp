@@ -595,6 +595,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         LocalFree(arguments);
         return 0;
     }
+    if (tbf::Windows10() && arguments && count == 2 && PathIsFileSpecW(arguments[1]) == FALSE && GetFileAttributesW(arguments[1]) != INVALID_FILE_ATTRIBUTES) {
+        // A file that was let go on a pin at once. Windows 10's taskbar lists it with the pin, and this has been chosen there.
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
+        Start(tbf::run::kOpen, arguments[1], L"", L"");
+        CoUninitialize();
+        LocalFree(arguments);
+        return 0;
+    }
     if (arguments && count == tbf::run::kPinArguments && wcscmp(arguments[1], tbf::run::kPin) == 0) {
         const auto answer = tbf::IsFolderAppId(arguments[2])
             ? tbf::pinask::Ask(arguments[2], reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3]))))
@@ -610,7 +618,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
     if (arguments && count == tbf::run::kJumpArguments && wcscmp(arguments[1], tbf::run::kJump) == 0) {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        tbf::CountInPixels();
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
         tbf::jump::Request request;
         request.data = arguments[2];
@@ -652,7 +660,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
     if (arguments && count == tbf::run::kFollowArguments && wcscmp(arguments[1], tbf::run::kFollow) == 0) {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        tbf::CountInPixels();
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
         Follow(reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[2]))),
                static_cast<WPARAM>(_wtoi64(arguments[3])), arguments[4],
@@ -678,7 +686,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     const bool finds = arguments && count == tbf::run::kListArguments && wcscmp(arguments[1], tbf::run::kFind) == 0;
     if (finds || (arguments && count == tbf::run::kListArguments && wcscmp(arguments[1], tbf::run::kList) == 0)) {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        tbf::CountInPixels();
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
         tbf::list::Request request;
         request.data = arguments[2];
@@ -698,7 +706,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return read ? 0 : 1;
     }
     if (arguments && count == tbf::run::kDropArguments && wcscmp(arguments[1], tbf::run::kDrop) == 0) {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        tbf::CountInPixels();
         if (FAILED(OleInitialize(nullptr))) return 1;
         const tbf::drop::Request request = {arguments[2], reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[3]))),
                                             wcstoul(arguments[4], nullptr, 10), reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[5])))};
@@ -717,7 +725,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
     if (arguments && count == 4 && wcscmp(arguments[1], tbf::run::kFindSpots) == 0) {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        tbf::CountInPixels();
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
         tbf::spots::Tell(reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(arguments[2]))),
                          static_cast<DWORD>(_wtoi64(arguments[3])));
@@ -727,7 +735,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     // Our own identity: any window of ours must never be filed under a folder's pin.
     SetCurrentProcessExplicitAppUserModelID(L"TaskbarFolders.Open");
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    tbf::CountInPixels();
     const tbf::dock::Click click = tbf::dock::Remember();  // in pixels, for which it had to be said that we know of them
     std::wstring appId;
     if (arguments && count >= 3 && wcscmp(arguments[1], L"--open") == 0)
@@ -783,7 +791,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (tbf::state::FailedLoads(data) >= tbf::state::kMostFailedLoads) {
         why = L"Folders stopped after explorer kept ending unexpectedly";
     } else if (tbf::inject::Taskbar taskbar; tbf::inject::FindTaskbar(taskbar) &&
-                                             !tbf::inject::IsLoaded(taskbar.process) && !tbf::HaveOffsets(data) &&
+                                             !tbf::inject::IsLoaded(taskbar.process) && !tbf::Windows10() && !tbf::HaveOffsets(data) &&
                                              !tbf::inject::OthersTaskbar(taskbar)) {
         // Windows has been updated. The loader may know this one, and else can work out where things are now if it may
         // download what that takes; it takes a moment, and the next click finds the folders back.

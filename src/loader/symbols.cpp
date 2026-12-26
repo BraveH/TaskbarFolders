@@ -173,10 +173,18 @@ bool Download(const std::wstring& url, const std::wstring& path, std::wstring& w
     return worthRetrying = true, why = L"the download did not finish", false;
 }
 
+// What the symbol file of a DLL or program is called: its own name with another ending. (Taskbar.dll: Taskbar.pdb.)
+std::wstring PdbOf(const std::wstring& dll) {
+    const size_t slash = dll.find_last_of(L"\\/") + 1, dot = dll.find_last_of(L'.');
+    const std::wstring name = dll.substr(slash, dot == std::wstring::npos || dot < slash ? dot : dot - slash);
+    return (_wcsicmp(name.c_str(), L"taskbar") == 0 ? L"Taskbar" : name) + L".pdb";
+}
+
 // A symbol wanted, by its decorated name: the whole signature is in one, so a function that has
-// changed what it takes is not found.
+// changed what it takes is not found. Unless it is known to have had another one before, which is as good.
 struct Wanted {
     const wchar_t* name;
+    const wchar_t* before = nullptr;
     DWORD address = 0;
     bool found = false;
 };
@@ -193,7 +201,7 @@ BOOL CALLBACK Symbol(PSYMBOL_INFOW info, ULONG, PVOID context) {
     const DWORD address = static_cast<DWORD>(info->Address - search.base);
     search.addresses.push_back(address);
     for (Wanted& wanted : search.wanted) {
-        if (wcscmp(info->Name, wanted.name) != 0) continue;
+        if (wcscmp(info->Name, wanted.name) != 0 && (!wanted.before || wcscmp(info->Name, wanted.before) != 0)) continue;
         wanted.address = address;
         wanted.found = true;
     }
@@ -322,14 +330,17 @@ bool Find(const std::wstring& dll, const std::wstring& cache, bool mayDownload, 
           std::wstring& why, bool& worthRetrying) {
     worthRetrying = false;
     Image image;
-    if (!image.Read(dll)) return why = L"Taskbar.dll could not be read", false;
+    if (!image.Read(dll)) return why = L"the taskbar's code could not be read", false;
+    const std::wstring pdb = PdbOf(dll);
     Search search;
-    search.wanted = {{L"?Launch@CTaskBand@@UEAAJPEAUITaskGroup@@AEBUtagPOINT@@W4LaunchFromTaskbarOptions@@@Z"},
+    // Up to Windows 10 1803 it was told where by a pointer, and one thing by yes or no: passed in the same way.
+    search.wanted = {{L"?Launch@CTaskBand@@UEAAJPEAUITaskGroup@@AEBUtagPOINT@@W4LaunchFromTaskbarOptions@@@Z",
+                      L"?Launch@CTaskBand@@UEAAJPEAUITaskGroup@@PEAUtagPOINT@@_N@Z"},
                      {L"?GetAppID@CTaskGroup@@UEAAPEBGXZ"},
                      {L"??_7CTaskBand@@6BITaskListManager@@@"},
                      {L"??_7CTaskGroup@@6BITaskGroup@@@"}};
-    if (!Publics(image, dll, cache, L"Taskbar.pdb", mayDownload, search, why, worthRetrying))
-        return Forget(image, cache, L"Taskbar.pdb"), false;
+    if (!Publics(image, dll, cache, pdb.c_str(), mayDownload, search, why, worthRetrying))
+        return Forget(image, cache, pdb.c_str()), false;
 
     TaskbarOffsets found;
     found.timeDateStamp = image.headers->FileHeader.TimeDateStamp;
@@ -343,7 +354,7 @@ bool Find(const std::wstring& dll, const std::wstring& cache, bool mayDownload, 
         !Slot(image, found.taskGroupVftable, Next(search.addresses, found.taskGroupVftable), found.getAppId,
               found.getAppIdSlot) ||
         !Plausible(found))
-        return Forget(image, cache, L"Taskbar.pdb"), why = L"Windows changed too much: a function is not in its table", false;
+        return Forget(image, cache, pdb.c_str()), why = L"Windows changed too much: a function is not in its table", false;
     out = found;
     return true;
 }

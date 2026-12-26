@@ -373,6 +373,7 @@ DWORD g_panelThread;
 Arrival g_arrivals[100];
 long g_arrivalCount;
 int g_opening;  // of the openings so far, warm-up included
+HANDLE g_firstReader;
 
 void RememberModules() {
     HMODULE modules[1024];
@@ -2084,8 +2085,9 @@ LRESULT CALLBACK SwallowForCom(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
 }
 
-// Another program that reads the panel for as long as there is one, as a screen reader would.
-int ReadPanel(HWND window) {
+// Another program that reads the panel for as long as there is one, as a screen reader would. Or only until it has read
+// something, but not for longer than `most` milliseconds.
+int ReadPanel(HWND window, DWORD most = 0) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     ComPtr<IUIAutomation> automation;
     ComPtr<IUIAutomationTreeWalker> walker;
@@ -2097,7 +2099,7 @@ int ReadPanel(HWND window) {
     ComPtr<IUIAutomation2> patience;
     if (SUCCEEDED(automation.As(&patience))) patience->put_ConnectionTimeout(200);
     long read = 0;
-    for (; IsWindow(window); Sleep(15)) {
+    for (const ULONGLONG since = GetTickCount64(); IsWindow(window) && !(most && (read > 20 || GetTickCount64() - since > most)); Sleep(15)) {
         ComPtr<IUIAutomationElement> whole, child, focused;
         if (FAILED(automation->ElementFromHandle(window, &whole)) || !whole) continue;
         if (FAILED(walker->GetFirstChildElement(whole.Get(), &child))) continue;
@@ -2117,6 +2119,18 @@ int ReadPanel(HWND window) {
         }
     }
     return read;
+}
+
+// This program once more, as one that reads the panel. Null if it did not start.
+HANDLE StartReader(HWND window, const wchar_t* how) {
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+    std::wstring line = L"\"" + std::wstring(self) + L"\" " + how + L" " + std::to_wstring(reinterpret_cast<INT_PTR>(window));
+    STARTUPINFOW startup = {sizeof(startup)};
+    PROCESS_INFORMATION process = {};
+    if (!CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) return nullptr;
+    CloseHandle(process.hThread);
+    return process.hProcess;
 }
 
 // The two styled taskbars by turns, read at every opening; and what was read is what is there.
@@ -2409,16 +2423,10 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     Panel panel;
     long ownBlocks = 0;
     if (!Load(path, panel)) return wprintf(L"  could not load the panel\n"), 4;
-    PROCESS_INFORMATION readerProcess = {};
+    HANDLE readerProcess = nullptr;
     ULONGLONG readingSince = 0;
     if (options.reader) {
-        wchar_t self[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
-        std::wstring line = L"\"" + std::wstring(self) + L"\" --read " + std::to_wstring(reinterpret_cast<INT_PTR>(panel.window));
-        STARTUPINFOW startup = {sizeof(startup)};
-        if (!CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &readerProcess))
-            return wprintf(L"  could not start the reader\n"), 4;
-        CloseHandle(readerProcess.hThread);
+        if (!(readerProcess = StartReader(panel.window, L"--read"))) return wprintf(L"  could not start the reader\n"), 4;
         readingSince = GetTickCount64();
         if (cycles == 1) {  // mostly to see how fast it reads a panel that is just there
             Toggle(panel.window, true);
@@ -2441,6 +2449,15 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
         if (g_opening == 5) {
             RememberModules();
             windowsBefore = OwnWindows();
+            // Sooner or later some program on the computer reads the panel, and the first time makes Windows keep some 600
+            // blocks and 24 handles in here: in the middle of a run that looks like a leak. So one does before anything is
+            // measured. What each reading costs is for the rows that are read all along.
+            if (!options.reader && panel.window && !g_firstReader) g_firstReader = StartReader(panel.window, L"--read-once");
+        }
+        if (i == 0 && g_firstReader) {
+            WaitForSingleObject(g_firstReader, 15000);
+            CloseHandle(g_firstReader);
+            g_firstReader = nullptr;
         }
         if (i >= 0 && (i % step == 0 || i == cycles / 2)) {
             const bool settle = i == 0 || i == cycles / 2;
@@ -2516,13 +2533,13 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     }
     if (options.reader) {
         DWORD names = 0;  // it says so as its exit code
-        const bool ended = Comes(readerProcess.hProcess, 60) &&  // it may be among the other windows just then
-                           GetExitCodeProcess(readerProcess.hProcess, &names);
+        const bool ended = Comes(readerProcess, 60) &&  // it may be among the other windows just then
+                           GetExitCodeProcess(readerProcess, &names);
         const double seconds = (GetTickCount64() - readingSince) / 1000.0;
         wprintf(L"  names read by the other program: %ld in %.0f s, %.1f a second\n", static_cast<long>(names), seconds, names / seconds);
         Expect(ended, L"the reader saw the panel go");  // else it has not said how much it read either
         Expect(!ended || static_cast<long>(names) > (std::min)(100, cycles), L"the reader read a good deal");
-        CloseHandle(readerProcess.hProcess);
+        CloseHandle(readerProcess);
     }
     const Snapshot after = Settled();
     Print(L"after unloading", after);
@@ -2626,6 +2643,7 @@ int wmain(int argc, wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetUnhandledExceptionFilter(ReportCrash);
     if (argc == 3 && wcscmp(argv[1], L"--read") == 0) return ReadPanel(reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(argv[2]))));
+    if (argc == 3 && wcscmp(argv[1], L"--read-once") == 0) return ReadPanel(reinterpret_cast<HWND>(static_cast<INT_PTR>(_wtoi64(argv[2]))), 8000) > 0 ? 0 : 1;
     if (argc < 3)
         return wprintf(L"usage: leaktest <dll> <data> [cycles] [rounds] [--paced] [--nav] [--no-open]\n"), 2;
     wchar_t path[MAX_PATH], data[MAX_PATH];

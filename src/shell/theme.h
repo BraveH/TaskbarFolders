@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "../common/product.h"
+#include "../common/util.h"
 
 namespace tbf {
 
@@ -45,8 +46,21 @@ Theme ContrastTheme(DWORD window, DWORD text, DWORD highlight, DWORD onHighlight
 // Beside a dock with colours of its own: `system` in those, unless it is a contrast theme. `accent` may be kNoColour.
 Theme DockTheme(const Theme& system, bool light, UINT32 body, UINT32 ink, UINT32 accent);
 
+// `theme` as Windows 10 draws: nothing is round there.
+Theme SquareTheme(Theme theme);
+
+// MakeTheme for Windows 10, in its own colours. `clear`: Windows lets things show through its taskbar and lists.
+Theme OlderTheme(bool light, bool accentOnTaskbar, bool clear, const BYTE* palette);
+
 // As Windows is set now.
 Theme SystemTheme();
+
+// Whether the user has chosen Windows 10's small taskbar buttons.
+bool SmallButtons();
+
+// The font of Windows' own surfaces. (Windows 10 does not have the newer one, and DirectWrite would not say so but take
+// another in its place.)
+inline const wchar_t* SystemFont() { return Windows10() ? L"Segoe UI" : L"Segoe UI Variable Text"; }
 
 // What is drawn with. The panel's thread does all the drawing, and is the only one to set it.
 const Theme& Colours();

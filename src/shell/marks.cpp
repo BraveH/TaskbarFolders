@@ -8,6 +8,7 @@
 #include "apps.h"
 #include "dots.h"
 #include "launch.h"
+#include "layout.h"
 #include "log.h"
 #include "motion.h"
 #include "onbar.h"
@@ -19,6 +20,7 @@ constexpr wchar_t kClass[] = L"TaskbarFolders.Mark";
 constexpr UINT kCalmMs = 400, kMoveMs = 15;
 constexpr ULONGLONG kBetweenMs = 1500, kAfterFailureMs = 60000, kBetweenDotsMs = 500;
 constexpr int kFrames = 11;
+constexpr float kLineThick = 2.0f, kLineLess = 4.0f, kLineGap = 1.0f;  // of Windows 10's; the last is between two buttons
 
 // A window made on the taskbar's thread: a child from another thread would tie the two threads' input together.
 struct {
@@ -50,8 +52,16 @@ bool IsBar(HWND window) {
            (wcscmp(name, L"Shell_TrayWnd") == 0 || wcscmp(name, L"Shell_SecondaryTrayWnd") == 0);
 }
 
-// All of it is on its screen, not tucked away behind the edge.
+// What buttons are told of in: a taskbar, or Windows 10's list of them in one.
+bool HasButtons(HWND window) {
+    if (IsBar(window)) return true;
+    wchar_t name[32] = {};
+    return Windows10() && GetClassNameW(window, name, ARRAYSIZE(name)) && wcscmp(name, L"MSTaskListWClass") == 0 && IsBar(GetAncestor(window, GA_ROOT));
+}
+
+// All of the taskbar is on its screen, not tucked away behind the edge.
 bool Up(HWND bar) {
+    bar = GetAncestor(bar, GA_ROOT);
     RECT at = {}, visible = {};
     MONITORINFO monitor = {sizeof(monitor)};
     return GetWindowRect(bar, &at) && GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &monitor) &&
@@ -65,6 +75,28 @@ std::vector<HWND> Taskbars() {
         for (HWND bar = FindWindowExW(nullptr, nullptr, name, nullptr); bar; bar = FindWindowExW(nullptr, bar, name, nullptr))
             if (IsBar(bar)) all.push_back(bar);
     return all;
+}
+
+// Where a bar goes that belongs to the button at `button`, in the window that has it.
+struct Place {
+    SIZE size;
+    POINT at;
+};
+Place PlaceOf(HWND window, const RECT& button, const Mark& mark, float scale) {
+    if (!Windows10()) {
+        const SIZE size = {std::lround(mark.wide * scale), std::lround(mark.tall * scale)};
+        return {size, {std::lround((button.left + button.right - size.cx) / 2.0f), (button.top + button.bottom) / 2 + std::lround((mark.down - mark.tall / 2) * scale)}};
+    }
+    // There it is a line along the button's edge, all but a little at its ends. (The button's place has the gap after it in it.)
+    RECT at = {};
+    MONITORINFO monitor = {sizeof(monitor)};
+    const HWND bar = GetAncestor(window, GA_ROOT);
+    GetWindowRect(bar, &at);
+    GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), &monitor);
+    const Side side = SideOf(at, monitor.rcMonitor);
+    const LONG thick = std::lround(kLineThick * scale), less = std::lround(kLineLess * scale), both = 2 * less + std::lround(kLineGap * scale);
+    if (Upright(side)) return {{thick, button.bottom - button.top - both}, {side == Side::Left ? button.left : button.right - thick, button.top + less}};
+    return {{button.right - button.left - both, thick}, {button.left + less, side == Side::Top ? button.top : button.bottom - thick}};
 }
 
 unsigned long long Written(const std::wstring& path) {
@@ -150,10 +182,10 @@ LRESULT Marks::Take(const COPYDATASTRUCT& data) {
         return FALSE;
     std::vector<Spot> now(spots->spots, spots->spots + spots->count);
     for (Spot& spot : now) spot.appId[ARRAYSIZE(spot.appId) - 1] = L'\0';
-    now.erase(std::remove_if(now.begin(), now.end(), [](const Spot& spot) { return !IsBar(spot.bar); }), now.end());
+    now.erase(std::remove_if(now.begin(), now.end(), [](const Spot& spot) { return !HasButtons(spot.bar); }), now.end());
     // A bar that is tucked away says nothing of its buttons: they are where they were.
     for (const Spot& spot : spots_)
-        if (IsBar(spot.bar) && !Up(spot.bar) &&
+        if (HasButtons(spot.bar) && !Up(spot.bar) &&
             std::none_of(now.begin(), now.end(), [&spot](const Spot& other) { return other.bar == spot.bar; }) && now.size() < kMostSpots)
             now.push_back(spot);
     spots_ = std::move(now);
@@ -270,6 +302,8 @@ void Marks::Arrange() {
         const auto folder = std::find_if(folders_.begin(), folders_.end(), [&](const std::wstring& id) { return dots::Belongs(spot.appId, id); });
         if (folder == folders_.end() || !IsWindow(spot.bar) || OnIcons(spot.bar)) continue;
         const float scale = GetDpiForWindow(spot.bar) / 96.0f;
+        const auto [size, to] = PlaceOf(spot.bar, spot.at, mark_, scale);
+        if (size.cx <= 0 || size.cy <= 0) continue;
         const auto had = std::find_if(bars_.begin(), bars_.end(), [&](const Bar& bar) {
             return bar.window && bar.tray == spot.bar && bar.folder == *folder && IsWindow(bar.window);
         });
@@ -286,9 +320,6 @@ void Marks::Arrange() {
                 continue;
             }
         }
-        const SIZE size = {std::lround(mark_.wide * scale), std::lround(mark_.tall * scale)};
-        const POINT to = {std::lround((spot.at.left + spot.at.right - size.cx) / 2.0f),
-                          (spot.at.top + spot.at.bottom) / 2 + std::lround((mark_.down - mark_.tall / 2) * scale)};
         if (bar.size.cx != size.cx || bar.size.cy != size.cy || !(bar.mark == mark_)) {
             bar.size = size;
             bar.mark = mark_;
@@ -331,7 +362,7 @@ void Marks::Move() {
     }
 }
 
-// The bar's picture: one colour, round at the ends.
+// The bar's picture: one colour, round at the ends but on Windows 10.
 bool Marks::Paint(Bar& bar, float scale) {
     const HDC screen = GetDC(nullptr);
     const HDC memory = CreateCompatibleDC(screen);
@@ -341,7 +372,7 @@ bool Marks::Paint(Bar& bar, float scale) {
     const HBITMAP bitmap = memory ? CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
     bool done = false;
     if (bitmap && bits) {
-        const float radius = (std::min)({bar.mark.round * scale, bar.size.cx / 2.0f, bar.size.cy / 2.0f});
+        const float radius = Windows10() ? 0.0f : (std::min)({bar.mark.round * scale, bar.size.cx / 2.0f, bar.size.cy / 2.0f});
         for (LONG y = 0; y < bar.size.cy; ++y)
             for (LONG x = 0; x < bar.size.cx; ++x) {
                 int in = 0;  // of sixteen points of the pixel

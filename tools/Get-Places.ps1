@@ -1,6 +1,8 @@
 # Brings src\loader\places.txt up to date: where the things the program needs are, in the Taskbar.dll and the
-# windows.internal.shell.broker.dll of every Windows 11 there has been. TbfLoader has it inside, so that a computer with one
-# of these needs nothing from Microsoft's symbol server, which not every network lets through.
+# windows.internal.shell.broker.dll of every Windows 11 there has been, and in the explorer.exe of every Windows 10 the program
+# runs on, whose taskbar is in that, with the broker DLL of those whose right-click list is made as on Windows 11. TbfLoader has
+# it inside, so that a computer with one of these needs nothing from Microsoft's symbol server, which not every network lets
+# through.
 #
 #   .\Get-Places.ps1               what is new since the last time; run it before a release
 #   .\Get-Places.ps1 -All          every one again, to compare
@@ -20,15 +22,20 @@ $table = Join-Path $PSScriptRoot '..\src\loader\places.txt'
 $known = @{}
 if (Test-Path $table) { foreach ($line in Get-Content $table) { if ($line -match '^(TBF\w+) (\w+) (\w+) ') { $known["$($Matches[1]) $($Matches[2]) $($Matches[3])"] = $line } } }
 
-$files = foreach ($dll in @{ Name = 'taskbar.dll'; Make = '--make-offsets'; Kinds = 'TBF1', 'TBFL2'; Files = 'offsets.txt', 'look.txt' },
-                          @{ Name = 'windows.internal.shell.broker.dll'; Make = '--make-jump'; Kinds = , 'TBFJ1'; Files = , 'jump.txt' }) {
+# As the list calls them: 11-24H2 and so on, and Windows 10's without a number in front.
+$ten = '1607', '1703', '1709', '1803', '1809', '1903', '1909', '2004', '20H2', '21H1', '21H2', '22H2'
+$files = foreach ($dll in @{ Name = 'taskbar.dll'; Of = , '11-*'; Make = '--make-offsets'; Kinds = 'TBF1', 'TBFL2'; Files = 'offsets.txt', 'look.txt' },
+                          @{ Name = 'explorer.exe'; Of = $ten; Make = '--make-offsets'; Kinds = , 'TBF1'; Files = , 'offsets.txt' },
+                          @{ Name = 'windows.internal.shell.broker.dll'; Of = @('11-*') + $ten[4..11]; Make = '--make-jump'; Kinds = , 'TBFJ1'; Files = , 'jump.txt' }) {
     $packed = (Invoke-WebRequest "https://winbindex.m417z.com/data/by_filename_compressed/$($dll.Name).json.gz" -UseBasicParsing).Content
     $reader = [IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([byte[]]$packed), [IO.Compression.CompressionMode]::Decompress))
     $index = $reader.ReadToEnd() | ConvertFrom-Json -AsHashtable
     foreach ($entry in $index.GetEnumerator()) {
         $info = $entry.Value.fileInfo
-        # 34404: x64. Windows 11's versions are called 11-24H2 and so on there; without the two numbers the server has no name for it.
-        if (-not ($entry.Value.windowsVersions.Keys | Where-Object { $_ -like '11-*' })) { continue }
+        # 34404: x64. Windows 10 is there for x86 too (332), which the program is not for. Without the two numbers the server has no
+        # name for a file.
+        if (-not ($entry.Value.windowsVersions.Keys | Where-Object { $version = $_; $dll.Of | Where-Object { $version -like $_ } })) { continue }
+        if ($info.machineType -eq 332) { continue }
         if ($info.machineType -ne 34404 -or -not $info.timestamp -or -not $info.virtualSize) { Write-Host "  $($dll.Name) $($entry.Key.Substring(0, 12)): the list does not say enough about it to fetch it"; continue }
         $stamp = '{0:X}' -f [uint32]$info.timestamp; $size = '{0:X}' -f [uint32]$info.virtualSize
         if (-not $All -and $known.ContainsKey("$($dll.Kinds[0]) $stamp $size")) { continue }
@@ -91,7 +98,8 @@ foreach ($one in $done) {
         $versions[$line] = $one.Version
     }
 }
-$text = @('# Where the things the program needs are, in the Taskbar.dll and the windows.internal.shell.broker.dll of each Windows 11.',
+$text = @('# Where the things the program needs are: in the Taskbar.dll of each Windows 11, in the explorer.exe of each Windows 10, and in',
+          '# the windows.internal.shell.broker.dll of both.',
           '# Made by tools\Get-Places.ps1; inside TbfLoader.exe. The lines are those of offsets.txt (TBF1), look.txt (TBFL2) and jump.txt (TBFJ1).')
 foreach ($group in $known.Values | Group-Object { $versions[$_] } | Sort-Object { [version]$_.Name }) { $text += "# $($group.Name)"; $text += $group.Group | Sort-Object }
 [IO.File]::WriteAllText($table, ($text -join "`r`n") + "`r`n")

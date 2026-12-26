@@ -3,6 +3,7 @@
 #pragma once
 #include <windows.h>
 
+#include <shellscalingapi.h>
 #include <shlobj.h>
 
 #include <string>
@@ -37,6 +38,27 @@ public:
 private:
     SRWLOCK& lock_;
 };
+
+// The build of this Windows, whatever it tells programs it takes for older ones. 0 if it will not say.
+inline DWORD WindowsBuild() {
+    static const DWORD build = [] {
+        using Version = LONG(WINAPI*)(OSVERSIONINFOW*);
+        const auto version = reinterpret_cast<Version>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+        OSVERSIONINFOW windows = {sizeof(windows)};
+        return version && version(&windows) == 0 ? windows.dwBuildNumber : 0;
+    }();
+    return build;
+}
+
+// Windows 10. Its taskbar is in explorer.exe itself, with the same classes that every Windows 11 has in Taskbar.dll.
+inline bool Windows10() { return WindowsBuild() && WindowsBuild() < 22000; }
+
+// Tells Windows that this process knows of each screen's scale and wants its real pixels.
+inline void CountInPixels() {
+    using Set = decltype(&SetProcessDpiAwarenessContext);  // by name: Windows 10 1607 does not have it
+    const auto set = reinterpret_cast<Set>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if (!set || !set(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+}
 
 // %LOCALAPPDATA%\TaskbarFolders, without a trailing backslash. Empty if Windows will not say.
 inline std::wstring DefaultDataDirectory() {

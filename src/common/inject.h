@@ -87,8 +87,11 @@ inline bool Works(DWORD process) {
 // On an ARM computer x64 programs run, but explorer is not one of them: the DLL can never go in, and
 // a message hook set on its thread would keep the taskbar waiting for ours to answer.
 inline bool RightProcessor() {
+    // Asked for by name: Windows 10 1607 does not have it, from before there was Windows for ARM.
+    using Ask = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
+    const auto ask = reinterpret_cast<Ask>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2"));
     USHORT process = 0, computer = 0;
-    return !IsWow64Process2(GetCurrentProcess(), &process, &computer) || computer == IMAGE_FILE_MACHINE_AMD64;
+    return !ask || !ask(GetCurrentProcess(), &process, &computer) || computer == IMAGE_FILE_MACHINE_AMD64;
 }
 
 // The window of a file copy or move under way in that Explorer. It keeps the window after the first one, unseen, and uses it
@@ -129,9 +132,9 @@ inline Has HasModule(DWORD process, const wchar_t* name) {
 inline bool Mapped(DWORD process) { return HasModule(process, spare::Ours) == Has::Yes; }
 
 // Whether another program draws the taskbar in that Explorer, as StartAllBack does: Windows' own is not in it then, and
-// where things are in Taskbar.dll does not matter.
+// where things are in Taskbar.dll does not matter. Not to be seen on Windows 10, which has no such DLL.
 inline bool OthersTaskbar(const Taskbar& taskbar) {
-    return ButtonsOf(taskbar.window) && HasModule(taskbar.process, L"Taskbar.dll") == Has::No;
+    return !Windows10() && ButtonsOf(taskbar.window) && HasModule(taskbar.process, L"Taskbar.dll") == Has::No;
 }
 
 // Loads the DLL through a message hook on the taskbar's thread, then removes the hook; the DLL
@@ -147,7 +150,7 @@ inline Result Load(const std::wstring& dll, DWORD& error) {
     if (!FindTaskbar(taskbar)) return Result::NoTaskbar;
     if (IsLoaded(taskbar.process)) return Result::AlreadyLoaded;
     // Explorer has only just started: it is not yet to be seen whose taskbar it is.
-    if (!ButtonsOf(taskbar.window) && HasModule(taskbar.process, L"Taskbar.dll") != Has::Yes) return Result::NoTaskbar;
+    if (!ButtonsOf(taskbar.window) && (Windows10() || HasModule(taskbar.process, L"Taskbar.dll") != Has::Yes)) return Result::NoTaskbar;
     // A crash of explorer would abort a copy or move under way, so do not load while one is open.
     if (Copying(taskbar.process)) return Result::Busy;
 

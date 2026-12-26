@@ -67,13 +67,7 @@ bool SameFile(const std::wstring& one, const std::wstring& other) {
 // command does nothing unless asked for the menu first, every flag with which it pins leaves the same, given a second
 // shortcut it forgets what it was asked, and the list makes no new pin with any of its numbers from 0 to 45.)
 bool ListMakesNew() {
-    static const bool makes = [] {
-        using Version = LONG(WINAPI*)(OSVERSIONINFOW*);
-        const auto version = reinterpret_cast<Version>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-        OSVERSIONINFOW windows = {sizeof(windows)};
-        return !version || version(&windows) != 0 || windows.dwBuildNumber < 26100;
-    }();
-    return makes;
+    return WindowsBuild() < 26100;
 }
 
 // S_FALSE if Windows does not offer it, as where a rule of the computer is against it.

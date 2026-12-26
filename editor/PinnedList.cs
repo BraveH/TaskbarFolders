@@ -1,6 +1,5 @@
 // Explorer's own list of what is pinned to the taskbar, the one its "Pin to taskbar" writes to. It is
-// not published: the order of its methods is that of Windows 11 (builds 22631 and 26100), as in
-// src\common\pinned.h. Only reading and unpinning are done here: a pin made by any program but
+// not published: where the order of its methods is from, and since when, is in src\common\pinned.h. Only reading and unpinning are done here: a pin made by any program but
 // Explorer waits for the user to answer a prompt (TaskbarSync asks Explorer). Call from a
 // single-threaded apartment.
 using System;
@@ -38,17 +37,28 @@ public static class PinnedList
     public static bool Unpin(string appId) => With(list =>
     {
         var item = Find(list, (found, _) => found.Equals(appId, StringComparison.OrdinalIgnoreCase));
-        try { return item != IntPtr.Zero && list.Modify(item, IntPtr.Zero, AsExplorer) == 0; }
+        try { return item != IntPtr.Zero && list.Modify(item, IntPtr.Zero) == 0; }
         finally { Marshal.FreeCoTaskMem(item); }
     });
 
-    static bool With(Func<IPinnedList3, bool> act)
+    // The list by whichever of its two interfaces this Windows has.
+    sealed record List(IPinnedList3? Newer, IFlexibleTaskbarPinnedList? Older)
+    {
+        public int EnumObjects(out IEnumFullIDList items) => Newer != null ? Newer.EnumObjects(out items) : Older!.EnumObjects(out items);
+
+        public int GetAppIDForPinnedItem(IntPtr item, out string? appId) =>
+            Newer != null ? Newer.GetAppIDForPinnedItem(item, out appId) : Older!.GetAppIDForPinnedItem(item, out appId);
+
+        public int Modify(IntPtr from, IntPtr to) => Newer != null ? Newer.Modify(from, to, AsExplorer) : Older!.Modify(from, to);
+    }
+
+    static bool With(Func<List, bool> act)
     {
         object? made = null;
         try
         {
             made = Activator.CreateInstance(Type.GetTypeFromCLSID(ClassId, true)!);
-            return act((IPinnedList3)made!);
+            return act(made is IPinnedList3 newer ? new List(newer, null) : new List(null, (IFlexibleTaskbarPinnedList)made!));
         }
         catch (Exception error) when (error is COMException or InvalidCastException) { return false; }
         finally
@@ -58,7 +68,7 @@ public static class PinnedList
     }
 
     // The first pin the caller wants, to be freed by it; zero if none is.
-    static IntPtr Find(IPinnedList3 list, Func<string, IntPtr, bool> wanted)
+    static IntPtr Find(List list, Func<string, IntPtr, bool> wanted)
     {
         Marshal.ThrowExceptionForHR(list.EnumObjects(out var items));
         try
@@ -98,6 +108,21 @@ public static class PinnedList
         void PinShellLink();
         void GetPinnedItemForAppID();
         [PreserveSig] int Modify(IntPtr from, IntPtr to, int caller);
+    }
+
+    // Before Windows 10 1809.
+    [ComImport, Guid("60274fa2-611f-4b8a-a293-f27bf103d148"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFlexibleTaskbarPinnedList
+    {
+        [PreserveSig] int EnumObjects(out IEnumFullIDList items);
+        void GetPinnableInfo();
+        void IsPinnable();
+        void Resolve();
+        [PreserveSig] int Modify(IntPtr from, IntPtr to);
+        void GetChangeCount();
+        void IsPinned();
+        void GetPinnedItem();
+        [PreserveSig] int GetAppIDForPinnedItem(IntPtr item, [MarshalAs(UnmanagedType.LPWStr)] out string? appId);
     }
 
     [ComImport, Guid("d0191542-7954-4908-bc06-b2360bbe45ba"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -6,7 +6,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="Taskbar Folders" Manufacturer="Amro Thabet" Version="$(var.Version)"
            UpgradeCode="F5EE001B-C44E-44F9-B0ED-A5AFDD95370D" Scope="perUser" InstallerVersion="500" Language="1033">
-    <SummaryInformation Description="Folders on the Windows 11 taskbar" />
+    <SummaryInformation Description="Folders on the Windows taskbar" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <!-- The new one goes in first and the old one is taken away after, so that an upgrade that fails
          leaves the old one installed. (Removing it first would need it put back, and without
@@ -33,13 +33,13 @@
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <Property Id="REBOOT" Value="ReallySuppress" />
 
-    <!-- Windows 11 only. Windows Installer's own version properties stop at Windows 8.1 (they say build
-         9600 on Windows 11), so the build is read from the registry. -->
+    <!-- From Windows 10 1607 on, the first that .NET 10 runs on. Windows Installer's own version properties stop at
+         Windows 8.1 (they say build 9600 on Windows 11), so the build is read from the registry. -->
     <Property Id="REALBUILD" Secure="yes">
       <RegistrySearch Id="CurrentBuild" Root="HKLM" Type="raw" Name="CurrentBuildNumber"
                       Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" />
     </Property>
-    <Launch Condition="Installed OR REALBUILD &gt;= 22000" Message="Taskbar Folders needs Windows 11." />
+    <Launch Condition="Installed OR REALBUILD &gt;= 14393" Message="Taskbar Folders needs Windows 11, or Windows 10 version 1607 or later." />
 
     <!-- An ARM computer would run this package, being able to run x64 programs, but its Explorer cannot
          take the DLL. (Windows Installer says x64 there too, hence the registry.) -->

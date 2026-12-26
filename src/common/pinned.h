@@ -1,5 +1,7 @@
-// Explorer's own list of what is pinned to the taskbar. It is not published: the places in its table
-// are those of Windows 11 (builds 22631 and 26100). The editor has the same in PinnedList.cs.
+// Explorer's own list of what is pinned to the taskbar. It is not published: the places in its table are those that Microsoft's
+// symbols for shell32.dll give, the same from Windows 10 1809 to Windows 11 (used on builds 19045, 22631, 26100 and 26300).
+// Before, it had another interface, with an identifier of its own (as in the symbols of 1607 to 1803). The editor has the same
+// in PinnedList.cs.
 #pragma once
 #include <windows.h>
 
@@ -13,8 +15,12 @@ namespace tbf::pinned {
 class List {
 public:
     HRESULT Open() {
-        return CoCreateInstance(kClass, nullptr, CLSCTX_INPROC_SERVER, kInterface,
-                                reinterpret_cast<void**>(list_.ReleaseAndGetAddressOf()));
+        const auto as = [this](REFIID interfaceId) {
+            return CoCreateInstance(kClass, nullptr, CLSCTX_INPROC_SERVER, interfaceId, reinterpret_cast<void**>(list_.ReleaseAndGetAddressOf()));
+        };
+        const HRESULT hr = as(kInterface);
+        older_ = hr == E_NOINTERFACE;
+        return older_ ? as(kOlderInterface) : hr;
     }
 
     // Windows keeps a block of memory per pin every time the list is gone through (measured on 22631):
@@ -44,7 +50,8 @@ public:
     // Both: `to` takes the place of `from`. Only `to`: it is pinned at the end. Only `from`: unpinned.
     // Windows asks the user first unless the caller is Explorer itself.
     HRESULT Modify(PCIDLIST_ABSOLUTE from, PCIDLIST_ABSOLUTE to) const {
-        return list_ ? Call(list_.Get(), kModify, from, to, kAsExplorer) : E_POINTER;
+        if (!list_) return E_POINTER;
+        return older_ ? Call(list_.Get(), kOlderModify, from, to) : Call(list_.Get(), kModify, from, to, kAsExplorer);
     }
 
     // "Pin to taskbar" as Explorer has it in the menu of a file, by itself: nothing that other programs have added to that
@@ -56,7 +63,8 @@ public:
 private:
     static constexpr CLSID kClass = {0x90aa3a4e, 0x1cba, 0x4233, {0xb8, 0xbb, 0x53, 0x57, 0x73, 0xd4, 0x84, 0x49}};
     static constexpr IID kInterface = {0x0dd79ae2, 0xd156, 0x45d4, {0x9e, 0xeb, 0x3b, 0x54, 0x97, 0x69, 0xe9, 0x40}};
-    static constexpr int kEnumObjects = 3, kNext = 3, kIdentityOfItem = 11, kModify = 16;
+    static constexpr IID kOlderInterface = {0x60274fa2, 0x611f, 0x4b8a, {0xa2, 0x93, 0xf2, 0x7b, 0xf1, 0x03, 0xd1, 0x48}};
+    static constexpr int kEnumObjects = 3, kNext = 3, kIdentityOfItem = 11, kModify = 16, kOlderModify = 7;
     static constexpr int kAsExplorer = 4;  // who is asking
     static constexpr int kMostPins = 1000;
 
@@ -67,6 +75,7 @@ private:
     }
 
     Microsoft::WRL::ComPtr<IUnknown> list_;
+    bool older_ = false;
 };
 
 }  // namespace tbf::pinned

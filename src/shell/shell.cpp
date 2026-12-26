@@ -57,7 +57,7 @@ HRESULT LaunchHook(void* self, void* group, const POINT* point, int options) {
             POINT at = {};
             if (point) at = *point;
             else GetCursorPos(&at);
-            request.anchorX = at.x + 1;  // Launch reports the button's left edge minus one
+            request.anchorX = at.x + (tbf::Windows10() ? 0 : 1);  // Windows 11 reports the button's left edge minus one
             request.anchorY = at.y;
             StringCchCopyW(request.appId, ARRAYSIZE(request.appId), appId);
             if (tbf::look::Styled()) {  // this is the thread to do it on
@@ -91,7 +91,7 @@ bool SwapSlot(void** slot, void* expected, void* replacement) {
     return swapped;
 }
 
-// Offsets for the Taskbar.dll loaded here: the built-in ones, or those TbfLoader has worked out since.
+// Offsets for the taskbar loaded here: the built-in ones, or those TbfLoader has worked out since.
 bool FindOffsets() {
     const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(g_taskbar);
     const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(g_taskbar + dos->e_lfanew);
@@ -108,17 +108,17 @@ bool XfgEnforced() {
 // Fails closed: anything unexpected and the taskbar stays as Windows made it.
 bool InstallHook() {
     if (!FindOffsets())
-        return tbf::Log(L"shell: refused, there are no offsets for this Taskbar.dll (Windows updated?)"), false;
-    if (XfgEnforced()) return tbf::Log(L"shell: refused, extended flow guard is enforced"), false;
+        return tbf::Log(L"shell: no hook, there are no offsets for this taskbar (Windows updated?)"), false;
+    if (XfgEnforced()) return tbf::Log(L"shell: no hook, extended flow guard is enforced"), false;
 
     const auto appIdSlot =
         reinterpret_cast<void**>(g_taskbar + g_offsets.taskGroupVftable) + g_offsets.getAppIdSlot;
     if (*LaunchSlot() != g_taskbar + g_offsets.launch || *appIdSlot != g_taskbar + g_offsets.getAppId)
-        return tbf::Log(L"shell: refused, a table entry is not what was expected (another tool hooked it?)"), false;
+        return tbf::Log(L"shell: no hook, a table entry is not what was expected (another tool hooked it?)"), false;
 
     g_origLaunch = reinterpret_cast<LaunchFn>(*LaunchSlot());
     if (!SwapSlot(LaunchSlot(), reinterpret_cast<void*>(g_origLaunch), reinterpret_cast<void*>(&LaunchHook)))
-        return tbf::Log(L"shell: refused, could not write the table"), false;
+        return tbf::Log(L"shell: no hook, could not write the table"), false;
     return true;
 }
 
@@ -191,8 +191,8 @@ void Start() {
         return refuse(L"doing nothing: explorer ended soon after the last loads (TbfLoader --repair resets)");
 
     const HWND buttons = tbf::ButtonsOf(OwnTaskbar());
-    g_taskbar = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Taskbar.dll"));
-    if (!g_taskbar && !buttons) return refuse(L"refused, the taskbar is only just being made");  // the loader waits for it
+    g_taskbar = reinterpret_cast<BYTE*>(GetModuleHandleW(tbf::Windows10() ? nullptr : L"Taskbar.dll"));
+    if (!buttons && (!g_taskbar || tbf::Windows10())) return refuse(L"refused, the taskbar is only just being made");  // the loader waits for it
 
     StringCchPrintfW(name, ARRAYSIZE(name), L"%s%lu", tbf::kUnloadEvent, GetCurrentProcessId());
     g_unload = CreateEventW(nullptr, TRUE, FALSE, name);
@@ -222,7 +222,14 @@ void Start() {
         g_unload = nullptr;
         refuse(why);
     };
-    if (g_taskbar && !InstallHook()) return back(L"the hook was not installed");
+    // A pin that is not hooked starts TbfOpen.exe. On Windows 10 that is as good, but for a moment: the taskbar there is not
+    // looked at. On Windows 11 it would leave the folders without what comes with the taskbar's own elements.
+    const bool hooked = g_taskbar && InstallHook();
+    if (!hooked) {
+        const bool own = g_taskbar && !tbf::Windows10();
+        g_taskbar = nullptr;
+        if (own) return back(L"refused, there is no hook");
+    }
     // From here the DLL must stay mapped until the watcher has restored the slot.
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&g_started),
                             &g_selfRef)) {
@@ -237,13 +244,14 @@ void Start() {
         return;
     }
     CloseHandle(watcher);
-    if (!g_taskbar) {
-        tbf::Log(L"shell: loaded; another program draws the taskbar, so folders open by way of TbfOpen.exe");
+    if (!hooked) {
+        tbf::Log(L"shell: loaded; %s, so folders open by way of TbfOpen.exe",
+                 tbf::Windows10() ? L"this taskbar is not known" : L"another program draws the taskbar");
         return;
     }
     tbf::Log(L"shell: loaded, watching for folder pins");
     const auto taskbar = reinterpret_cast<const IMAGE_NT_HEADERS64*>(g_taskbar + reinterpret_cast<const IMAGE_DOS_HEADER*>(g_taskbar)->e_lfanew);
-    tbf::Detail(L"shell: from %s, for Taskbar.dll %08lX %lX", options.moduleDirectory.c_str(), taskbar->FileHeader.TimeDateStamp,
+    tbf::Detail(L"shell: from %s, for the taskbar %08lX %lX", options.moduleDirectory.c_str(), taskbar->FileHeader.TimeDateStamp,
                 taskbar->OptionalHeader.SizeOfImage);
 }
 

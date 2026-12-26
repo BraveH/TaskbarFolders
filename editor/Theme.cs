@@ -93,7 +93,8 @@ public static class Theme
             return;
         }
         int dark = Light ? 0 : 1, color = caption.R | caption.G << 8 | caption.B << 16;
-        DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));   // DWMWA_USE_IMMERSIVE_DARK_MODE
+        // DWMWA_USE_IMMERSIVE_DARK_MODE, which had another number up to Windows 10 1909.
+        DwmSetWindowAttribute(handle, Environment.OSVersion.Version.Build < 18985 ? 19 : 20, ref dark, sizeof(int));
         DwmSetWindowAttribute(handle, 35, ref color, sizeof(int));  // DWMWA_CAPTION_COLOR, Windows 11
     }
 

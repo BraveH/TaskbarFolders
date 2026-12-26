@@ -74,6 +74,16 @@ void Colours() {
     Check(tbf::MakeTheme(true, true, palette) == light, "but the taskbar takes it in dark mode only");
     std::memset(palette, 0xF0, sizeof(palette));
     Check(tbf::MakeTheme(false, false, palette).onAccent == 0x000000, "dark text on a pale accent");
+    const BYTE older[32] = {0xA6, 0xD8, 0xFF, 0, 0x76, 0xB9, 0xED, 0, 0x42, 0x9C, 0xE3, 0, 0x00, 0x78, 0xD7, 0,
+                            0x00, 0x5A, 0x9E, 0, 0x00, 0x42, 0x75, 0, 0x00, 0x26, 0x42, 0, 0xF7, 0x63, 0x0C, 0};
+    // The colours are what Windows 10 22H2 shows, read off its screen.
+    const tbf::Theme solid = tbf::OlderTheme(false, false, false, older), lit = tbf::OlderTheme(true, false, false, older),
+                     tinted = tbf::OlderTheme(false, true, false, older);
+    Check(solid.body == 0x101010 && solid.bar == 0xFF76B9ED, "Windows 10's dark taskbar, and its line under what runs");
+    Check(lit.body == 0xE4E4E4 && lit.bar == 0xFF0078D7 && lit.light, "its light one");
+    Check(tinted.body == 0x004275 && tinted.bar == 0xFF9AC9ED, "and the one in the accent");
+    Check(solid.wash == 0 && solid.corner <= 1 && !(solid == tbf::MakeTheme(false, false, older)), "nothing is round there");
+    Check(tbf::OlderTheme(false, true, true, nullptr).body == 0x1F1F1F, "without an accent that is known, plain dark");
     const tbf::Theme contrast = tbf::ContrastTheme(0x00332211, 0x0000FFFF, 0x00FF8000, 0x00010203);
     Check(contrast.body == 0x112233 && contrast.ink == 0xFFFF00 && contrast.accent == 0x0080FF &&
               contrast.onAccent == 0x030201 && contrast.edge == contrast.ink && contrast.line == 1.0f,
@@ -323,6 +333,9 @@ void Anchors() {
           "a button on any of them is taken as it is");
     Check(on({0, 9000}, left, screen, 0, 518) && on({5, 300}, right, screen, 1872, 518), "or the bar's middle");
     Check(tbf::ButtonOn({0, 300}, left, screen, Side::Left, 44).right == 48, "as wide as an upright bar");
+    Check(tbf::ButtonAlong(false, false, true) == 44 && tbf::ButtonAlong(true, false, false) == 48, "Windows 11's button has one size");
+    Check(tbf::ButtonAlong(false, true, false) == 48 && tbf::ButtonAlong(true, true, false) == 46, "Windows 10's");
+    Check(tbf::ButtonAlong(false, true, true) == 36 && tbf::ButtonAlong(true, true, true) == 30, "and its small one");
 }
 
 // What the Dock of RustyFiles says of itself: its windows' shapes, its settings and its look.

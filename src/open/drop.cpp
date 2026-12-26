@@ -34,6 +34,7 @@ namespace {
 constexpr UINT kTickMs = 30;
 constexpr UINT kWork = WM_APP + 2;        // to itself: what was dropped is to be made into items, or has been copied
 constexpr ULONGLONG kRestMs = 450;        // on a pin
+constexpr ULONGLONG kUncoveredMs = 500;   // for the taskbar to take back a button it has made, once that is covered
 constexpr ULONGLONG kLetGoMs = 200;       // then nobody drops it here any more
 constexpr ULONGLONG kLongestDropMs = 3000;  // unless it was over the panel: the drop comes from the other program
 constexpr size_t kMostThings = 200, kLongestTarget = 2048;
@@ -292,17 +293,23 @@ public:
             if (const HANDLE thread = CreateThread(nullptr, 0, run, this, 0, nullptr)) CloseHandle(thread);
     }
     void Look() { SetEvent(wanted_); }
-    // The folder's at a point of this bar: its identity, and its corner on the screen.
-    bool At(HWND bar, POINT point, std::wstring& appId, POINT& corner) {
+    // The folder's at a point of this bar: its identity, and its place on the screen. Windows 10 makes a button for what it
+    // could pin where it is held, as if it were pinned there already, which looks no different from an app that is: then the
+    // folder's is the one after it, `perhaps`.
+    bool At(HWND bar, POINT point, std::wstring& appId, RECT& button, bool& perhaps) {
         RECT all = {};
         if (!GetWindowRect(bar, &all)) return false;
         point.x -= all.left;
         point.y -= all.top;
         Lock lock(lock_);
         const Spot* const meant = drag::MeantAt(spots_, bar, all.right - all.left, point, atTheEdge_);
-        if (!meant || !meant->appId[0]) return false;
-        appId = meant->appId;
-        corner = {all.left + meant->at.left, all.top + meant->at.top};
+        const Spot* folder = meant;
+        if (meant && wcscmp(meant->appId, spots::kIdle) == 0 && ++folder == spots_.data() + spots_.size()) folder = nullptr;
+        if (!folder || folder->bar != bar || !IsFolderAppId(folder->appId)) return false;
+        perhaps = folder != meant;
+        appId = folder->appId;
+        button = meant->at;
+        OffsetRect(&button, all.left, all.top);
         return true;
     }
 
@@ -312,7 +319,7 @@ private:
         spots::Reader reader;
         if (!reader.Start(panel_)) return Log(L"drop: the taskbar has nothing to ask");
         while (WaitForSingleObject(wanted_, INFINITE) == WAIT_OBJECT_0) {
-            std::vector<Spot> now = reader.Read(true);
+            std::vector<Spot> now = reader.ReadAll();
             {
                 Lock lock(lock_);
                 spots_.swap(now);
@@ -358,10 +365,17 @@ public:
         windowClass.hInstance = instance;
         windowClass.lpszClassName = kDropClass;
         RegisterClassExW(&windowClass);
-        window_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kDropClass, L"", WS_POPUP, 0, 0, 1, 1,
-                                  nullptr, nullptr, instance, this);
+        const auto make = [&] {
+            const HWND window = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kDropClass, L"", WS_POPUP, 0, 0, 1,
+                                                1, nullptr, nullptr, instance, this);
+            if (window) SetLayeredWindowAttributes(window, 0, 1, LWA_ALPHA);  // nothing to be seen, but there for the pointer
+            return window;
+        };
+        window_ = make();
         if (!window_) return;
-        SetLayeredWindowAttributes(window_, 0, 1, LWA_ALPHA);  // nothing to be seen, but there for the pointer
+        // Windows 10's taskbar takes files that are dropped on a pin, and puts them in the list of its right-click menu.
+        if (Windows10()) onPin_ = make();
+        if (onPin_) RegisterDragDrop(onPin_, this);
         CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picture_));
         const HRESULT hr = RegisterDragDrop(window_, this);
         if (SUCCEEDED(hr) && Ask(L"", {}) == Answer::Yes) {
@@ -376,8 +390,8 @@ public:
             Log(L"drop: cannot be dropped on (0x%08lX)", hr);
         }
         LetGoOfShell();
-        RevokeDragDrop(window_);
-        DestroyWindow(window_);
+        for (const HWND window : {onPin_, window_})
+            if (window) RevokeDragDrop(window), DestroyWindow(window);
     }
 
     IFACEMETHODIMP DragEnter(IDataObject* data, DWORD keys, POINTL at, DWORD* effect) override {
@@ -411,7 +425,7 @@ public:
         const bool taken = *effect != DROPEFFECT_NONE && (on == DropOn::Directory ? shell_ != nullptr : Where());
         if (picture_) picture_->Drop(data, &point, *effect);
         done_ = true;
-        ShowWindow(window_, SW_HIDE);  // what is pressed next is for the panel
+        Hide();  // what is pressed next is for the panel
         if (!taken) {
             *effect = DROPEFFECT_NONE;
             LetGoOfShell();
@@ -490,10 +504,8 @@ private:
         const auto x = [](ULONGLONG both) { return static_cast<LONG>(static_cast<DWORD>(both)); };
         const auto y = [](ULONGLONG both) { return static_cast<LONG>(static_cast<DWORD>(both >> 32)); };
         const RECT at = {x(from), y(from), x(static_cast<ULONGLONG>(to)), y(static_cast<ULONGLONG>(to))};
-        if (done_ || at.right <= at.left || at.bottom <= at.top) {
-            ShowWindow(window_, SW_HIDE);
-            return;
-        }
+        if (done_ || at.right <= at.left || at.bottom <= at.top) return Hide();
+        if (!IsRectEmpty(&button_)) Cover();
         SetWindowPos(window_, HWND_TOPMOST, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         int looked = 0;
         for (HWND above = window_; (above = GetWindow(above, GW_HWNDPREV)) != nullptr && looked < 1000; ++looked)
@@ -504,6 +516,17 @@ private:
     // was, under the panel. The other way round nobody has to be asked.
     void PutPanelUnder() {
         SetWindowPos(request_.panel, window_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+
+    void Cover() {
+        if (onPin_)
+            SetWindowPos(onPin_, HWND_TOPMOST, button_.left, button_.top, button_.right - button_.left, button_.bottom - button_.top,
+                         SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    void Hide() {
+        ShowWindow(window_, SW_HIDE);
+        if (onPin_) ShowWindow(onPin_, SW_HIDE);
     }
 
     void Tick() {
@@ -519,22 +542,40 @@ private:
             return;
         }
         letGo_ = 0;
-        POINT cursor = {}, corner = {};
+        POINT cursor = {};
         GetCursorPos(&cursor);
-        RECT here = {};
+        RECT here = {}, button = {};
         if (IsWindowVisible(window_) && GetWindowRect(window_, &here) && PtInRect(&here, cursor) && WindowFromPoint(cursor) == request_.panel) PutPanelUnder();
         std::wstring pin;
-        if (const HWND bar = drag::TaskbarAt(cursor)) {
+        bool perhaps = false;
+        if (const HWND bar = coveredSince_ ? bar_ : drag::TaskbarAt(cursor)) {
+            bar_ = bar;
             pins_.Look();  // they make room for what is dragged from the Start menu, and move
-            pins_.At(bar, cursor, pin, corner);
+            pins_.At(bar, cursor, pin, button, perhaps);
         }
-        if (pin != pin_) {
+        if (coveredSince_) {
+            // Covered, it is not held over the taskbar any more, which takes its button away again. An app's stays.
+            const bool there = PtInRect(&button_, cursor) != FALSE;
+            if (there && (perhaps || pin != pin_) && now - coveredSince_ < kUncoveredMs) return;
+            coveredSince_ = 0;
+            if (!there || perhaps || pin != pin_ || Ask(pin_.c_str(), {button_.left, button_.top}) != Answer::Yes) ShowWindow(onPin_, SW_HIDE);
+            return;
+        }
+        if (pin != pin_ || perhaps != perhaps_ || (perhaps && !EqualRect(&button, &button_))) {
             pin_ = pin;
+            perhaps_ = perhaps;
+            if (perhaps) button_ = button;
             restsSince_ = now;
             asked_ = false;
         }
         if (pin_.empty() || asked_ || now - restsSince_ < kRestMs) return;
-        const Answer answer = Ask(pin_.c_str(), corner);
+        button_ = button;
+        if (perhaps) {
+            asked_ = true;
+            coveredSince_ = now;
+            return Cover();
+        }
+        const Answer answer = Ask(pin_.c_str(), {button.left, button.top});
         asked_ = answer != Answer::Nobody;
         if (answer == Answer::No) PostQuitMessage(0);
     }
@@ -567,7 +608,7 @@ private:
         const DWORD allowed = *effect;
         *effect = DROPEFFECT_NONE;
         if (keys & (MK_LBUTTON | MK_RBUTTON)) dragKeys_ = keys & (MK_LBUTTON | MK_RBUTTON);
-        const LRESULT there = Tell(MAKELPARAM(at.x, at.y));
+        const LRESULT there = coveredSince_ ? 0 : Tell(MAKELPARAM(at.x, at.y));
         on_ = static_cast<DropOn>(there & 0xFF);
         Describe(on_ == DropOn::Folder && offers_);
         if (on_ != DropOn::Directory) {
@@ -638,7 +679,7 @@ private:
         DWORD explorer = 0;
         GetWindowThreadProcessId(request_.panel, &explorer);
         AllowSetForegroundWindow(explorer);
-        ShowWindow(window_, SW_HIDE);
+        Hide();
         Tell(here ? kDragDropped : kDragOver);
         done_ = true;
         if (!here) PostQuitMessage(0);
@@ -680,9 +721,13 @@ private:
     }
 
     const Request& request_;
-    HWND window_ = nullptr;
+    HWND window_ = nullptr, onPin_ = nullptr;  // on the panel, and on the button of its folder
     Pins pins_;
     std::wstring pin_;  // under the pointer
+    RECT button_ = {};  // of the folder that was asked for last, or may be
+    HWND bar_ = nullptr;
+    bool perhaps_ = false;
+    ULONGLONG coveredSince_ = 0;
     ULONGLONG restsSince_ = 0, letGo_ = 0;
     bool asked_ = false;
     ComPtr<IDropTargetHelper> picture_;

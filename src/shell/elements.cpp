@@ -19,7 +19,7 @@ IUnknown* Of(HWND tray, std::shared_ptr<void>& host) {
 #ifdef TBF_TEST
     if (const HANDLE frame = GetPropW(tray, L"TaskbarFolders.TestFrame")) return static_cast<IUnknown*>(frame);  // tests\stylebar.cpp
 #endif
-    BYTE* const taskbar = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Taskbar.dll"));
+    BYTE* const taskbar = reinterpret_cast<BYTE*>(GetModuleHandleW(L"Taskbar.dll"));  // none on Windows 10, which has no elements either
     if (!taskbar) return nullptr;
     const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(taskbar);
     Route route;

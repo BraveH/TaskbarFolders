@@ -1,7 +1,7 @@
 # Taskbar Folders
 
-Folders you can pin to the Windows 11 taskbar. Clicking one opens a panel beside it, in the style of
-a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
+Folders you can pin to the taskbar of Windows 11 and [Windows 10](#on-windows-10). Clicking one opens a panel beside it, in
+the style of a macOS Dock folder: a grid of icons with their names, folders inside folders, a back button, a
 scrollbar or pages when there is too much to fit. A folder can also show what is in a directory at the
 moment, such as Downloads; typing finds anything in the folder, however deep; and apps and files are dragged
 straight into an open folder, and out of it again.
@@ -27,10 +27,12 @@ which starts it and ends at once, so that nothing from starting programs stays b
 
 ## Requirements
 
-- Windows 11 on an Intel or AMD (x64) processor. Built and run on 23H2 (build 22631), and tried
-  on a fresh 24H2 as it first came out (build 26100.1742) and on a fresh 26H2 (build 26300). The DLLs of 25H2 have
-  been checked for what the program needs, but it has not been run on it. It cannot work on Windows on Arm, and the
-  installer says so.
+- An Intel or AMD (x64) processor. It cannot work on Windows on Arm, and the installer says so.
+- Windows 11. Built and run on 23H2 (build 22631), and tried on a fresh 24H2 as it first came out (build 26100.1742) and
+  on a fresh 26H2 (build 26300). The DLLs of 25H2 have been checked for what the program needs, but it has not been run on it.
+- Or Windows 10, version 1607 (build 14393) or later; .NET 10 does not run on older ones. Tried on 22H2 (build 19045). For
+  the versions before that the files of nearly every build have been checked for what the program needs, but it has not been
+  run on them. [More](#on-windows-10)
 - The [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64), for the
   settings window. The setup program installs it if it is missing.
 
@@ -61,8 +63,8 @@ The release also carries the plain installer, `TaskbarFolders-<version>-x64.msi`
 It is the same program without the .NET step, and says so if .NET is missing.
 
 There is nothing to switch on: folders work for as long as it is installed. It loads into the
-taskbar at once and at every sign-in. It knows nearly every build of Windows 11 there was when it was released; after a later
-update that changes the taskbar or its right-click list it downloads the matching symbol files from Microsoft so that
+taskbar at once and at every sign-in. It knows nearly every build of Windows 10 and 11 there was when it was released; after a
+later update that changes the taskbar or its right-click list it downloads the matching symbol files from Microsoft so that
 both keep working.
 
 To update, choose **Update** when the settings window says a newer version is available (see
@@ -163,7 +165,7 @@ and behaves on the right](docs/settings.png)
 | Take one off | unpin it on the taskbar, or right-click it in the list and choose **Unpin from taskbar** (it is kept, dimmed, and **Pin to taskbar** puts it back) |
 | Rename, reorder or nest folders | in the side list: right-click a folder, or drag it above, below or into another; the taskbar follows |
 
-Explorer itself makes the pins, and you are not asked: up to Windows 11 23H2 through its list of pins, and from 24H2 on
+Explorer itself makes the pins, and you are not asked: on Windows 10 and up to Windows 11 23H2 through its list of pins, and from 24H2 on
 with its own command **Pin to taskbar**, since the list makes no new ones there. Only if no pin comes of it, `TbfOpen.exe`
 takes on the folder's identity for a moment and has Windows ask you, which it can from KB5074105 of January 2026 on
 (builds 26100.7705 and 26200.7705). A folder whose name or
@@ -228,6 +230,8 @@ Any number of things can be dragged at once.
 
 While the Start menu is open the panel opens beside it, as Windows lets nothing be in front of that. Where there is no
 room beside it, on a screen of 1024 × 768, say, add the app in the settings window.
+
+On Windows 10 you can let go on the folder's button as well, once the folder is open.
 
 A small helper, `TbfOpen.exe`, is what things are dropped on, from the moment they are dragged over the taskbar until
 they are in the folder. Nothing of what you drag is read inside Explorer.
@@ -342,6 +346,28 @@ lists leave out the rows for moving a window to another screen. A Dock that hide
 open too; the folder stays. The folders need Explorer to be running, so they do
 not open in a RustyFiles set up to do without it. Tried with RustyFiles 1.3.3.
 
+## On Windows 10
+
+It is the same program, and there is nothing to set up. The folders go by Windows 10 there:
+
+- The panel, its menus and the pictures of open windows are square, in Windows 10's font and the colours of its taskbar: dark,
+  light, or your accent colour.
+- A folder with something open has the line under its button that Windows 10 draws under open programs, in the same place,
+  size and colour, on whichever edge of the screen the taskbar is. In a full taskbar it goes with the button from row to row.
+- The taskbar can be at any of the four edges, have small buttons or hide by itself.
+
+What is different:
+
+- Windows 10 puts a file that is let go on a button in the list of that button's right-click. On a folder's button that is so
+  only until the folder has opened, after half a second; from then on the file goes into the folder.
+- An app that is dragged along the taskbar has Windows 10 open a gap for it. Hold it still in front of the folder and the
+  folder opens.
+- Before version 1809 a right-click on a program in the panel gives the plain menu, as there is no list to be had there.
+
+Tried on 22H2 (build 19045.2006), at 100 % and 150 %. For the versions from 1607 to 21H2 only their files have been checked:
+if something is not right on yours, [an issue](https://github.com/BraveH/TaskbarFolders/issues) with
+[the detailed log](#the-detailed-log) helps.
+
 ## Beside StartAllBack
 
 StartAllBack puts a classic taskbar of its own in the place of Windows'. There nothing is hooked: the taskbar starts what the
@@ -386,8 +412,8 @@ hides all the taskbar's buttons and so the folders too: [pictures of all of them
 ## Taskbars on other sides
 
 The panel opens away from the taskbar, wherever that is: down from one at the top, sideways from one at
-the left or right, with its point on the folder's button. (Windows 11 23H2 only has a taskbar at the
-bottom, so the other sides have been tried with a stand-in and not with a real one.)
+the left or right, with its point on the folder's button. (Tried at all four edges on Windows 10. Windows 11 23H2 only has a
+taskbar at the bottom, so there the other sides have been tried with a stand-in.)
 
 ## Screen readers
 
@@ -486,14 +512,16 @@ newest copy that it can, says so, and keeps the damaged one. Only one settings w
 
 ## Windows updates
 
-The DLL changes one entry in one table inside Windows' `Taskbar.dll`, so it has to know where that
-is. It knows for the `Taskbar.dll` it was built on. For nearly all others there were when it was released, `TbfLoader`
-carries a table (`src\loader\places.txt`) and writes down what it says of this one (`offsets.txt` in the data
-folder): that needs no internet. For one that is not in the table it fetches the DLL's public symbols from
+The DLL changes one entry in one table inside Windows' `Taskbar.dll`, or on Windows 10 inside `explorer.exe`, which has the
+taskbar there; so it has to know where that is. It knows for the `Taskbar.dll` it was built on. For nearly all others there
+were when it was released, `TbfLoader` carries a table (`src\loader\places.txt`; for Windows 10 it has 253 of the 255 builds from
+1607 on) and writes down what it says of this one (`offsets.txt` in the data
+folder): that needs no internet. For one that is not in the table it fetches that file's public symbols from
 Microsoft (the installer allows this, and says so before installing), works the places out, deletes the
 symbols and loads; it does this at sign-in or on the next click on a folder. The DLL still checks that
 the table holds what it expects, and otherwise leaves the taskbar alone. If Microsoft has not
-published the symbols of an update yet, folders wait for them, and the settings window says that. It also says when
+published the symbols of an update yet, folders wait for them, and the settings window says that. (On Windows 10 they open
+meanwhile, but a moment later, as [beside StartAllBack](#beside-startallback).) It also says when
 Microsoft's server, `msdl.microsoft.com`, cannot be reached; the log then says what stood in the way.
 
 The right-click list is drawn by another DLL, `windows.internal.shell.broker.dll`, which updates
@@ -545,8 +573,8 @@ and their canaries (`-Only pins,canary-pins`); before a release, run them all.
 
 Set the version in `VERSION` (the settings window, the installer and the tag all come from it). Run
 `tools\Get-Places.ps1`, which adds the Windows builds that are new since the last release to `src\loader\places.txt`: it
-finds them in [Winbindex](https://winbindex.m417z.com/), downloads the two DLLs of each from Microsoft and has `TbfLoader`
-work their places out. It keeps what it has downloaded, about 6 MB for each DLL, in `symbols\places`. Then build, run the leak matrix, then `tools\New-Release.ps1`. It makes the setup program, the installer
+finds them in [Winbindex](https://winbindex.m417z.com/), downloads the two files of each from Microsoft and has `TbfLoader`
+work their places out. It keeps what it has downloaded, about 6 MB for each file, in `symbols\places`. Then build, run the leak matrix, then `tools\New-Release.ps1`. It makes the setup program, the installer
 and their checksums from `build\` and prints the commands that publish them. Do not rebuild between the matrix and the
 release: a rebuild makes different binaries. To build again and still release the ones tested, keep
 `TbfShell.dll`, `TbfLoader.exe` and `TbfOpen.exe` somewhere and pass that folder as `-From`.

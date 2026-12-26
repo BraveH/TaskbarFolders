@@ -159,6 +159,13 @@ inline Side SideOf(const RECT& bar, const RECT& screen) {
     return bar.left + bar.right < screen.left + screen.right ? Side::Left : Side::Right;
 }
 
+// How long a button of the taskbar is along it, in units: of Windows 11's, or of Windows 10's, which has small ones too.
+// (Where that taskbar gets full it takes up to four off the wide ones, which it does not tell: the tip is two beside the middle.)
+inline float ButtonAlong(bool upright, bool older, bool little) {
+    if (!older) return upright ? metrics::kButtonHeight : metrics::kButtonWidth;
+    return upright ? (little ? 30.0f : 46.0f) : (little ? 36.0f : 48.0f);
+}
+
 // Where the pin's button is, given what the taskbar says of a click (the button's top left corner).
 // Opened from the keyboard it may say nothing of use, and a point that is not on the bar would put the
 // panel out of sight: then the bar's own edge, and its middle if the point is not along it either. A bar
