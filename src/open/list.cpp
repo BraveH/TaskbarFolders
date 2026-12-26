@@ -17,6 +17,7 @@
 #include "../shell/live.h"
 #include "../shell/log.h"
 #include "files.h"
+#include "manager.h"
 #include "patience.h"
 
 using Microsoft::WRL::ComPtr;
@@ -197,8 +198,10 @@ bool There(const std::wstring& path) {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const std::wstring& about, const std::vector<File>& files) {
+void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const std::wstring& about, const std::vector<File>& files,
+               const std::wstring& manager) {
     std::wstring text = std::wstring(state) + L"\t" + std::to_wstring(total) + L"\t" + about + L"\n";
+    if (!manager.empty()) text += L"m\t" + manager + L"\t\t\t\n";
     for (const File& file : files)
         text += std::wstring(file.directory ? L"d" : L"f") + L"\t" + file.shown + L"\t" + file.path + L"\t" + file.note +
                 L"\t" + file.picture + L"\n";
@@ -210,6 +213,19 @@ void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const
     const bool ok = WriteFile(out, text.data(), bytes, &written, nullptr) && written == bytes;
     CloseHandle(out);
     if (!ok || !MoveFileExW(partial.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(partial.c_str());
+}
+
+// What the list that is there says directories are opened with: its second line, as WriteList puts it.
+std::wstring ManagerIn(const std::wstring& list) {
+    const HANDLE in = CreateFileW(list.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (in == INVALID_HANDLE_VALUE) return std::wstring();
+    std::wstring text(2048, L'\0');
+    DWORD read = 0;
+    const bool ok = ReadFile(in, text.data(), static_cast<DWORD>(text.size() * sizeof(wchar_t)), &read, nullptr) != FALSE;
+    CloseHandle(in);
+    text.resize(ok ? read / sizeof(wchar_t) : 0);
+    const size_t line = text.find(L"\nm\t"), from = line + 3, to = line == std::wstring::npos ? line : text.find(L'\t', from);
+    return to != std::wstring::npos && line == text.find(L'\n') ? text.substr(from, to - from) : std::wstring();
 }
 
 bool Tell(const Request& request, LPARAM what) {
@@ -287,13 +303,19 @@ bool Make(const Request& request) {
         kept.insert(pictures.back());
         if (There(directory + L"\\" + pictures.back())) file.picture = pictures.back();
     }
-    WriteList(list, L"ok", total, path, files);
+    // As it was last time: asking Windows takes some 25 ms, and the panel is waiting for what is in the directory.
+    std::wstring manager = ManagerIn(list);
+    WriteList(list, L"ok", total, path, files, manager);
     if (!Tell(request)) return true;
+    const std::wstring asked = manager::OfWindows(path);
+    const bool other = asked != manager;
+    manager = asked;
 
     ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return true;
-    bool fresh = !There(directory + L"\\" + live::kOwnPicture);
-    if (fresh) SavePicture(wic.Get(), path, 96, true, directory + L"\\" + live::kOwnPicture);
+    const bool bare = !There(directory + L"\\" + live::kOwnPicture);
+    bool fresh = bare || other;
+    if (bare) SavePicture(wic.Get(), path, 96, true, directory + L"\\" + live::kOwnPicture);
     // Shown as they come, a few at a time: a film's picture can take a while.
     ULONGLONG told = GetTickCount64();
     for (size_t i = 0; i < files.size(); ++i) {
@@ -304,14 +326,14 @@ bool Make(const Request& request) {
             fresh = true;
         }
         if (fresh && GetTickCount64() - told > 250) {
-            WriteList(list, L"ok", total, path, files);
+            WriteList(list, L"ok", total, path, files, manager);
             if (!Tell(request)) return true;
             told = GetTickCount64();
             fresh = false;
         }
     }
     if (fresh) {
-        WriteList(list, L"ok", total, path, files);
+        WriteList(list, L"ok", total, path, files, manager);
         Tell(request);
     }
     // Not those a search has only just made.

@@ -255,6 +255,13 @@ void Panel::EndSearch() {
 
 // ---- everything in a folder at once ----------------------------------------------------------------
 
+// What shows a directory that is opened from here: its name, which is empty for File Explorer, or nothing if that is up to
+// Windows.
+const wchar_t* Panel::Manager() const {
+    if (docked_) return L"RustyFiles";
+    return !config_ || config_->settings.fileManager.program.empty() ? nullptr : config_->settings.fileManager.name.c_str();
+}
+
 int Panel::Startable(const Item& folder) {
     return static_cast<int>(std::count_if(folder.items.begin(), folder.items.end(),
                                           [](const Item& item) { return !item.isFolder && !item.target.empty(); }));
@@ -645,7 +652,7 @@ bool Panel::ReadFiles(Page& page) {
         if (const live::Known now = live::ReadFound(options_.dataDirectory, *page.own, Trimmed(search_.text)); now != live::Known::Nothing)
             page.known = now;
     } else {
-        page.known = live::Read(options_.dataDirectory, *page.own);
+        page.known = live::Read(options_.dataDirectory, *page.own, Manager());
     }
     icons_.TryAgain();
 #ifdef TBF_TEST

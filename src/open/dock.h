@@ -58,6 +58,9 @@ struct Click {
 // To be asked at once: Windows remembers the pointer's last 64 places, and no more.
 Click Remember();
 
+// Whether it was the Dock that started this program.
+bool Started(const Click& click);
+
 // Whether a folder that is being opened was clicked on the Dock, or the Dock is the only bar on that screen. If so, the
 // request for it.
 bool Find(const std::wstring& appId, const Click& click, DockRequest& request);

@@ -34,7 +34,9 @@ bool There(const std::wstring& path);
 // Empty if there is no such place.
 std::wstring PathOf(const std::wstring& live);
 // In one step, so that the panel never sees half of it. `state`: "ok", "unreadable", or "part" of what is being found.
-void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const std::wstring& about, const std::vector<File>& files);
+// `manager`: what Windows opens the directory with, if it is not File Explorer.
+void WriteList(const std::wstring& to, const wchar_t* state, size_t total, const std::wstring& about, const std::vector<File>& files,
+               const std::wstring& manager = std::wstring());
 
 // Tells the panel that there is more to show, or only asks. False: it has moved on.
 bool Tell(const Request& request, LPARAM what = 0);

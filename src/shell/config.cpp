@@ -102,6 +102,13 @@ std::shared_ptr<const Config> ParseConfig(const char* bytes, size_t length, std:
         config->settings.keepTaskbarShown = Flag(*settings, L"keepTaskbarShown", true);
         config->settings.markFolders = Flag(*settings, L"markFolders", true);
         config->settings.language = Text(*settings, L"language").substr(0, 20);
+        if (const json::Value* manager = settings->Get(L"fileManager"); manager && manager->type == json::Type::Object) {
+            FileManager& chosen = config->settings.fileManager;
+            chosen.program = Text(*manager, L"program").substr(0, 1000);
+            chosen.name = Text(*manager, L"name").substr(0, 60);
+            chosen.open = Text(*manager, L"open").substr(0, 1000);
+            chosen.show = Text(*manager, L"show").substr(0, 1000);
+        }
     }
     size_t count = 0;
     for (const json::Value& value : folders->items) {

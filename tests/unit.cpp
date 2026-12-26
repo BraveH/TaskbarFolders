@@ -11,6 +11,7 @@
 
 #include "../src/open/destinations.h"
 #include "../src/open/dockplace.h"
+#include "../src/open/manager.h"
 #include "../src/open/patience.h"
 
 #include "../src/common/drag.h"
@@ -269,6 +270,13 @@ void Configuration() {
               !config->Find(L"TaskbarFolders.Folder..c") && !config->Find(L"Other.Folder.c"),
           "but no other identity does");
     Check(!tbf::ParseConfig("[]", 2, &error), "a list is not a configuration");
+
+    Check(config->settings.fileManager.program.empty(), "directories open as Windows has it, unless said");
+    const char* managed =
+        "{\"settings\":{\"fileManager\":{\"name\":\"Arke\",\"program\":\"C:\\\\a.exe\",\"open\":\"\\\"%1\\\"\",\"show\":7}},\"folders\":[]}";
+    const auto chosen = tbf::ParseConfig(managed, std::strlen(managed), &error);
+    Check(chosen && chosen->settings.fileManager.name == L"Arke" && chosen->settings.fileManager.program == L"C:\\a.exe" &&
+              chosen->settings.fileManager.open == L"\"%1\"" && chosen->settings.fileManager.show.empty(), "or in the file manager that is named");
 
     // The bar under a folder: for anything inside, or only for what is right in it.
     const char* nested =
@@ -906,6 +914,28 @@ void CommandLines() {
     }
 }
 
+// What a file manager is started with. `reads`: its first argument, as most programs take the line apart.
+void FileManagers() {
+    const auto reads = [](const std::wstring& line) {
+        int count = 0;
+        wchar_t** arguments = CommandLineToArgvW((L"x.exe " + line).c_str(), &count);
+        const std::wstring first = count == 2 ? arguments[1] : L"(" + std::to_wstring(count - 1) + L" arguments)";
+        LocalFree(arguments);
+        return first;
+    };
+    using tbf::manager::Arguments;
+    for (const wchar_t* path : {L"C:\\", L"D:\\two words\\100% %1", L"\\\\server\\share", L"C:\\\x0645\x062C\x0644\x062F \xD83D\xDCC1"}) {
+        Check(reads(Arguments(L"\"%1\"", path)) == path && reads(Arguments(L"", path)) == path, "a path comes as it is");
+        Check(reads(Arguments(L"\"/select,%1\"", path)) == std::wstring(L"/select,") + path, "also after a switch in the same quotes");
+        Check(reads(Arguments(L"/L=\"%1\"", path)) == std::wstring(L"/L=") + path, "or before them");
+    }
+    Check(Arguments(L"-n", L"C:\\a b") == L"-n \"C:\\a b\"", "a pattern without a place for the path gets it at the end");
+    Check(Arguments(L"%2 100% %1", L"C:\\a") == L"%2 100% C:\\a", "and nothing else in it stands for something");
+    const wchar_t* const json = L"\"{\\\"path\\\":\\\"%j\\\",\\\"n\\\":1}\"";
+    Check(reads(Arguments(json, L"C:\\a b\\c.txt")) == L"{\"path\":\"C:\\\\a b\\\\c.txt\",\"n\":1}", "a path within JSON");
+    Check(reads(Arguments(json, L"C:\\")) == L"{\"path\":\"C:\\\\\",\"n\":1}", "a drive's root there, too");
+}
+
 // Which windows are an item's: the panel's bar, its pictures and the right-click list's count.
 void Matching() {
     namespace apps = tbf::apps;
@@ -1107,6 +1137,7 @@ int main(int argc, char** argv) {
     ListsOfButtons();
     HeldOn();
     CommandLines();
+    FileManagers();
     Json();
     Configuration();
     Colours();

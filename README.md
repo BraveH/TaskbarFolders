@@ -43,8 +43,9 @@ Taskbar Folders is made to work together with these. None is needed, and with ea
 | [Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler) | a mod for Windhawk that gives the taskbar another look | the folders take on the style you chose: the panel its colours, frame and corners, and a folder with an open program is marked as the style marks running programs. [More](#on-a-styled-taskbar) |
 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) | a file manager with a taskbar of its own, the Dock | your folders are on the Dock too, and look and behave as things do there. [More](#with-rustyfiles) |
 | [StartAllBack](https://www.startallback.com/) | a classic taskbar and start menu | the folders open from its taskbar as they do from Windows' own: see [Beside StartAllBack](#beside-startallback) |
+| [Arke](https://github.com/Koimsurai/Arke), and other file managers | in place of File Explorer | directories open in it, if Windows opens them with it or you choose it. [More](#another-file-manager) |
 
-All are the work of other people, who have no part in this one. Tried with version 1.11.2 of the mod, with RustyFiles 1.3.3 and with StartAllBack 3.9.30.
+All are the work of other people, who have no part in this one. Tried with version 1.11.2 of the mod, with RustyFiles 1.3.3, with StartAllBack 3.9.30 and with Arke 0.15.0.
 
 ## Installing
 
@@ -195,7 +196,8 @@ from the folder**, and what was removed can be put back with **Undo** for a mome
 if it is open, follows.
 
 **Opening everything in a folder.** Click it with the middle button, or press Ctrl+Enter on it, or choose
-**Open everything in it…** in its right-click menu. The panel first shows what would start and asks.
+**Open everything in it…** in its right-click menu. A folder on the taskbar has that in the list a right-click on its
+button brings up as well. The panel first shows what would start and asks.
 **Don't ask again for this folder** is for that folder only; **Ask first**, on the folder's page in the
 settings window, brings the question back. Folders inside it stay closed.
 
@@ -250,7 +252,7 @@ and in the directories inside it.
 
 **How many files it shows**, on the folder's page in the settings window, is a number from 1 to 200 (23 unless you
 change it). When there are more, the last icon, **Open in File Explorer**, says how many, and opens the whole
-directory.
+directory, in [another file manager](#another-file-manager) if you use one.
 
 The directory is read each time the folder opens, and never watched. `TbfOpen.exe` reads it and has
 Windows make the files' pictures, so that a slow disk, and the code of other programs that draws those
@@ -279,7 +281,7 @@ A folder never pins anything:
 - **Shift** or **Ctrl**+right-click opens the plain menu: open, run as administrator, open the file's
   location, rename, remove, edit folder. A right-click on a folder or on the panel's background gives this menu too. **Edit
   folder…** opens the settings window at that very folder, however deep, with the item picked, and for the folder that is shown the cog does the same. The list Windows shows
-  for a right-click on a folder's own pin has **Edit folder…** too.
+  for a right-click on a folder's own button has **Open everything in it…** and **Edit folder…** too.
 
 The folder asks Windows the same questions the taskbar does: what each program is filed under, and
 which open windows belong to it. So a closed program's list has its recent files, and a launcher
@@ -289,6 +291,24 @@ is looked up by name for the Windows DLL on your computer (see *Windows updates*
 does not fit, matching goes by what windows and shortcuts say of themselves and right-click gives the
 plain menu, as it also does for items that are not programs. A click on an icon always starts the
 program, even if it is already running.
+
+## Another file manager
+
+**Settings › File manager** says what directories open in: those in your folders, the last icon of a live folder, and
+**Open file location**. As it comes, that is whatever Windows opens them with, and File Explorer for a file's location.
+
+Those of these that are on your computer are offered there, and know what to do:
+
+| | A directory | A file, in its directory |
+|---|---|---|
+| [Arke](https://github.com/Koimsurai/Arke), [Double Commander](https://doublecmd.github.io/) | in a new tab | with the file selected |
+| [RustyFiles](https://github.com/gelenmedya/rustyfiles), [Files](https://files.community/), [XYplorer](https://www.xyplorer.com/), [Explorer++](https://explorerplusplus.com/) | as it opens one | with the file selected |
+| [Total Commander](https://www.ghisler.com/), [Directory Opus](https://www.gpsoft.com.au/) | in a new tab | the directory only |
+
+**Another program…** takes any other: it is started with the path, and there are two lines for what else it wants, where
+`%1` stands for the path. If the program is gone or does not start, Windows opens the directory as before. Places that are
+no directory on a disk, such as the Recycle Bin, always open as Windows has it. Tried with Arke 0.15.0; the others go by
+their documentation or source.
 
 ## With RustyFiles
 
@@ -303,7 +323,7 @@ How a folder looks and what it does goes by where you open it:
 |---|---|---|
 | The panel | at the folder's icon on the Dock, on whichever edge and screen that is, in the Dock's colours and shape | at its button, as Windows' taskbar looks |
 | Right-click lists and the pictures of open windows | as the Dock has them | Windows' own list, and pictures as on Windows' taskbar |
-| Directories and *Open file location* | open in RustyFiles | open in File Explorer |
+| Directories and *Open file location* | open in RustyFiles | open in File Explorer, or [what you chose](#another-file-manager) |
 
 On the Dock a folder also has the mark under its icon while something in it is open, a second click closes it,
 and files dropped on its icon go into the folder. (Holding something on the icon to have the folder open is for Windows'
@@ -328,7 +348,7 @@ StartAllBack puts a classic taskbar of its own in the place of Windows'. There n
 pin points at, and that has the folder opened. So it takes a moment longer than from Windows' own taskbar, there are no
 bars under folders with something open, and a folder does not open when something is held on its button: let go of it there
 and it goes into the folder, or keep the panel open first and drag it where you want it. Everything else is the same: a second click closes the folder, a click on another
-opens that one, pins come and go with the folders, and a right-click has **Edit folder…**. With *Use enhanced classic
+opens that one, pins come and go with the folders, and a right-click has **Open everything in it…** and **Edit folder…**. With *Use enhanced classic
 taskbar* turned off in StartAllBack, it is Windows' taskbar again and everything works as ever.
 
 This goes for any program that does the same, but only StartAllBack has been tried.

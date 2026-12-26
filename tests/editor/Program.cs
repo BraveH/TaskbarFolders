@@ -600,26 +600,60 @@ static class Program
         Check(Pixels(shown).Length == after.Length, "a name that has been emptied has one too");
     }
 
-    // "Edit folder…" in the list of each pin, and of no pin that has gone.
+    // What each file manager is started with; the opener's side of it is in tests\unit.cpp.
+    static void FileManagersKnown()
+    {
+        var arke = FileManagers.For(@"D:\Tools\arke-0.15.0.exe");
+        Check(arke is { Name: "Arke", Open: "\"%1\"" } && arke.Show!.Contains("%j") && FileManagers.IsKnown(arke), "one that is known, by its file's name");
+        Check(FileManagers.For(@"C:\totalcmd\TOTALCMD64.EXE") is { Name: "Total Commander", Show: null }, "one that cannot be told to mark a file");
+        var other = FileManagers.For(@"D:\Tools\filesorter.exe");
+        Check(other is { Name: "filesorter", Open: "\"%1\"", Show: null } && !FileManagers.IsKnown(other), "one that is not gets the path");
+        var explorer = FileManagers.For(Environment.ExpandEnvironmentVariables(@"%windir%\explorer.exe"));
+        Check(explorer.Name == null && FileManagers.IsKnown(explorer), "File Explorer has a name of its own in each language");
+        var offered = FileManagers.Offered([@"C:\b\doublecmd.exe", @"C:\x\notepad.exe", @"C:\a\arke.exe", @"C:\c\ARKE.exe"]);
+        Check(string.Join(",", offered.Select(one => one.Program)) == @"C:\a\arke.exe,C:\b\doublecmd.exe", "each is offered once");
+
+        var store = new Store(Fresh());
+        var config = new Config();
+        config.Settings.FileManager = arke;
+        store.Save(config);
+        var read = store.Load().Settings.FileManager;
+        Check(read?.Name == "Arke" && read.Program == arke.Program && read.Show == arke.Show, "and is written down with all that starting it takes");
+        config.Settings.FileManager = null;
+        store.Save(config);
+        Check(!File.ReadAllText(Path.Combine(store.Directory, "config.json")).Contains("fileManager"), "nothing is written when it is up to Windows");
+        Directory.Delete(store.Directory, true);
+    }
+
+    // What is in the list of each pin, and of no pin that has gone.
     static void MenusOfThePins()
     {
         var directory = Fresh();
         var store = new Store(directory);
         var said = new List<string>();
         var refuse = false;
-        PinMenus.Give = (identity, title) => said.Add($"+{identity} {title}");
+        PinMenus.Give = (identity, entries) => said.Add($"+{identity} {string.Join('/', entries.Select(entry => entry.Title))}");
         PinMenus.Take = identity => { if (refuse) throw new System.Runtime.InteropServices.COMException("no"); said.Add("-" + identity); };
-        string Keep(params string[] identities) { said.Clear(); PinMenus.Keep(store, identities); return string.Join(", ", said); }
+        List<PinMenus.Pin> Live(params string[] identities) => identities.Select(identity => new PinMenus.Pin(identity, All: false, Asks: true)).ToList();
+        string Kept(params PinMenus.Pin[] pins) { said.Clear(); PinMenus.Keep(store, pins); return string.Join(", ", said); }
+        string Keep(params string[] identities) => Kept(Live(identities).ToArray());
         Check(Keep("a.1", "b.1") == "+a.1 Edit folder…, +b.1 Edit folder…", "each pin gets it");
         Check(Keep("a.1", "B.1") == "", "once");
         Check(Keep("a.2", "a.1", "b.1") == "+a.2 Edit folder…", "one that is being replaced keeps it until then");
         refuse = true;
-        Check(Keep("a.2", "b.1") == "" && !PinMenus.Keep(store, ["a.2", "b.1"]), "what cannot be taken away now");
+        Check(Keep("a.2", "b.1") == "" && !PinMenus.Keep(store, Live("a.2", "b.1")), "what cannot be taken away now");
         refuse = false;
         Check(Keep("a.2", "b.1") == "-a.1", "is the next time");
         Check(Keep() == "-a.2, -b.1", "none is left when the folders go");
         Check(Keep() == "" && PinMenus.Keep(store, []), "and nothing is left to do then");
         Check(Keep("a.2") == "+a.2 Edit folder…", "one that comes back gets it again");
+        var folder = new Node { Id = "x", Name = "Games", Kind = "folder", Items = new() };
+        Check(Kept(new PinMenus.Pin("a.2", folder)) == "+a.2 Open everything in it…/Edit folder…", "a folder that is no longer live can be opened as a whole");
+        folder.OpenAllUnasked = true;
+        Check(Kept(new PinMenus.Pin("a.2", folder)) == "+a.2 Open everything in it/Edit folder…", "without the dots if it does not ask");
+        Check(new PinMenus.Pin("a.2", folder).Entries()[0] is { Program: "TbfOpen.exe", Arguments: "--all \"a.2\"" }, "by the opener");
+        folder.Live = "shell:Downloads";
+        Check(Kept(new PinMenus.Pin("a.2", folder)) == "+a.2 Edit folder…", "and what is in a directory is not opened all at once");
         Directory.Delete(directory, true);
     }
 
@@ -833,6 +867,7 @@ static class Program
         PicturesThatLookTheSame();
         InitialsFollowTheName();
         MenusOfThePins();
+        FileManagersKnown();
         PinsWithAReason();
         PinsWindowsAsksAbout();
         TheLog();

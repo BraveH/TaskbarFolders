@@ -272,6 +272,11 @@ Click Remember() {
     return click;
 }
 
+bool Started(const Click& click) {
+    const std::vector<Island> islands = Islands();
+    return std::any_of(islands.begin(), islands.end(), [&](const Island& island) { return island.process == click.starter; });
+}
+
 bool Find(const std::wstring& appId, const Click& click, DockRequest& request) {
     const std::vector<Island> islands = Islands();
     if (islands.empty()) return false;

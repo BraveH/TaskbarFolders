@@ -183,7 +183,7 @@ Page Panel::PageOf(const Item& folder, const edit::Address& at) {
         page.own->most = folder.most;
         page.own->byName = folder.byName;
         page.own->columns = folder.columns;
-        page.known = live::Read(options_.dataDirectory, *page.own);  // from the last time
+        page.known = live::Read(options_.dataDirectory, *page.own, Manager());  // from the last time
         page.folder = page.own.get();
     }
     Lay(page);
@@ -538,13 +538,15 @@ void Panel::OnToggle() {
            g_faults >= kMostFaults ? L", which has stood down" : request.docked ? L", by the Dock" : L"");
     if (g_faults >= kMostFaults) return;
     const bool same = appId_ == request.appId;
-    if (waitingToOpen_ && wcscmp(waiting_.appId, request.appId) == 0) {  // pressed twice before it opened
+    const bool all = askAll_ == NumberOf(request.appId) && GetTickCount64() - askAllAt_ < 5000;  // no click on the pin, then
+    if (!all) askAll_ = 0;
+    if (waitingToOpen_ && !all && wcscmp(waiting_.appId, request.appId) == 0) {  // pressed twice before it opened
         waitingToOpen_ = false;
         KillTimer(window_, kOpenTimer);
         return;
     }
-    if (open_ && same) return Close(L"pin activated again");
-    if (GetTickCount64() < ignoreUntil_ && ignoreAppId_ == request.appId) {
+    if (open_ && same && !all) return Close(L"pin activated again");
+    if (!all && GetTickCount64() < ignoreUntil_ && ignoreAppId_ == request.appId) {
         ignoreUntil_ = 0;
         if (!Presses()) return;  // this click is the one that just closed the panel, not a new one
     }
@@ -610,11 +612,18 @@ void Panel::Open(const Opening& request) {
     }
 #endif
     if (!composition_ && !Remake()) return Abandon();  // an earlier try did not work out: once more
-    if (Show(request)) return;
+    const auto show = [&] {
+        if (!Show(request)) return false;
+        const bool all = askAll_ && askAll_ == NumberOf(request.appId);
+        askAll_ = 0;
+        if (all) OpenAll(pages_.front().at, kNothing);
+        return true;
+    };
+    if (show()) return;
     if (deviceLost_) {
         // The only reason to make a second graphics device: the first was lost (a driver reset).
         Log(L"panel: graphics device lost, making a new one");
-        if (Remake() && Show(request)) return;
+        if (Remake() && show()) return;
     }
     Abandon();
 }
@@ -1418,8 +1427,12 @@ void Panel::OpenMenu(int index, POINT screen) {
         }
     }
     if (all) entry(kMenuOpenAll, Sign::Grid, folder->unasked ? Say(L"Open everything in it") : Say(L"Open everything in it\x2026"));
-    if (!asked_.directory.empty())
-        entry(kMenuExplore, Sign::Location, docked_ ? Say(L"Open in RustyFiles") : Say(L"Open in File Explorer"));
+    if (!asked_.directory.empty()) {
+        Item files;  // as they were the last time, with the row that is meant here at their end
+        files.live = asked_.directory;
+        live::Read(options_.dataDirectory, files, Manager());
+        entry(kMenuExplore, Sign::Location, (files.items.empty() ? live::OpenIn(Manager()) : files.items.back().name).c_str());
+    }
     if (source && Editable(page)) {
         line();
         entry(kMenuRename, Sign::Rename, Say(L"Rename"));
@@ -2035,6 +2048,10 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case kGiveFront: return GiveFront(static_cast<DWORD>(wParam));
         case kStandInMessage: return TakeStandIn(reinterpret_cast<HWND>(wParam), static_cast<DWORD>(lParam));
         case kHelperMessage: return TakeHelper(reinterpret_cast<HWND>(wParam));
+        case kAskAll:
+            askAll_ = lParam;
+            askAllAt_ = GetTickCount64();
+            return 1;
         case kTakeFocus:
             if (open_ && docked_ && GetForegroundWindow() != window) SetForegroundWindow(window);
             return 0;

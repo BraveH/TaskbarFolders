@@ -419,28 +419,33 @@ public static class ShellInterop
         void Clear();
     }
 
-    // Gives the pins of this identity one task in the list Windows shows for a right click.
-    public static void WritePinMenu(string appId, string title, string program, string arguments)
+    // Gives the pins of this identity these tasks in the list Windows shows for a right click. The programs are ours, in `directory`.
+    public static void WritePinMenu(string appId, IEnumerable<PinMenus.Entry> entries, string directory)
     {
         var list = (ICustomDestinationList)new DestinationList();
         var tasks = (IObjectCollection)new ObjectCollection();
-        var link = (IShellLinkW)new ShellLink();
+        var links = new List<object>();
         try
         {
-            link.SetPath(program);
-            link.SetArguments(arguments);
-            link.SetWorkingDirectory(Path.GetDirectoryName(program)!);
-            link.SetIconLocation(program, 0);
-            var store = (IPropertyStore)link;
-            var key = new PropertyKey { Format = new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), Id = 2 };  // its title
-            var value = new PropVariant { Type = 31 /* VT_LPWSTR */, Pointer = Marshal.StringToCoTaskMemUni(title) };
-            try
+            foreach (var entry in entries)
             {
-                store.SetValue(ref key, ref value);
-                store.Commit();
+                var link = (IShellLinkW)new ShellLink();
+                links.Add(link);
+                link.SetPath(Path.Combine(directory, entry.Program));
+                link.SetArguments(entry.Arguments);
+                link.SetWorkingDirectory(directory.TrimEnd('\\'));
+                link.SetIconLocation(Path.Combine(directory, "TbfSettings.exe"), 0);
+                var store = (IPropertyStore)link;
+                var key = new PropertyKey { Format = new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), Id = 2 };  // its title
+                var value = new PropVariant { Type = 31 /* VT_LPWSTR */, Pointer = Marshal.StringToCoTaskMemUni(entry.Title) };
+                try
+                {
+                    store.SetValue(ref key, ref value);
+                    store.Commit();
+                }
+                finally { PropVariantClear(ref value); }
+                tasks.AddObject(link);
             }
-            finally { PropVariantClear(ref value); }
-            tasks.AddObject(link);
             list.SetAppID(appId);
             var array = new Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9");
             Marshal.ReleaseComObject(list.BeginList(out _, ref array));
@@ -449,7 +454,7 @@ public static class ShellInterop
         }
         finally
         {
-            Marshal.ReleaseComObject(link);
+            foreach (var link in links) Marshal.ReleaseComObject(link);
             Marshal.ReleaseComObject(tasks);
             Marshal.ReleaseComObject(list);
         }

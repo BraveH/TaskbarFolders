@@ -24,8 +24,9 @@ bool Split(std::wstring_view line, std::wstring_view* parts, int count) {
     return false;
 }
 
-// One of the two files there is for a directory, with its first line.
-Known ReadLines(const std::wstring& directory, const wchar_t* name, const Item& folder, std::wstring (&first)[3], std::vector<Item>& items) {
+// One of the two files there is for a directory, with its first line, and after that the name of what Windows opens
+// directories with if that is not File Explorer.
+Known ReadLines(const std::wstring& directory, const wchar_t* name, const Item& folder, std::wstring (&first)[4], std::vector<Item>& items) {
     const std::wstring path = directory + L"\\" + name;
     const auto open = [&path] {
         return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -59,7 +60,9 @@ Known ReadLines(const std::wstring& directory, const wchar_t* name, const Item& 
             for (int i = 0; i < 3; ++i) first[i] = parts[i];
             continue;
         }
-        if (!Split(line, parts, 5) || parts[2].empty() || items.size() >= 200) continue;
+        const bool whole = Split(line, parts, 5);
+        if (whole && parts[0] == L"m") first[3] = parts[1].substr(0, 60);
+        if (!whole || parts[2].empty() || items.size() >= 200) continue;
         Item item;
         item.isFolder = parts[0] == L"d";
         item.name = parts[1].substr(0, 260);
@@ -83,17 +86,21 @@ std::wstring DirectoryFor(const std::wstring& dataDirectory, const std::wstring&
     return dataDirectory + L"\\live\\" + key;
 }
 
-Known Read(const std::wstring& dataDirectory, Item& folder) {
+std::wstring OpenIn(const wchar_t* manager) {
+    return manager && *manager ? words::Say(L"Open in {0}", {manager}) : words::Say(L"Open in File Explorer");
+}
+
+Known Read(const std::wstring& dataDirectory, Item& folder, const wchar_t* manager) {
     folder.items.clear();
     const std::wstring directory = DirectoryFor(dataDirectory, folder.live);
-    std::wstring first[3];  // "ok", how many files there are, the directory's path
+    std::wstring first[4];  // "ok", how many files there are, the directory's path; a name
     const Known known = ReadLines(directory, kListFile, folder, first, folder.items);
     if (known != Known::Listed) {
         folder.items.clear();
         return known;
     }
     Item whole;
-    whole.name = words::Say(L"Open in File Explorer");
+    whole.name = OpenIn(manager ? manager : first[3].c_str());
     whole.target = first[2];
     whole.icon = directory + L"\\" + kOwnPicture;
     if (const int more = _wtoi(first[1].c_str()) - static_cast<int>(folder.items.size()); more > 0)
@@ -103,7 +110,7 @@ Known Read(const std::wstring& dataDirectory, Item& folder) {
 }
 
 Known ReadFound(const std::wstring& dataDirectory, Item& folder, const std::wstring& typed) {
-    std::wstring first[3];
+    std::wstring first[4];
     std::vector<Item> found;
     const Known known = ReadLines(DirectoryFor(dataDirectory, folder.live), kFoundFile, folder, first, found);
     if (known == Known::Nothing || first[2] != typed) return Known::Nothing;

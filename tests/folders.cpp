@@ -339,6 +339,11 @@ void Files() {
           "a file, its time and picture");
     Check(folder.items[1].isFolder && folder.items[1].live == L"C:\\Some\\Where\\Inside" && folder.items[1].most == 2, "a directory is a live folder too");
     Check(folder.items[2].target == L"C:\\Some\\Where" && folder.items[2].note == L"7 more", "and how many more there are");
+    Check(folder.items[2].name == L"Open in File Explorer", "which opens in File Explorer");
+    write(L"ok\t1\tC:\\Some\\Where\nm\tArke\t\t\t\nf\tA file\tC:\\Some\\Where\\a.txt\tnow\t\n");
+    Check(live::Read(data, folder) == live::Known::Listed && folder.items.size() == 2 && folder.items[1].name == L"Open in Arke", "or in what Windows has in its place");
+    Check(live::Read(data, folder, L"") == live::Known::Listed && folder.items[1].name == L"Open in File Explorer", "unless File Explorer has been chosen");
+    Check(live::Read(data, folder, L"Files") == live::Known::Listed && folder.items[1].name == L"Open in Files", "or another");
     write(L"unreadable\t0\t\n");
     Check(live::Read(data, folder) == live::Known::Unreadable && folder.items.empty(), "one that cannot be read");
     for (const wchar_t* bad : {L"", L"ok", L"ok\t", L"\n\n\n"}) {

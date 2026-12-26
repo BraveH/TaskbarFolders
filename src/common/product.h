@@ -79,6 +79,10 @@ constexpr UINT kClickTaken = WM_APP + 4;
 // To the panel, from one that has the right to give it: the folder that is open may have the keyboard.
 constexpr UINT kTakeFocus = WM_APP + 18;
 
+// To the panel, just before the request that opens a folder: lParam is that folder's number, and it is to open with the
+// question whether to open everything in it. Answered 1.
+constexpr UINT kAskAll = WM_APP + 25;
+
 // A folder's number: made from its identifier, or from an identity with that in it. One from before folders had an
 // identifier has a number of its own. Never 0.
 inline LPARAM NumberOf(const wchar_t* folder) {

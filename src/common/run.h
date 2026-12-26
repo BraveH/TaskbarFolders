@@ -24,7 +24,7 @@ constexpr wchar_t kTake[] = L"--take";  // and a file to put into the folder; as
 constexpr wchar_t kSwitch[] = L"--run";
 constexpr wchar_t kOpen[] = L"open";
 constexpr wchar_t kRunAsAdmin[] = L"runas";
-constexpr wchar_t kShow[] = L"show";  // show the target in File Explorer
+constexpr wchar_t kShow[] = L"show";  // show the target in its directory
 constexpr wchar_t kProperties[] = L"properties";  // Windows' own window about it
 // Last of all, after --run or --open-all: chosen in a folder that was opened from the Dock of RustyFiles, whose own file
 // manager is then to show what is a folder.
@@ -38,6 +38,9 @@ constexpr int kEditArguments = 8;  // the program's name included
 // Everything in a folder, started one after another: --open-all, the data directory, the folder (edit::Text).
 constexpr wchar_t kOpenAll[] = L"--open-all";
 constexpr int kOpenAllArguments = 4;
+// The same for a folder on the taskbar, chosen in the list Windows shows for a right click on its pin: --all, the pin's
+// identity. Unlike --open-all it asks first, in the panel, unless the folder is set not to.
+constexpr wchar_t kAll[] = L"--all";
 // What is in a directory (open\list.h): --list, the data directory, the panel's window and a token, the
 // directory, how many files at most, "newest" or "name", the pictures' side in pixels, the language. It tells
 // the panel each time there is more to show, with the token as wParam; the panel answers 0 once it has no

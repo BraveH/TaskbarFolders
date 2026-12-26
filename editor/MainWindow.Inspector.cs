@@ -30,11 +30,12 @@ public partial class MainWindow
     void Section(Panel into, string title) => Text(into, T(title).ToUpper(Words.Culture), "SectionLabel", new Thickness(0, 20, 0, 8));
     void Caption(Panel into, string text) => Text(into, text, "Muted", new Thickness(0, 6, 0, 0));
 
-    TextBox Field(Panel into, string label, string value, Action<string> set)
+    TextBox Field(Panel into, string label, string value, Action<string> set, bool code = false)
     {
         label = T(label);
         Text(into, label, "Muted", new Thickness(0, 10, 0, 4));
         var box = new TextBox { Text = value };
+        if (code) box.FlowDirection = FlowDirection.LeftToRight;  // paths and what programs are started with, in any language
         System.Windows.Automation.AutomationProperties.SetName(box, label);
         box.TextChanged += (_, _) =>
         {
@@ -309,7 +310,12 @@ public partial class MainWindow
         });
         Section(Inspector, "How many files it shows");
         Stepper(Inspector, "Files at most", folder.LiveCount ?? 23, 1, 200, n => n.ToString(), n => folder.LiveCount = n, typed: true);
-        Caption(Inspector, "When there are more, the last icon says how many, and opens the directory in File Explorer.");
+        Caption(Inspector, "When there are more, the last icon says how many, and opens the whole directory in your file manager.");
+        Action(Line(Inspector), "Which file manager…", () =>
+        {
+            ShowSettings();
+            Dispatcher.BeginInvoke(() => managerCard?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Background);
+        });
         Section(Inspector, "Which come first");
         Segments(Inspector, "order", new[] { "Newest first", "By name" }, folder.LiveOrder == "name" ? 1 : 0, chosen =>
         {
@@ -441,11 +447,11 @@ public partial class MainWindow
         {
             item.Target = value;
             item.Problem = Library.ProblemWith(item);
-        });
+        }, true);
         if (!web)
         {
-            Field(Inspector, "Arguments", item.Args, value => item.Args = value);
-            if (!app) Field(Inspector, "Start in (empty: beside the program)", item.WorkingDir, value => item.WorkingDir = value);
+            Field(Inspector, "Arguments", item.Args, value => item.Args = value, true);
+            if (!app) Field(Inspector, "Start in (empty: beside the program)", item.WorkingDir, value => item.WorkingDir = value, true);
             Switch(Inspector, "Run as administrator", item.RunAsAdmin, value =>
             {
                 item.RunAsAdmin = value;
@@ -480,7 +486,7 @@ public partial class MainWindow
                 Changed();
                 OpenFolder(item);
             });
-            Caption(Inspector, "Then it opens in the panel, with its newest files first. Now it opens in File Explorer.");
+            Caption(Inspector, "Then it opens in the panel, with its newest files first. Now it opens in your file manager.");
         }
 
         Section(Inspector, "Position");
@@ -561,6 +567,63 @@ public partial class MainWindow
     void ShowInspector() => Refill(Inspector, FillInspector);
     void ShowSettings() => Refill(SettingsPanel, FillSettings);
 
+    static List<FileManager>? managers;  // those found on this computer
+    FrameworkElement? managerCard;
+
+    // What directories open in.
+    void ShowFileManager()
+    {
+        var card = Card("File manager");
+        managerCard = card;
+        if (managers == null)
+        {
+            managers = [];
+            var looking = new Thread(() =>
+            {
+                var found = FileManagers.Installed();
+                Dispatcher.BeginInvoke(() =>
+                {
+                    managers = found;
+                    if (settingsShown && found.Count > 0) ShowSettings();
+                });
+            }) { IsBackground = true };
+            looking.SetApartmentState(ApartmentState.STA);  // for the Start menu's shortcuts
+            looking.Start();
+        }
+        var chosen = config.Settings.FileManager;
+        var offers = new List<FileManager?> { null, FileManagers.Explorer };
+        offers.AddRange(managers);
+        var at = chosen == null ? 0 : offers.FindIndex(offer => chosen.Program.Equals(offer?.Program, StringComparison.OrdinalIgnoreCase));
+        if (at < 0)
+        {
+            at = offers.Count;
+            offers.Add(chosen);
+        }
+        var labels = offers.Select(offer => offer == null ? T("As Windows opens them") : offer.Name ?? T("File Explorer")).Append(T("Another program…")).ToArray();
+        Choice(card, "Directories open in", labels, at, taken =>
+        {
+            var next = taken < offers.Count ? offers[taken] : null;
+            if (taken == offers.Count)
+            {
+                var dialog = new OpenFileDialog { Filter = T("Programs") + "|*.exe" };
+                if (dialog.ShowDialog(this) != true) return;
+                next = FileManagers.For(dialog.FileName);
+            }
+            config.Settings.FileManager = next;
+            Changed();
+            Dispatcher.BeginInvoke(ShowSettings);
+        });
+        Caption(card, "For directories in your folders, the last icon of a live folder, and Open file location.");
+        if (RustyDock.Found) Caption(card, "From the Dock of RustyFiles they open in RustyFiles.");
+        if (chosen == null) return;
+        if (!File.Exists(Environment.ExpandEnvironmentVariables(chosen.Program)))
+            Caption(card, T("{0} is not there any more. Until you choose another, directories open as Windows opens them.", chosen.Name ?? T("File Explorer")));
+        if (FileManagers.IsKnown(chosen)) return;
+        Field(card, "What it is started with for a directory", chosen.Open ?? "", value => chosen.Open = value.Trim() is { Length: > 0 } some ? some : null, true);
+        Field(card, "And to show a file in its directory", chosen.Show ?? "", value => chosen.Show = value.Trim() is { Length: > 0 } some ? some : null, true);
+        Caption(card, "%1 stands for the path; the program's documentation says what else it takes. Without the second, the file's directory opens.");
+    }
+
     void FillSettings()
     {
         settingsShown = true;
@@ -583,6 +646,8 @@ public partial class MainWindow
             Changed();
         });
         Caption(marks, "As Windows does under open programs: on the folder it is in, on the ones around that, and on the folder's button on the taskbar.");
+
+        ShowFileManager();
 
         if (RustyDock.Found)
         {

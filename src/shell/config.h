@@ -50,12 +50,21 @@ struct Folder : Item {
     int maxColumns = 0, maxRows = 0;  // both set: at most this many; 0: as much of the screen as allowed
 };
 
+// The program that is to show directories, where the user has chosen one. Settings has written down how it is started.
+struct FileManager {
+    std::wstring name;     // empty: File Explorer
+    std::wstring program;  // its path; empty: whatever Windows opens a directory with
+    std::wstring open;     // its arguments for a directory (open\manager.h); empty: the directory
+    std::wstring show;     // its arguments for a file in its directory; empty: only the directory is opened
+};
+
 struct Settings {
     float maxWidthShare = 0.40f;  // of the monitor
     float maxHeightShare = 0.50f;
     bool keepTaskbarShown = true;
     bool markFolders = true;  // a bar under folders with an open program somewhere inside
     std::wstring language;    // "en", "ar"; empty: as Windows
+    FileManager fileManager;
 };
 
 struct Config {

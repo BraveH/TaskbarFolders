@@ -242,6 +242,7 @@ private:
     // Everything in a folder at once, after a question that can be answered for good.
     static int Startable(const Item& folder);
     void OpenAll(const edit::Address& folder, int index);
+    const wchar_t* Manager() const;
     void StartAll(const edit::Address& folder);
     void Press(Part part);
 
@@ -482,6 +483,8 @@ private:
     ULONGLONG waitingSince_ = 0;
     ULONGLONG ignoreUntil_ = 0;
     std::wstring ignoreAppId_;
+    LPARAM askAll_ = 0;       // the folder that is to be opened with the question whether to open everything in it: its number
+    ULONGLONG askAllAt_ = 0;  // when that was said
     Opening waiting_ = {};
     bool docked_ = false;      // opened from the Dock of RustyFiles
     DWORD cards_ = 100;        // and what is set there for the pictures of a program's windows (DockRequest)

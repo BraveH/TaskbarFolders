@@ -20,8 +20,10 @@ std::wstring DirectoryFor(const std::wstring& dataDirectory, const std::wstring&
 
 enum class Known { Nothing, Unreadable, Listed, Partly };  // Partly: more is being found
 // Fills in the folder's items: the files, directories among them as live folders themselves, and last what
-// opens the whole of it in File Explorer.
-Known Read(const std::wstring& dataDirectory, Item& folder);
+// opens the whole of it. `manager` is what that opens in, as for OpenIn. Without it that is up to Windows, and
+// whoever has read the directory has said what Windows would take.
+Known Read(const std::wstring& dataDirectory, Item& folder, const wchar_t* manager = nullptr);
+std::wstring OpenIn(const wchar_t* manager);  // in words; File Explorer has no name here
 // Fills in what was found for `typed`. Nothing if that is not what the file is about; the items stay then.
 Known ReadFound(const std::wstring& dataDirectory, Item& folder, const std::wstring& typed);
 

@@ -94,6 +94,15 @@ public sealed class Node : INotifyPropertyChanged
     }
 }
 
+// The program that is to show directories: FileManagers.cs knows some, and TbfOpen.exe starts it.
+public sealed class FileManager
+{
+    [JsonPropertyName("name")] public string? Name { get; set; }  // null: File Explorer
+    [JsonPropertyName("program")] public string Program { get; set; } = "";
+    [JsonPropertyName("open")] public string? Open { get; set; }  // its arguments for a directory
+    [JsonPropertyName("show")] public string? Show { get; set; }  // and for a file in its directory; null: the directory is opened
+}
+
 public sealed class Settings
 {
     [JsonPropertyName("maxWidthPercent")] public int MaxWidthPercent { get; set; } = 40;
@@ -101,6 +110,7 @@ public sealed class Settings
     [JsonPropertyName("keepTaskbarShown")] public bool KeepTaskbarShown { get; set; } = true;
     [JsonPropertyName("markFolders")] public bool MarkFolders { get; set; } = true;
     [JsonPropertyName("rustyFilesDock")] public bool RustyFilesDock { get; set; } = true;  // the editor's: RustyDock.cs
+    [JsonPropertyName("fileManager")] public FileManager? FileManager { get; set; }  // null: as Windows opens them
     [JsonPropertyName("language")] public string? Language { get; set; }  // null: as Windows
     [JsonPropertyName("checkForUpdates")] public bool CheckForUpdates { get; set; } = true;  // the editor's
 }

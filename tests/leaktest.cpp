@@ -1747,7 +1747,14 @@ void OpenAndWork(HWND window, int cycle) {
     // rows that run beside this one wait for the same compositor.
     constexpr wchar_t kEight[] = L"TaskbarFolders.Folder.eight";
     constexpr int kInner = 4;
+    // By turns as a click on its pin opens it, and as "Open everything in it" in the pin's own list does.
+    if (cycle % 2) SendMessageW(window, tbf::kAskAll, 0, tbf::NumberOf(kEight));
     Toggle(window, true, kEight);
+    if (cycle % 2) {
+        Expect(kind() == 2, L"from the pin's own list it opens with the question");
+        Click(window, part(kCancel));
+        Expect(kind() == 0 && depth() == 0 && Ask(window, tbf::Query::Open) == 1, L"and turned down, the folder is there");
+    }
 
     Type(window, L"mo");
     const LRESULT found = Ask(window, tbf::Query::Items);
@@ -1847,6 +1854,7 @@ void OpenAndWork(HWND window, int cycle) {
 // With `typed`, what a search for that has found.
 void WriteFiles(const std::wstring& directory, int count, int from, const wchar_t* typed = nullptr) {
     std::wstring text = L"ok\t" + std::to_wstring(count + 12) + L"\t" + (typed ? typed : L"C:\\TbfTest") + L"\n";
+    if (from % 2) text += L"m\tAnother file manager\t\t\t\n";  // what Windows opens directories with
     for (int i = 0; i < count; ++i) {
         const std::wstring name = L"File number " + std::to_wstring(from + i);
         text += i == 1 ? L"d\tInside\tC:\\TbfTest\\Inside\tTue\t\n"

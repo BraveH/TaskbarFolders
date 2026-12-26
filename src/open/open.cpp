@@ -6,6 +6,8 @@
 //   TbfOpen.exe --open <folder id>
 //   TbfOpen.exe --appid <AppUserModelID>
 //
+// "Open everything in it" in the list Windows shows for a right click on the pin comes here too:  --all <AppUserModelID>
+//
 // It also starts what is chosen in the panel, so that explorer never calls the shell for that itself
 // (see common\run.h):
 //
@@ -28,7 +30,10 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../common/inject.h"
@@ -47,7 +52,9 @@
 #include "drop.h"
 #include "entries.h"
 #include "jump.h"
+#include "files.h"
 #include "list.h"
+#include "manager.h"
 #include "patience.h"
 #include "pinask.h"
 #include "shortcut.h"
@@ -77,7 +84,25 @@ std::wstring LinkTarget(const std::wstring& path) {
     return target;
 }
 
-bool g_fromDock;  // of RustyFiles: folders are shown by that then, not by File Explorer
+// The directory of a live folder may be told by a variable's name.
+std::wstring Real(const std::wstring& path) {
+    if (path.find(L'%') == std::wstring::npos || tbf::list::There(path)) return path;
+    const std::wstring told = tbf::list::PathOf(path);
+    return tbf::list::There(told) ? told : path;
+}
+
+bool g_fromDock;       // of RustyFiles: folders are shown by that then, not by File Explorer
+std::wstring g_data;  // the data directory
+
+// The file manager that is to show folders, read when something is first started.
+const tbf::FileManager& Chosen() {
+    static const tbf::FileManager chosen = [] {
+        tbf::ConfigStore store;
+        const std::shared_ptr<const tbf::Config> config = store.Load(g_data);
+        return config ? config->settings.fileManager : tbf::FileManager();
+    }();
+    return chosen;
+}
 
 // Has the RustyFiles whose Dock is there show a folder, or a file in its folder: as the Dock itself does it.
 bool ShowInRustyFiles(const std::wstring& what) {
@@ -96,8 +121,8 @@ bool ShowInRustyFiles(const std::wstring& what) {
     return true;
 }
 
-// What RustyFiles is to be given for a folder: its path, or the name of one of the two others that it can show. Nothing if
-// `target` is not a folder, or not one that leads there.
+// What a file manager is to be given for a folder: its path, or the name of one of the two others that RustyFiles can show.
+// Nothing if `target` is not a folder, or not one that leads there.
 std::wstring FolderIn(const std::wstring& target) {
     const auto directory = [](const std::wstring& path) {
         const DWORD attributes = GetFileAttributesW(path.c_str());
@@ -110,10 +135,13 @@ std::wstring FolderIn(const std::wstring& target) {
         if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link.As(&file)) ||
             FAILED(file->Load(target.c_str(), STGM_READ)) || link->GetIDList(&item) != S_OK)
             return std::wstring();
+    } else if (_wcsnicmp(target.c_str(), L"shell:AppsFolder\\", 17) == 0) {
+        return std::wstring();  // an app
     } else if (_wcsnicmp(target.c_str(), L"shell:", 6) == 0 || target.compare(0, 2, L"::") == 0) {
         if (FAILED(SHParseDisplayName(target.c_str(), nullptr, &item, 0, nullptr))) return std::wstring();
     } else {
-        return directory(target) ? target : std::wstring();
+        const std::wstring path = Real(target);
+        return directory(path) ? path : std::wstring();
     }
     std::wstring found;
     PWSTR path = nullptr;
@@ -130,7 +158,7 @@ std::wstring FolderIn(const std::wstring& target) {
 
 void ShowInExplorer(const std::wstring& path) {
     const std::wstring target = LinkTarget(path);
-    if (g_fromDock && ShowInRustyFiles(L"/select," + target)) return;
+    if (g_fromDock ? ShowInRustyFiles(L"/select," + target) : tbf::manager::Show(Chosen(), target)) return;
     PIDLIST_ABSOLUTE item = nullptr;
     HRESULT hr = SHParseDisplayName(target.c_str(), nullptr, &item, 0, nullptr);
     if (SUCCEEDED(hr)) hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
@@ -204,13 +232,19 @@ void Start(const wchar_t* verb, const std::wstring& target, const std::wstring& 
     AllowSetForegroundWindow(ASFW_ANY);  // hand on the foreground we were given
     if (wcscmp(verb, tbf::run::kShow) == 0) return ShowInExplorer(target);
     if (wcscmp(verb, tbf::run::kProperties) == 0) return ShowProperties(target);
-    if (g_fromDock && arguments.empty())
-        if (const std::wstring folder = FolderIn(target); !folder.empty() && ShowInRustyFiles(folder)) return;
+    const bool runs = wcscmp(verb, tbf::run::kRunAsAdmin) == 0;
+    if (arguments.empty() && (g_fromDock || (!runs && !Chosen().program.empty())))
+        if (const std::wstring folder = FolderIn(target); !folder.empty()) {
+            // What is no directory on a disk, such as the Recycle Bin, only File Explorer and RustyFiles are sure to know.
+            const bool place = _wcsnicmp(folder.c_str(), L"shell:", 6) == 0;
+            if (g_fromDock ? ShowInRustyFiles(folder) : !place && tbf::manager::Open(Chosen(), folder)) return;
+        }
     const std::wstring directory = workingDir.empty() ? DirectoryOf(target) : workingDir;
     SHELLEXECUTEINFOW info = {sizeof(info)};
     info.fMask = SEE_MASK_NOASYNC;  // we end as soon as this returns
-    info.lpVerb = wcscmp(verb, tbf::run::kRunAsAdmin) == 0 ? tbf::run::kRunAsAdmin : nullptr;
-    info.lpFile = target.c_str();
+    info.lpVerb = runs ? tbf::run::kRunAsAdmin : nullptr;
+    const std::wstring file = Real(target);
+    info.lpFile = file.c_str();
     info.lpParameters = arguments.empty() ? nullptr : arguments.c_str();
     info.lpDirectory = directory.empty() ? nullptr : directory.c_str();
     info.nShow = SW_SHOWNORMAL;
@@ -220,6 +254,7 @@ void Start(const wchar_t* verb, const std::wstring& target, const std::wstring& 
 // Everything in a folder but its subfolders, in order. Those that Windows asks about first come last, so
 // that the rest does not wait for an answer.
 void OpenAll(const std::wstring& data, const std::wstring& address) {
+    g_data = data;
     tbf::ConfigStore store;
     const std::shared_ptr<const tbf::Config> config = store.Load(data);
     if (!config) return;
@@ -239,6 +274,20 @@ void OpenAll(const std::wstring& data, const std::wstring& address) {
         for (const tbf::Item& item : folder->items)
             if (!item.isFolder && !item.target.empty() && item.runAsAdmin == elevated)
                 Start(elevated ? tbf::run::kRunAsAdmin : tbf::run::kOpen, item.target, item.args, item.workingDir);
+}
+
+// What OpenAll would find in a folder on the taskbar, which may have been changed since its pin was given the entry.
+struct Everything {
+    int items = 0;
+    bool unasked = false;
+};
+Everything EverythingIn(const std::wstring& data, const std::wstring& appId) {
+    tbf::ConfigStore store;
+    const std::shared_ptr<const tbf::Config> config = store.Load(data);
+    const tbf::Folder* const folder = config ? config->Find(appId.c_str()) : nullptr;
+    if (!folder || !folder->live.empty()) return {};
+    const auto count = std::count_if(folder->items.begin(), folder->items.end(), [](const tbf::Item& item) { return !item.isFolder && !item.target.empty(); });
+    return {static_cast<int>(count), folder->unasked};
 }
 
 // What is known of one program or shortcut of the folders.
@@ -312,8 +361,42 @@ void Resolve(const std::wstring& data) {
     WriteTargets(data, Lines(targets, true));
 }
 
-// `process` is Explorer's, or for the tests one that has the panel in its place.
-bool OpenInExplorer(const std::wstring& appId, DWORD process, const tbf::dock::Click& click) {
+// The middle of a folder's button, on the taskbar that the pointer is nearest to. The taskbar is asked on another thread, and
+// not waited for if it does not answer.
+bool ButtonOf(HWND panel, const std::wstring& appId, POINT& middle) {
+    struct Answer {
+        std::atomic<bool> found = false;
+        POINT at = {};
+    };
+    const auto answer = std::make_shared<Answer>();
+    const HMONITOR here = MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST);
+    std::thread asking([answer, panel, appId, here] {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return;
+        {
+            tbf::spots::Reader reader;
+            bool any = false;
+            if (reader.Start(panel))
+                for (const tbf::Spot& spot : reader.Read()) {
+                    RECT bar = {};
+                    if (appId != spot.appId || !GetWindowRect(spot.bar, &bar)) continue;
+                    if (any && MonitorFromWindow(spot.bar, MONITOR_DEFAULTTONEAREST) != here) continue;
+                    answer->at = {bar.left + (spot.at.left + spot.at.right) / 2, bar.top + (spot.at.top + spot.at.bottom) / 2};
+                    any = true;
+                }
+            answer->found = any;
+        }
+        CoUninitialize();
+    });
+    WaitForSingleObject(asking.native_handle(), 2500);
+    asking.detach();
+    if (!answer->found) return false;
+    middle = answer->at;
+    return true;
+}
+
+// `process` is Explorer's, or for the tests one that has the panel in its place. `all`: with the question whether to open
+// everything in it. That is not asked for by a click on the pin, so the pin has to be looked for.
+bool OpenInExplorer(const std::wstring& appId, DWORD process, const tbf::dock::Click& click, bool all) {
     HWND panel = nullptr;
     for (int i = 0; i < 50 && !panel; ++i) {
         panel = tbf::inject::PanelOf(process);
@@ -321,7 +404,9 @@ bool OpenInExplorer(const std::wstring& appId, DWORD process, const tbf::dock::C
     }
     if (!panel) return false;
 
-    if (tbf::dock::Taken(appId)) {  // open by now, or closed
+    DWORD_PTR asks = 0;
+    if (all) SendMessageTimeoutW(panel, tbf::kAskAll, 0, tbf::NumberOf(appId.c_str()), SMTO_ABORTIFHUNG, 3000, &asks);
+    if (!all && tbf::dock::Taken(appId)) {  // open by now, or closed
         AllowSetForegroundWindow(process);
         PostMessageW(panel, tbf::kTakeFocus, 0, 0);
         return true;
@@ -336,9 +421,10 @@ bool OpenInExplorer(const std::wstring& appId, DWORD process, const tbf::dock::C
         return true;
     }
 
-    // The pointer is still on the pin that was clicked; the panel opens above its taskbar.
+    // The pointer is still on the pin that was clicked, unless it was not a click; the panel opens above its taskbar.
     POINT cursor = {};
     GetCursorPos(&cursor);
+    if (all) ButtonOf(panel, appId, cursor);
     const HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
     UINT dpiX = 96, dpiY = 96;
     GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
@@ -494,7 +580,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         g_fromDock = true;
         --count;
     }
-    tbf::LogOpen(tbf::DefaultDataDirectory());
+    g_data = tbf::DefaultDataDirectory();
+#ifdef TBF_TEST
+    wchar_t own[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"TBF_TEST_DATA", own, ARRAYSIZE(own))) g_data = own;
+#endif
+    tbf::LogOpen(g_data);
     tbf::Detail(L"open: %s", PathGetArgsW(GetCommandLineW()));
     if (arguments && count == 6 && wcscmp(arguments[1], tbf::run::kSwitch) == 0) {
         // Something chosen in the panel: start it and end.
@@ -642,6 +733,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (arguments && count >= 3 && wcscmp(arguments[1], L"--open") == 0)
         appId = std::wstring(tbf::kAppIdPrefix) + arguments[2];
     if (arguments && count >= 3 && wcscmp(arguments[1], L"--appid") == 0) appId = arguments[2];
+    bool all = arguments && count == 3 && wcscmp(arguments[1], tbf::run::kAll) == 0;
+    if (all) appId = arguments[2];
     // What is dropped on the folder's icon is given to it as files to open: they go into the folder, and the settings
     // window shows that, where it can be undone.
     std::wstring files;
@@ -667,10 +760,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 #ifdef TBF_TEST
     wchar_t host[256] = {};  // "<process id> <its data directory>"
     if (GetEnvironmentVariableW(L"TBF_TEST_PANEL", host, ARRAYSIZE(host)))
-        return tbf::LogOpen(wcschr(host, L' ') + 1), OpenInExplorer(appId, static_cast<DWORD>(_wtoi(host)), click) ? 0 : 1;
+        return tbf::LogOpen(wcschr(host, L' ') + 1), OpenInExplorer(appId, static_cast<DWORD>(_wtoi(host)), click, all) ? 0 : 1;
 #endif
     tbf::state::Create(data);
     tbf::LogOpen(data);
+    if (all) {
+        const Everything folder = EverythingIn(data, appId);
+        if (folder.items && folder.unasked) {
+            g_fromDock = tbf::dock::Started(click);
+            OpenAll(data, appId);
+            CoUninitialize();
+            return 0;
+        }
+        all = folder.items != 0;  // with nothing to open it opens as at a click, which shows why
+    }
     const wchar_t* why = L"Folders could not load into the taskbar";
     bool opened = false;
     const auto leaveItToTheLoader = [] {
@@ -698,7 +801,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         if ((result == tbf::inject::Result::Loaded || result == tbf::inject::Result::AlreadyLoaded) &&
             tbf::inject::FindTaskbar(taskbar) && tbf::inject::Works(taskbar.process))
-            opened = OpenInExplorer(appId, taskbar.process, click);
+            opened = OpenInExplorer(appId, taskbar.process, click, all);
         if (!opened) tbf::Log(L"stub: could not open in explorer (%s)", tbf::inject::Describe(result));
     }
     if (!opened) ShowMenu(appId, data, why);
