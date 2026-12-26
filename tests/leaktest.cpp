@@ -73,6 +73,7 @@ struct Options {
     bool paced;   // wait for the panel to hide after every close, as between real clicks
     bool nav;     // also hover, scroll, drag, step into folders and back, open menus, choose items
     bool noOpen;  // reload test: start and stop only
+    bool held;    // the same, while someone holds on to an object for screen readers until later
     bool launch;   // start programs for real (tests\noop.cpp) instead of the dry run
     bool preview;  // show an item's open windows, as hovering over it does
     bool pages;    // turn the pages of a paged folder every way there is
@@ -946,6 +947,45 @@ bool Unload(const wchar_t* path, Panel& panel, long& ownBlocks) {
     const bool gone = GetModuleHandleW(path) == nullptr;
     if (!gone) g_ownFailure = true;
     return gone;
+}
+
+void Expect(bool ok, const wchar_t* what);
+
+// The same while someone holds on to one of the objects for screen readers, and lets go of it only later: the DLL has
+// to stay until then. That it leaves after that, by itself, is for Left to see.
+bool UnloadHeld(const wchar_t* path, Panel& panel, long& ownBlocks, bool longer) {
+    const auto take = reinterpret_cast<IRawElementProviderSimple* (*)()>(GetProcAddress(panel.module, "TbfTestKept"));
+    if (!take) return wprintf(L"  only the test DLL can hold something back\n"), false;
+    panel.stop();
+    IRawElementProviderSimple* const kept = take();
+    FreeLibrary(panel.module);
+    if (longer) Sleep(4000);  // than it takes to leave
+    HMODULE stays = nullptr;  // and with this it does until its blocks are counted
+    if (!kept || !GetModuleHandleExW(0, path, &stays)) {
+        Expect(false, L"the DLL stays while an object of its is held");
+        return false;  // and the object cannot be touched
+    }
+    ComPtr<IRawElementProviderSimple> host;
+    ComPtr<IRawElementProviderFragment> part;
+    ComPtr<IRawElementProviderFragmentRoot> root;
+    Expect(SUCCEEDED(kept->get_HostRawElementProvider(&host)) && !host, L"an object that is left over knows of no window");
+    Expect(SUCCEEDED(kept->QueryInterface(IID_PPV_ARGS(&part))) && FAILED(part->get_FragmentRoot(&root)) && !root,
+           L"an object that is left over gives out no others");
+    part.Reset();
+    Expect(kept->Release() == 0, L"nobody else has the object that is left over");
+    long left = 0;
+    for (int i = 0; i < 20 && (left = panel.ownBlocks()) > 0; ++i) Sleep(50);  // it may just be writing to its log
+    ownBlocks += left;
+    FreeLibrary(stays);
+    return true;
+}
+
+// Whether a DLL that was let go of has left, or does within a while.
+bool Left(const std::wstring& path) {
+    for (int i = 0; i < 400; ++i, Sleep(50))
+        if (!GetModuleHandleW(path.c_str())) return true;
+    g_ownFailure = true;
+    return false;
 }
 
 LRESULT Ask(HWND window, tbf::Query question, LPARAM extra = 0) {
@@ -2495,7 +2535,18 @@ int Reloads(const wchar_t* path, int rounds, const Options& options) {
     // what the thread limit allows: a row that fails on threads alone, all of them starting in
     // ntdll.dll and none after a long run, is that.
     const int warmUp = std::min(600, options.noOpen ? rounds / 2 : rounds * 2);
+    // One that was held takes its time to leave: meanwhile the next is loaded, a copy by another name.
+    std::vector<std::wstring> copies;
+    for (int i = 0; options.held && i < 6; ++i) {
+        copies.push_back(g_data + L"\\held-" + std::to_wstring(i) + L".dll");
+        if (!CopyFileW(path, copies.back().c_str(), FALSE)) return wprintf(L"  could not copy the DLL\n"), 4;
+    }
+    const auto allLeft = [&] { return std::all_of(copies.begin(), copies.end(), Left); };
     for (int i = -warmUp; i < rounds; ++i) {
+        if (options.held) {
+            path = copies[(i + warmUp) % copies.size()].c_str();
+            if (!Left(path) || ((i == 0 || i == rounds / 2) && !allLeft())) return wprintf(L"  the DLL stayed loaded\n"), 3;
+        }
         if (i >= 0 && (i % step == 0 || i == rounds / 2)) {
             const bool settle = i == 0 || i == rounds / 2;
             if (i == 0) {
@@ -2522,8 +2573,14 @@ int Reloads(const wchar_t* path, int rounds, const Options& options) {
         }
         if (!Load(path, panel)) return wprintf(L"  could not load the DLL\n"), 4;
         if (!options.noOpen) OpenAndClose(panel.window, options, i);
-        if (!Unload(path, panel, ownBlocks)) return wprintf(L"  the DLL stayed loaded\n"), 3;
+        if (options.held) {
+            if (!UnloadHeld(path, panel, ownBlocks, i % 30 == 0)) return 4;
+        } else if (!Unload(path, panel, ownBlocks)) {
+            return wprintf(L"  the DLL stayed loaded\n"), 3;
+        }
     }
+    if (!allLeft()) return wprintf(L"  the DLL stayed loaded\n"), 3;
+    for (const std::wstring& copy : copies) DeleteFileW(copy.c_str());
     const Snapshot end = Settled();
     second.Add(end);
     Print(L"end (quiet)", end);
@@ -2573,6 +2630,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--paced") == 0) options.paced = true;
         else if (wcscmp(argv[i], L"--nav") == 0) options.nav = true;
         else if (wcscmp(argv[i], L"--no-open") == 0) options.noOpen = true;
+        else if (wcscmp(argv[i], L"--held") == 0) options.held = options.noOpen = SetEnvironmentVariableW(L"TBF_TEST_HELD", L"1") != FALSE;
         else if (wcscmp(argv[i], L"--launch") == 0) options.launch = true;
         else if (wcscmp(argv[i], L"--preview") == 0) options.preview = true;
         else if (wcscmp(argv[i], L"--pages") == 0) options.pages = true;

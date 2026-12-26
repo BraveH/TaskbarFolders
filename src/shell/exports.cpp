@@ -10,6 +10,7 @@
 #include "log.h"
 #include "look.h"
 #include "panel.h"
+#include "reader.h"
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -71,6 +72,11 @@ extern "C" __declspec(dllexport) void TbfTestTrouble(long lose, long unable) {
 
 extern "C" __declspec(dllexport) long TbfTestThumbnails() {
     return tbf::panel::ThumbnailsLeft();
+}
+
+// After TbfPanelStop, with TBF_TEST_HELD set: an object for screen readers that has not been let go of.
+extern "C" __declspec(dllexport) IRawElementProviderSimple* TbfTestKept() {
+    return tbf::reader::Reader::Kept();
 }
 
 // After TbfPanelStop: how many C++ heap blocks the panel's life left behind.

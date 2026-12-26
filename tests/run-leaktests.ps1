@@ -119,6 +119,9 @@ $runs = @(
     # on reading while the DLL leaves.
     @('reader',          'TbfShell.dll',       60,   0,   @('--reader'),                   0, ''),
     @('canary-reader',   'TbfShellTest_d.dll', 60,   0,   @('--reader'),                   16, 'blocks of one size'),
+    # Something that was handed out is held on to when the DLL is to leave: it stays until that is let go of, then leaves.
+    @('held',            'TbfShellTest_d.dll', 0,    60,  @('--software-host', '--held'),  0, ''),
+    @('canary-held',     'TbfShellTest_d.dll', 0,    60,  @('--software-host', '--held'),  22, 'handles'),
     # From right to left, and with the taskbar on other sides of the screen.
     @('arabic',          'TbfShell.dll',       60,   0,   @('--nav'),                      0, ''),
     @('arabic-pages',    'TbfShell.dll',       60,   0,   @('--pages'),                    0, ''),

@@ -58,6 +58,9 @@ public:
     void Say(const std::wstring& text);  // something has been done
 
     static long Handed();  // objects not given back yet
+#ifdef TBF_TEST
+    static IRawElementProviderSimple* Kept();  // one that was held on to while the panel left, if asked for
+#endif
 
 private:
     std::shared_ptr<Link> link_;

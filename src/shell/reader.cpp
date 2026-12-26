@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <map>
+#include <utility>
 
 #include "log.h"
 
@@ -54,7 +55,8 @@ struct Thing;
 struct Link {
     HWND window = nullptr;
     DWORD thread = 0;
-    std::atomic<bool> closed = false;
+    std::atomic<bool> closed = false;  // the panel is leaving, and answers no more questions
+    std::atomic<bool> gone = false;    // and has taken back what it could: its window goes too
 
     // The panel's thread only.
     Host* host = nullptr;  // null once the panel is leaving
@@ -253,7 +255,7 @@ struct Thing : RuntimeClass<RuntimeClassFlags<ClassicCom>, IRawElementProviderSi
     }
     IFACEMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple** out) override {
         *out = nullptr;
-        return id == kWhole && !link->closed ? UiaHostProviderFromHwnd(link->window, out) : S_OK;
+        return id == kWhole && !link->gone ? UiaHostProviderFromHwnd(link->window, out) : S_OK;
     }
 
     // IRawElementProviderFragment
@@ -302,7 +304,14 @@ struct Thing : RuntimeClass<RuntimeClassFlags<ClassicCom>, IRawElementProviderSi
         std::shared_ptr<Asked> asked;
         return Question(asked, id == kWhole ? Asked::What::Describe : Asked::What::Choose);
     }
-    IFACEMETHODIMP get_FragmentRoot(IRawElementProviderFragmentRoot** out) override { return Give(kWhole, set, out); }
+    // Also while the panel is leaving (closed), as the window above: UiaDisconnectProvider asks for both to find what it
+    // is to take back. Told that there is none, it takes back nothing, and whoever has an object keeps this DLL in.
+    IFACEMETHODIMP get_FragmentRoot(IRawElementProviderFragmentRoot** out) override {
+        *out = nullptr;
+        if (link->gone) return UIA_E_ELEMENTNOTAVAILABLE;
+        const ComPtr<IRawElementProviderSimple> whole = Handle(link, kWhole, set);
+        return whole ? whole.CopyTo(__uuidof(IRawElementProviderFragmentRoot), reinterpret_cast<void**>(out)) : E_OUTOFMEMORY;
+    }
 
     // IRawElementProviderFragmentRoot
     IFACEMETHODIMP ElementProviderFromPoint(double x, double y, IRawElementProviderFragment** out) override {
@@ -372,6 +381,24 @@ ComPtr<IRawElementProviderSimple> Handle(const std::shared_ptr<Link>& link, int 
 
 }  // namespace
 
+#ifdef TBF_TEST
+static IRawElementProviderSimple* g_kept;  // see Stop
+
+IRawElementProviderSimple* Reader::Kept() {
+    return std::exchange(g_kept, nullptr);
+}
+#endif
+
+// Keeps this DLL in for as long as someone has one of the objects, for its code to be there when they let go, and
+// then lets it go too. That may be never, so it looks less and less often. Without an object nobody can get another,
+// so none stays none.
+static DWORD WINAPI Linger(void* self) {
+    for (DWORD pause = 200; g_handed > 0; pause = (std::min)(pause * 2, DWORD{5000})) Sleep(pause);
+    Log(L"reader: the last object has been let go of, so the DLL leaves");
+    Sleep(2000);  // as in Stop, but nobody waits for this, so there is all the time that thread may need
+    FreeLibraryAndExitThread(static_cast<HMODULE>(self), 0);
+}
+
 void Reader::Start(HWND window, Host* host) {
     link_ = std::make_shared<Link>();
     link_->window = window;
@@ -380,11 +407,12 @@ void Reader::Start(HWND window, Host* host) {
 }
 
 // Takes back what was handed out: Windows lets go of it here and tells those who asked that it is gone. Should
-// something hold on all the same, this DLL has to stay, for its code to be there when that lets go.
+// something hold on all the same, this DLL stays until that lets go (Linger).
 void Reader::Stop() {
     if (!link_) return;
-    link_->closed = true;  // from here on nothing more is handed out
+    link_->closed = true;  // from here on only what Windows needs for taking them back is handed out
     link_->host = nullptr;
+    HRESULT refused = S_OK;
     if (g_handed > 0) {
         UiaReturnRawElementProvider(link_->window, 0, 0, nullptr);
         HANDLE never = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -397,7 +425,9 @@ void Reader::Stop() {
                     Locked locked(link_->lock);
                     for (Thing* const thing : link_->handed) held.emplace_back(static_cast<IRawElementProviderSimple*>(thing));
                 }
-                for (const auto& thing : held) UiaDisconnectProvider(thing.Get());
+                refused = S_OK;
+                for (const auto& thing : held)
+                    if (const HRESULT hr = UiaDisconnectProvider(thing.Get()); FAILED(hr)) refused = hr;
             }
             // Questions that are on their way are let in, to hear that there is nothing any more.
             DWORD which = 0;
@@ -408,12 +438,23 @@ void Reader::Stop() {
         if (never) CloseHandle(never);
         Sleep(50);  // whoever let go of the last one is on a thread of Windows', and has a step or two to go here
     }
+#ifdef TBF_TEST
+    // For the test to hold on to, as a program would that does not let go when told.
+    if (GetEnvironmentVariableW(L"TBF_TEST_HELD", nullptr, 0)) g_kept = Handle(link_, kWhole, link_->set).Detach();
+#endif
+    link_->gone = true;
     link_.reset();
     if (g_handed > 0) {
-        Log(L"reader: %ld objects are still held by someone, so the DLL stays", g_handed.load());
+        Log(L"reader: %ld objects are still held by someone (0x%08lX), so the DLL stays until they are let go of", g_handed.load(), refused);
         HMODULE self = nullptr;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                           reinterpret_cast<LPCWSTR>(&g_handed), &self);
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&g_handed), &self)) return;
+        const HANDLE thread = CreateThread(nullptr, 0, Linger, self, 0, nullptr);
+#ifdef TBF_TEST
+        wchar_t leak[3] = {};  // the canary: this handle, each time
+        GetEnvironmentVariableW(L"TBF_TEST_LEAK", leak, ARRAYSIZE(leak));
+        if (wcscmp(leak, L"22") == 0) return;
+#endif
+        if (thread) CloseHandle(thread);
     }
 }
 
