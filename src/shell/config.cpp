@@ -54,6 +54,14 @@ void ReadItem(const json::Value& object, Item& item, size_t& count) {
     item.byName = Text(object, L"liveOrder") == L"name";
     item.unasked = Flag(object, L"openAllUnasked", false);
     item.markDirect = Flag(object, L"markDirect", false);
+    const std::wstring sizing = Text(object, L"sizing");
+    item.ownSize = sizing == L"grid" || sizing == L"screen";
+    if (sizing == L"grid") {
+        const double wide = Number(object, L"maxColumns", 4), tall = Number(object, L"maxRows", 3);
+        item.size = {wide >= 1 && wide <= 100 ? static_cast<int>(wide) : 4, tall >= 1 && tall <= 100 ? static_cast<int>(tall) : 3,
+                     Flag(object, L"exactSize", false)};
+    }
+    item.ownFill = ReadFill(Text(object, L"fill"), item.fill);
     const std::wstring style = Text(object, L"iconStyle");
     item.ownPicture = !style.empty() && style != L"contents";
     if (item.live.empty()) ReadItems(object, item, count);
@@ -71,6 +79,15 @@ void ReadItems(const json::Value& object, Item& folder, size_t& count) {
 }
 
 }  // namespace
+
+void HandDown(Item& folder) {
+    for (Item& inside : folder.items) {
+        if (!inside.isFolder) continue;
+        if (!inside.ownSize) inside.size = folder.size;
+        if (!inside.ownFill) inside.fill = folder.fill;
+        HandDown(inside);
+    }
+}
 
 // The identity of a folder, or one of the identities its pin takes: the prefix, the folder's id, and
 // then perhaps a dot and what tells one name or picture from another (editor\Pins.cs).
@@ -118,11 +135,7 @@ std::shared_ptr<const Config> ParseConfig(const char* bytes, size_t length, std:
         if (!folder.isFolder) ReadItems(value, folder, count);
         folder.isFolder = true;
         folder.paged = Text(value, L"view") == L"pages";
-        if (Text(value, L"sizing") == L"grid") {
-            const double columns = Number(value, L"maxColumns", 4), rows = Number(value, L"maxRows", 3);
-            folder.maxColumns = columns >= 1 && columns <= 100 ? static_cast<int>(columns) : 4;
-            folder.maxRows = rows >= 1 && rows <= 100 ? static_cast<int>(rows) : 3;
-        }
+        HandDown(folder);
         folder.id = Text(value, L"id");
         folder.appId = Text(value, L"appId");
         if (folder.appId.empty() && !folder.id.empty()) folder.appId = kAppIdPrefix + folder.id;

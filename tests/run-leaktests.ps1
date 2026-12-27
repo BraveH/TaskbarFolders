@@ -60,6 +60,10 @@ $runs = @(
     # A paged folder, turned every way there is: wheel, dots, dragging, keys, and closed mid-slide.
     @('pages',           'TbfShell.dll',       80,   0,   @('--pages'),                    0, ''),
     @('debug-pages',     'TbfShellTest_d.dll', 60,   0,   @('--pages'),                    0, ''),
+    # Folders of a size and an order of their own: from the bottom up, by columns, always as large, and larger than the one
+    # they are in. Arrows, the wheel, the scrollbar and moving things in each.
+    @('orders',          'TbfShell.dll',       60,   0,   @('--orders'),                   0, ''),
+    @('debug-orders',    'TbfShellTest_d.dll', 60,   0,   @('--orders'),                   0, ''),
     # Animation effects off (Settings > Accessibility > Visual effects): everything is at once, which
     # is a path of its own through the folder steps, the page turns and the window pictures.
     @('still-nav',       'TbfShellTest_d.dll', 60,   0,   @('--nav'),                      0, ''),

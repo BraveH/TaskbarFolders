@@ -215,6 +215,7 @@ private:
     LRESULT List(WPARAM token, run::Jump what);
     void DropList();
     void ScrollTo(float scroll);
+    void ScrollDown(float by);  // or up, by less than nothing
     void EndDrag();
     // A paged folder. The page being slid to counts as the one shown.
     int PageWanted() const;

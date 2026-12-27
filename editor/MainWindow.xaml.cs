@@ -979,7 +979,7 @@ public partial class MainWindow : Window
 
     // ---- a picture of the window, for checking how it looks --------------------------------
 
-    public void ScreenshotAndClose(string path, string? folder, string? item, bool settings, string? menu, bool fault)
+    public void ScreenshotAndClose(string path, string? folder, string? item, bool settings, string? menu, bool fault, bool pane)
     {
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = -30000;
@@ -1004,11 +1004,12 @@ public partial class MainWindow : Window
         }
         Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
         {
-            var content = (FrameworkElement)Content;
-            var picture = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var content = pane ? Inspector : (FrameworkElement)Content;
+            var size = new Size(content.ActualWidth + content.Margin.Left + content.Margin.Right, content.ActualHeight + content.Margin.Top + content.Margin.Bottom);
+            var picture = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
             var backdrop = new DrawingVisual();
             using (var drawing = backdrop.RenderOpen())
-                drawing.DrawRectangle(Background, null, new Rect(0, 0, content.ActualWidth, content.ActualHeight));
+                drawing.DrawRectangle(Background, null, new Rect(size));
             picture.Render(backdrop);
             picture.Render(content);
             if (opened != null && popup is { Child: FrameworkElement list })

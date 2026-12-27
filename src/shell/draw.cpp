@@ -617,11 +617,8 @@ HRESULT Painter::DrawPage(ID2D1RenderTarget* target, const PageView& view, IconC
 
     // Where something being moved would go: a bar between two, or after the last.
     if (view.landing.before >= 0) {
-        const bool end = view.landing.before >= static_cast<int>(items.size());
-        const Box beside = layout.Cell(end ? static_cast<int>(items.size()) - 1 : view.landing.before, view.scroll);
-        const float x = end ? beside.right : beside.left;
         brush->SetColor(D2D1::ColorF(theme.accent, 1.0f));
-        Fill(target, flip({x - 1.5f, beside.top + 6.0f, x + 1.5f, beside.bottom - 6.0f}), 1.5f, brush.Get());
+        Fill(target, flip(layout.Bar(view.landing.before, view.scroll)), 1.5f, brush.Get());
     }
     if (view.renamed >= 0 && view.name && view.renamed < static_cast<int>(items.size())) {
         const Box cell = layout.Cell(view.renamed, view.scroll);

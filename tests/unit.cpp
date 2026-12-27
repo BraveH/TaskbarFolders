@@ -4,10 +4,13 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "../src/open/destinations.h"
 #include "../src/open/dockplace.h"
@@ -25,6 +28,7 @@
 #include "../src/shell/apps.h"
 #include "../src/shell/cards.h"
 #include "../src/shell/config.h"
+#include "../src/shell/edit.h"
 #include "../src/shell/json.h"
 #include "../src/shell/layout.h"
 #include "../src/shell/look.h"
@@ -262,9 +266,9 @@ void Configuration() {
     if (!config) return;
     Check(config->folders.size() == 4, "a folder without an id is left out");
     const tbf::Folder* c = config->Find(L"TaskbarFolders.Folder.c");
-    Check(c && c->paged && c->maxColumns == 5 && c->maxRows == 3, "pages and a limit, a silly number put right");
+    Check(c && c->paged && c->size.columns == 5 && c->size.rows == 3 && !c->size.exact, "pages and a limit, a silly number put right");
     const tbf::Folder* d = config->Find(L"TaskbarFolders.Folder.d");
-    Check(d && !d->paged && !d->maxColumns && !d->maxRows, "scrolling and the screen's share unless said");
+    Check(d && !d->paged && !d->size.columns && !d->size.rows && !d->fill.chosen, "scrolling and the screen's share unless said");
     Check(config->settings.maxWidthShare > 0.59f && !config->settings.keepTaskbarShown, "settings");
     const tbf::Folder* a = config->Find(L"taskbarfolders.folder.A");
     Check(a && a->items.size() == 2, "found by AppUserModelID, any case");
@@ -303,6 +307,42 @@ void Configuration() {
         Check(Marked(inside, only(L"middle")) && !Marked(inside, only(L"low")) && Marked(deep, only(L"low")), "or only one right in it");
         root.markDirect = true;
         Check(Marked(root, only(L"top")) && !Marked(root, only(L"middle")) && !Marked(root, only(L"low")), "also for a folder on the taskbar");
+    }
+
+    // Size and order come from the folder it is in, unless it has its own.
+    const char* sized =
+        "{\"folders\":[{\"id\":\"a\",\"sizing\":\"grid\",\"maxColumns\":5,\"maxRows\":2,\"exactSize\":true,\"fill\":\"up-left-turning\",\"items\":["
+        "{\"name\":\"As it\",\"kind\":\"folder\",\"items\":[{\"name\":\"Deep\",\"kind\":\"folder\",\"items\":[]}]},"
+        "{\"name\":\"Own\",\"kind\":\"folder\",\"sizing\":\"grid\",\"maxColumns\":7,\"maxRows\":3,\"items\":[{\"name\":\"Below\",\"kind\":\"folder\",\"items\":[]}]},"
+        "{\"name\":\"Share\",\"kind\":\"folder\",\"sizing\":\"screen\",\"fill\":\"left-down\",\"items\":[{\"name\":\"Files\",\"live\":\"C:\\\\\",\"kind\":\"folder\"}]},"
+        "{\"name\":\"Odd\",\"kind\":\"folder\",\"sizing\":\"round\",\"fill\":\"sideways\",\"items\":[]}]}]}";
+    const auto sizes = tbf::ParseConfig(sized, std::strlen(sized), &error);
+    Check(sizes && sizes->folders.size() == 1 && sizes->folders[0].items.size() == 4, "folders with sizes");
+    if (!sizes || sizes->folders.size() != 1 || sizes->folders[0].items.size() != 4) return;
+    const auto is = [](const tbf::Item& folder, int columns, int rows, bool exact) {
+        return folder.size.columns == columns && folder.size.rows == rows && folder.size.exact == exact;
+    };
+    const tbf::Item& top = sizes->folders[0];
+    const tbf::Filling up = {true, true, true, true, true}, left = {false, true, false, false, true};
+    Check(is(top, 5, 2, true) && top.fill == up, "a size and an order are read");
+    Check(is(top.items[0], 5, 2, true) && is(top.items[0].items[0], 5, 2, true) && top.items[0].items[0].fill == up, "and go for the folders inside, however deep");
+    Check(is(top.items[1], 7, 3, false) && is(top.items[1].items[0], 7, 3, false) && top.items[1].fill == up, "but for one with a size of its own, and those in it");
+    Check(is(top.items[2], 0, 0, false) && is(top.items[2].items[0], 0, 0, false) && top.items[2].items[0].fill == left, "the screen's share can be a folder's own, too");
+    Check(is(top.items[3], 5, 2, true) && top.items[3].fill == up, "what cannot be understood is as if it were not there");
+    // In another place, it has what goes there.
+    tbf::Item none;
+    tbf::edit::Address landed;
+    const tbf::edit::Address root = {0, {}};
+    const auto moved = tbf::edit::Apply(*sizes, {tbf::edit::Change::Kind::Move, root.Child(0), root.Child(1), -1}, none, landed);
+    const tbf::Item* there = moved ? tbf::edit::At(*moved, landed) : nullptr;
+    Check(there && there->name == L"As it" && is(*there, 7, 3, false) && is(there->items[0], 7, 3, false), "moved into another folder, a folder has the size from there");
+    for (int i = 0; i < 8; ++i) {
+        tbf::Filling plain, turning;
+        Check(tbf::ReadFill(tbf::kFills[i], plain) && tbf::ReadFill(std::wstring(tbf::kFills[i]) + L"-turning", turning) && plain.chosen &&
+                  !plain.turning && turning.turning && plain.columns == (i >= 4) && plain.columns == turning.columns &&
+                  plain.leftward == (std::wstring(tbf::kFills[i]).find(L"left") != std::wstring::npos) &&
+                  plain.upward == (std::wstring(tbf::kFills[i]).find(L"up") != std::wstring::npos),
+              "each order by its name");
     }
 }
 
@@ -910,6 +950,150 @@ void Layouts() {
     Check(layout.DotX(0) >= 0 && layout.DotX(layout.pages - 1) <= layout.width, "many dots stay on the panel");
 }
 
+// The order in which places are filled. What is checked is what one sees: where the first item is, and which way the others go.
+void Fills() {
+    using namespace tbf::metrics;
+    const tbf::Limits hd = {1920, 1080, 1000, 0.40f, 0.50f};
+    struct Middle {
+        float x, y;
+    };
+    const auto middle = [](const tbf::Box& box) { return Middle{(box.left + box.right) / 2, (box.top + box.bottom) / 2}; };
+    int bad = 0;
+    for (int order = 0; order < 16; ++order)
+        for (const bool paged : {false, true})
+            for (const bool exact : {false, true})
+                for (const int columns : {1, 3, 4})
+                    for (const int rows : {1, 2, 3})
+                        for (int items = 0; items <= 40; ++items) {
+                            tbf::Limits limits = hd;
+                            limits.maxColumns = columns;
+                            limits.maxRows = rows;
+                            limits.exact = exact;
+                            limits.paged = paged;
+                            tbf::ReadFill(std::wstring(tbf::kFills[order % 8]) + (order >= 8 ? L"-turning" : L""), limits.fill);
+                            const tbf::Filling& fill = limits.fill;
+                            const tbf::Layout layout = tbf::LayoutFor(items, 0, limits);
+                            const auto good = [&](bool holds, const char* what) {
+                                if (!holds && ++bad <= 10)
+                                    std::printf("  order %d, %s%s %dx%d of %d: ", order, exact ? "exact " : "", paged ? "pages" : "scrolling", columns, rows, items);
+                                if (!holds) Check(false, what);
+                            };
+                            if (exact) good(layout.columns == columns && layout.visibleRows == rows, "an exact page has as many places as asked for");
+                            else good(layout.columns <= columns && layout.visibleRows <= rows, "another no more than that");
+                            good(layout.Scrolls() || layout.Pages() ? items > columns * rows : items <= columns * rows, "and goes on only if there is more than fits");
+                            std::vector<char> taken(static_cast<size_t>(layout.columns) * (paged ? layout.pages * layout.visibleRows : layout.rows));
+                            std::vector<char> usedColumn(layout.columns);
+                            for (int i = 0; i < items; ++i) {
+                                const float scroll = layout.Reveal(i, 0);
+                                const tbf::Box cell = layout.Cell(i, scroll);
+                                const auto at = middle(cell);
+                                good(scroll >= 0 && scroll <= layout.MaxScroll() + 0.01f, "any item can be brought into view");
+                                good(cell.left >= layout.gridLeft - 0.01f && cell.right <= layout.gridLeft + layout.columns * kCellWidth + 0.01f &&
+                                         cell.top >= layout.gridTop - 0.01f && cell.bottom <= layout.gridTop + layout.GridHeight() + 0.01f, "and is wholly in the grid then");
+                                good(layout.ItemAt(at.x, at.y, scroll) == i, "it is found where it is drawn");
+                                const tbf::Layout::Spot spot = layout.SpotOf(i);
+                                const size_t place = static_cast<size_t>((spot.page * layout.visibleRows + spot.row) * layout.columns + spot.column);
+                                good(place < taken.size() && !taken[place], "no two are in one place");
+                                if (place < taken.size()) taken[place] = 1;
+                                usedColumn[spot.column] = 1;
+                                int first = 0, last = 0;
+                                layout.InView(scroll, first, last);
+                                good(first <= i && i < last, "and it is drawn");
+                                if (i < layout.PerPage()) good(layout.Reveal(i, 0) == 0, "the first ones are in view at the start");
+                                // The next one: beside it the way the line goes, or in the next line.
+                                if (i + 1 == items || (i + 1) % layout.PerPage() == 0) continue;
+                                const tbf::Box next = layout.Cell(i + 1, scroll);
+                                const float x = (next.left - cell.left) / kCellWidth, y = (next.top - cell.top) / layout.cellHeight;
+                                const float along = fill.columns ? y : x, across = fill.columns ? x : y;
+                                const bool back = fill.columns ? fill.upward : fill.leftward, other = fill.columns ? fill.leftward : fill.upward;
+                                if ((i + 1) % layout.PerLine()) good(across == 0 && (fill.turning ? std::fabs(along) == 1 : along == (back ? -1 : 1)), "the next is beside it");
+                                else good(across == (other ? -1 : 1) && (!fill.turning || along == 0), "or begins the next line");
+                                const tbf::Layout::Way on = layout.Onward(i);
+                                if ((i + 1) % layout.PerLine()) good(on.x == x && on.y == y, "which is the way it goes on");
+                                good(layout.Toward(i, on) == i + 1 && layout.Toward(i + 1, {-layout.Onward(i + 1).x, -layout.Onward(i + 1).y}) == i, "the arrows go there and back");
+                                // Across the lines an arrow goes to the one it points to.
+                                for (const int by : {-1, 1}) {
+                                    const tbf::Layout::Way way = fill.columns ? tbf::Layout::Way{by, 0} : tbf::Layout::Way{0, by};
+                                    const int to = layout.Toward(i, way);
+                                    if (to < 0 || to >= items || to / layout.PerPage() != i / layout.PerPage()) continue;
+                                    const tbf::Box beside = layout.Cell(to, scroll);
+                                    good(beside.left == cell.left + way.x * kCellWidth && beside.top == cell.top + way.y * layout.cellHeight, "the arrows go where they point");
+                                }
+                            }
+                            if (items) {
+                                const tbf::Layout::Spot first = layout.SpotOf(0);
+                                good(first.page == 0 && first.column == (fill.leftward ? layout.columns - 1 : 0) &&
+                                         first.row == (fill.upward ? (paged ? layout.visibleRows : layout.rows) - 1 : 0), "the first is in its corner");
+                                if (!exact && !layout.Scrolls() && !layout.Pages())
+                                    good(std::find(usedColumn.begin(), usedColumn.end(), 0) == usedColumn.end(), "no column is empty unless asked for");
+                            }
+                            // The empty places: nothing is there, and something dropped on one goes to the end.
+                            const float end = layout.MaxScroll();
+                            for (int row = 0; row < layout.visibleRows; ++row)
+                                for (int column = 0; column < layout.columns; ++column) {
+                                    const float x = layout.gridLeft + (column + 0.5f) * kCellWidth, y = layout.gridTop + (row + 0.5f) * layout.cellHeight;
+                                    if (layout.ItemAt(x, y, end) >= 0) continue;
+                                    const tbf::Landing landing = tbf::LandingAt(layout, x, y, end, -1, [](int) { return true; });
+                                    good(landing.into < 0 && landing.before == (items ? items : -1), "an empty place is the end");
+                                }
+                        }
+    Check(bad == 0, "every order fills every page as it should");
+
+    // Between two: on the side one comes from, or the other. In the middle, a folder takes it in.
+    for (int order = 0; order < 16; ++order) {
+        tbf::Limits limits = hd;
+        limits.maxColumns = limits.maxRows = 3;
+        tbf::ReadFill(std::wstring(tbf::kFills[order % 8]) + (order >= 8 ? L"-turning" : L""), limits.fill);
+        const tbf::Layout layout = tbf::LayoutFor(9, 0, limits);
+        const auto none = [](int) { return false; };
+        for (int i = 0; i < 9; ++i) {
+            const auto at = middle(layout.Cell(i, 0));
+            const tbf::Layout::Way on = layout.Onward(i);
+            const float x = on.x * kCellWidth * 0.4f, y = on.y * layout.cellHeight * 0.4f;
+            Check(tbf::LandingAt(layout, at.x - x, at.y - y, 0, -1, none).before == i && tbf::LandingAt(layout, at.x + x, at.y + y, 0, -1, none).before == i + 1,
+                  "in front of an item, or after it");
+            Check(tbf::LandingAt(layout, at.x, at.y, 0, -1, [](int) { return true; }).into == i, "or into it");
+            const tbf::Box bar = layout.Bar(i, 0);
+            const auto shown = middle(bar);
+            Check(std::fabs(shown.x - (at.x - on.x * kCellWidth / 2)) < 2 && std::fabs(shown.y - (at.y - on.y * layout.cellHeight / 2)) < 2 &&
+                      (bar.right - bar.left < bar.bottom - bar.top) == (on.x != 0),
+                  "with a bar there");
+        }
+        const auto last = middle(layout.Cell(8, 0)), bar = middle(layout.Bar(9, 0));
+        Check((bar.x - last.x) * layout.Onward(8).x + (bar.y - last.y) * layout.Onward(8).y > 20, "and one after the last");
+    }
+
+    // From the lowest row up: it opens at the bottom, and what comes later is above.
+    tbf::Limits rising = hd;
+    rising.maxColumns = 4;
+    rising.maxRows = 2;
+    tbf::ReadFill(L"right-up", rising.fill);
+    const tbf::Layout tall = tbf::LayoutFor(30, 0, rising);
+    Check(tall.Scrolls() && tall.ThumbTop(0) + tall.ThumbHeight() == tall.gridTop + tall.GridHeight() && tall.ThumbTop(tall.MaxScroll()) == tall.gridTop,
+          "the scrollbar begins at the bottom");
+    Check(tall.Cell(0, 0).bottom == tall.gridTop + tall.GridHeight() && tall.Cell(4, 0).top == tall.gridTop && tall.Cell(8, tall.cellHeight).top == tall.gridTop,
+          "the second row is above the first");
+    // As one reads: turned round only if it was said which side is meant.
+    tbf::Filling own, reading;
+    tbf::ReadFill(L"right-down", own);
+    Check(!own.Within(false).leftward && own.Within(true).leftward && !reading.Within(true).leftward, "left is the screen's left, in any language");
+
+    // Exactly so many, however few there are; and as many as the screen has room for.
+    tbf::Limits whole = hd;
+    whole.maxColumns = 6;
+    whole.maxRows = 4;
+    whole.exact = true;
+    const tbf::Layout none = tbf::LayoutFor(0, 0, whole), one = tbf::LayoutFor(1, 0, whole);
+    Check(one.columns == 6 && one.visibleRows == 4 && !one.Scrolls() && one.width == 6 * kCellWidth + 2 * kPadding && none.width == one.width && none.bodyHeight == one.bodyHeight,
+          "empty or with one item, it is as large as asked for");
+    Check(tbf::LayoutFor(24, 0, whole).bodyHeight == one.bodyHeight && tbf::LayoutFor(25, 0, whole).bodyHeight == one.bodyHeight && tbf::LayoutFor(25, 0, whole).Scrolls(), "and stays so");
+    whole.maxColumns = whole.maxRows = 100;
+    const tbf::Layout most = tbf::LayoutFor(3, 0, whole);
+    Check(most.width <= 1920 - 2 * kScreenMargin && Tall(most) <= whole.roomTall, "but not beyond the screen");
+    whole.maxColumns = whole.maxRows = 0;
+    Check(tbf::LayoutFor(3, 0, whole).columns == 3, "the screen's share is never exact");
+}
+
 // The panel hands what was chosen to TbfOpen.exe on its command line.
 void CommandLines() {
     const wchar_t* const values[] = {L"", L"plain", L"two words", L"C:\\folder with space\\", L"a \"quoted\" word",
@@ -1164,6 +1348,7 @@ int main(int argc, char** argv) {
     MenuRows();
     ProgramLists();
     Layouts();
+    Fills();
     FolderChecks();
     std::printf(g_failed ? "%d check(s) failed\n" : "all checks passed\n", g_failed);
     return g_failed != 0;

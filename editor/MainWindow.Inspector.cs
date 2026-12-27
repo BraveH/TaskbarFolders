@@ -220,40 +220,11 @@ public partial class MainWindow
             {
                 folder.View = chosen == 1 ? "pages" : null;
                 Changed();
-            });
-
-            Section(Inspector, "Size of the panel");
-            var grid = folder.Sizing == "grid";
-            Segments(Inspector, "sizing", new[] { "Screen share", "Rows × columns" }, grid ? 1 : 0, chosen =>
-            {
-                folder.Sizing = chosen == 1 ? "grid" : null;
-                if (chosen == 1)
-                {
-                    folder.MaxColumns ??= 4;
-                    folder.MaxRows ??= 3;
-                }
-                Changed();
                 ShowInspector();
             });
-            if (grid)
-            {
-                Stepper(Inspector, "Columns", folder.MaxColumns ?? 4, 1, 100, n => n.ToString(), n => folder.MaxColumns = n);
-                Stepper(Inspector, "Rows", folder.MaxRows ?? 3, 1, 100, n => n.ToString(), n => folder.MaxRows = n);
-                Caption(Inspector, "The most it shows at once, here and in every folder opened from here.");
-            }
-            else
-            {
-                Caption(Inspector, T("Up to {0}% of the screen's width and {1}% of its height (see Settings), here and in every folder opened from here.",
-                    config.Settings.MaxWidthPercent, config.Settings.MaxHeightPercent));
-            }
         }
-
-        // With rows and columns given, the root decides; a folder's own column count would fight it.
-        if (RootOf(folder).Sizing != "grid")
-        {
-            Section(Inspector, "Layout");
-            Stepper(Inspector, "Columns", folder.Columns, 0, 64, n => n == 0 ? T("Automatic") : n.ToString(), n => folder.Columns = n);
-        }
+        ShowSize(folder);
+        ShowFill(folder);
 
         if (!folder.IsLive)
         {
@@ -277,6 +248,109 @@ public partial class MainWindow
 
         Inspector.Children.Add(new Separator { Margin = new Thickness(-8, 18, -8, 4) });
         Action(Line(Inspector), "Remove folder", () => Remove(folder), "Danger");
+    }
+
+    // The folder that decides something for this one: itself, or the nearest it is in for which that has been chosen.
+    Node Decides(Node folder, Func<Node, string?> chosen)
+    {
+        var path = PathTo(folder);
+        return path.LastOrDefault(one => chosen(one) != null) ?? path[0];
+    }
+
+    // How large the panel gets.
+    void ShowSize(Node folder)
+    {
+        Section(Inspector, "Size of the panel");
+        var inside = !IsRoot(folder);
+        var from = Decides(folder, one => one.Sizing);
+        var grid = from.Sizing == "grid";
+        var labels = new List<string> { "Screen share", "Rows × columns" };
+        if (inside) labels.Insert(0, "Same as parent");
+        Segments(Inspector, "sizing", labels.ToArray(), inside && folder.Sizing == null ? 0 : labels.Count - (grid ? 1 : 2), chosen =>
+        {
+            var asked = labels.Count - 1 - chosen;  // 0: rows and columns, 1: the screen's share, 2: as the folder it is in
+            if (asked == 0)
+            {
+                folder.MaxColumns ??= grid ? from.MaxColumns : null;
+                folder.MaxRows ??= grid ? from.MaxRows : null;
+                folder.MaxColumns ??= 4;
+                folder.MaxRows ??= 3;
+            }
+            folder.Sizing = asked == 0 ? "grid" : asked == 1 && inside ? "screen" : null;
+            folder.Columns = 0;
+            Changed();
+            ShowInspector();
+        });
+        int columns = from.MaxColumns ?? 4, rows = from.MaxRows ?? 3;
+        if (inside && folder.Sizing == null)
+        {
+            Caption(Inspector, !grid ? T("As “{0}”: up to {1}% of the screen's width and {2}% of its height.", from.Name, config.Settings.MaxWidthPercent, config.Settings.MaxHeightPercent)
+                : from.ExactSize == true ? T("As “{0}”: always {1} × {2} (rows × columns).", from.Name, rows, columns)
+                : T("As “{0}”: at most {1} × {2} (rows × columns).", from.Name, rows, columns));
+        }
+        else
+        {
+            if (grid)
+            {
+                Stepper(Inspector, "Rows", rows, 1, 100, n => n.ToString(), n => folder.MaxRows = n);
+                Stepper(Inspector, "Columns", columns, 1, 100, n => n.ToString(), n => folder.MaxColumns = n);
+                Switch(Inspector, "Always exactly this size", folder.ExactSize == true, value =>
+                {
+                    folder.ExactSize = value ? true : null;
+                    Changed();
+                    ShowInspector();
+                });
+                Caption(Inspector, folder.ExactSize == true ? "Every page has this many places, as far as the screen has room. Those without an item stay empty."
+                    : "The most it shows at once. With less in it the panel is smaller.");
+            }
+            else
+            {
+                Caption(Inspector, T("Up to {0}% of the screen's width and {1}% of its height (see Settings).", config.Settings.MaxWidthPercent, config.Settings.MaxHeightPercent));
+            }
+            Caption(Inspector, "The folders inside it have the same size, unless you choose another one for them.");
+        }
+        // Nothing asks for such a number any more, but one that was given counts until it is taken back.
+        if (!grid && folder.Columns > 0)
+            Stepper(Inspector, "Columns", folder.Columns, 0, 64, n => n == 0 ? T("Automatic") : n.ToString(), n => folder.Columns = n);
+    }
+
+    // In which order its places are filled.
+    void ShowFill(Node folder)
+    {
+        Section(Inspector, "Filling order");
+        var inside = !IsRoot(folder);
+        var from = Decides(folder, one => one.Fill);
+        var (which, turns) = Fills.Read(from.Fill, FlowDirection == FlowDirection.RightToLeft);
+        void Choose(string? fill)
+        {
+            folder.Fill = fill;
+            Changed();
+            ShowInspector();
+        }
+        // The usual one is left out at the top: it goes with the language, and the folders inside have it from there.
+        void Take(int one, bool turning) => Choose(!inside && !turning && one == Fills.Read(null, FlowDirection == FlowDirection.RightToLeft).Which ? null : Fills.Written(one, turning));
+        if (inside)
+        {
+            Segments(Inspector, "fillFrom", new[] { "Same as parent", "Its own" }, folder.Fill == null ? 0 : 1, chosen => Choose(chosen == 0 ? null : Fills.Written(which, turns)));
+            Inspector.Children.Add(new Border { Height = 8 });
+        }
+        var tiles = new UniformGrid { Columns = 4, Margin = new Thickness(-3, 0, -3, 0) };
+        for (var i = 0; i < Fills.All.Length; i++)
+        {
+            var one = i;
+            var name = T(Fills.All[i].Name);
+            var tile = new RadioButton { Content = Fills.Draw(i, turns), GroupName = "fill", Style = (Style)FindResource("Choice"), IsChecked = i == which, ToolTip = name };
+            System.Windows.Automation.AutomationProperties.SetName(tile, name);
+            tile.Click += (_, _) => Take(one, turns);
+            tiles.Children.Add(tile);
+        }
+        Inspector.Children.Add(tiles);
+        Switch(Inspector, "Back and forth", turns, value => Take(which, value));
+        var said = T(Fills.All[which].Name) + ".";
+        if (turns) said += " " + T("Every other line runs the other way.");
+        if (inside && folder.Fill == null) said = T("As “{0}”:", from.Name) + " " + said;
+        if (Fills.Rises(which) && RootOf(folder).View != "pages") said += " " + T("If it scrolls, it opens at the bottom.");
+        Caption(Inspector, said);
     }
 
     // Whether it holds what is put in it, or shows a directory.

@@ -71,6 +71,8 @@ Known ReadLines(const std::wstring& directory, const wchar_t* name, const Item& 
         if (!parts[4].empty()) item.icon = directory + L"\\" + std::wstring(parts[4]);
         item.most = folder.most;
         item.byName = folder.byName;
+        item.size = folder.size;
+        item.fill = folder.fill;
         items.push_back(std::move(item));
     }
     return !begun ? Known::Nothing : first[0] == L"ok" ? Known::Listed : first[0] == L"part" ? Known::Partly : Known::Unreadable;

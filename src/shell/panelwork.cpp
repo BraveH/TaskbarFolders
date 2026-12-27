@@ -125,6 +125,8 @@ void Panel::StartSearch(wchar_t first) {
         page.own->live = files->live;
         page.own->byName = files->byName;
         page.own->most = files->most;
+        page.own->size = files->size;  // for the directories among them; what is found is shown as ever
+        page.own->fill = files->fill;
     } else {
         page.within = Current().at;
     }
@@ -561,7 +563,7 @@ bool Panel::GoOn(POINTF at, ULONGLONG& edge) {
     if (layout.Scrolls()) {
         const float by = at.y < top + kEdge ? -9.0f : at.y > bottom - kEdge ? 9.0f : 0.0f;
         const float was = Current().scroll;
-        if (by != 0.0f) ScrollTo(was + by);
+        if (by != 0.0f) ScrollDown(by);
         return Current().scroll != was;
     }
     if (!layout.Pages() || slide_.running) return false;

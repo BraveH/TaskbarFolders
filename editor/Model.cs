@@ -31,12 +31,16 @@ public sealed class Node : INotifyPropertyChanged
     [JsonPropertyName("workingDir")] public string WorkingDir { get; set; } = "";
     [JsonPropertyName("icon")] public string Icon { get; set; } = "";
     [JsonPropertyName("runAsAdmin")] public bool RunAsAdmin { get; set; }
-    [JsonPropertyName("columns")] public int Columns { get; set; }    // 0: chosen by the panel
-    // Root folders, for them and every folder opened from them. Left out of the file unless chosen.
+    // Within the screen's share. 0: chosen by the panel, as it is unless a version before 1.8 was told a number.
+    [JsonPropertyName("columns")] public int Columns { get; set; }
+    // Root folders, for them and every folder opened from them.
     [JsonPropertyName("view")] public string? View { get; set; }      // "pages"; null scrolls
-    [JsonPropertyName("sizing")] public string? Sizing { get; set; }  // "grid"; null: the screen's share
+    // Any folder: "grid", or "screen" for the screen's share. Null: as the folder it is in, and at the top the screen's share.
+    [JsonPropertyName("sizing")] public string? Sizing { get; set; }
     [JsonPropertyName("maxColumns")] public int? MaxColumns { get; set; }  // with "grid"
     [JsonPropertyName("maxRows")] public int? MaxRows { get; set; }
+    [JsonPropertyName("exactSize")] public bool? ExactSize { get; set; }  // no fewer, either
+    [JsonPropertyName("fill")] public string? Fill { get; set; }  // one of Fills; null: as the folder it is in, or as one reads
     // A live folder shows what is in this directory at the moment (src\shell\live.h): a path, or
     // shell:Downloads and the like. What was in it before stays in Items, unseen.
     [JsonPropertyName("live")] public string? Live { get; set; }

@@ -783,6 +783,31 @@ static class Program
         Check(Pixels(shown).Length == after.Length, "a name that has been emptied has one too");
     }
 
+    // The orders are named here and in the panel's code, whose side of it is in tests\unit.cpp.
+    static void SizesAndOrders([System.Runtime.CompilerServices.CallerFilePath] string here = "")
+    {
+        var panel = File.ReadAllText(Path.Combine(Path.GetDirectoryName(here)!, @"..\..\src\shell\fill.h"));
+        var known = System.Text.RegularExpressions.Regex.Match(panel, @"kFills\[\] = \{(.*?)\};").Groups[1].Value;
+        Check(string.Join(", ", Fills.All.Select(one => $"L\"{one.Key}\"")) == known, "the panel knows the same orders");
+        for (var i = 0; i < Fills.All.Length; i++)
+            foreach (var turns in new[] { false, true })
+                Check(Fills.Read(Fills.Written(i, turns), false) == (i, turns) && Fills.Read(Fills.Written(i, turns), true) == (i, turns), "each is read as it was written");
+        Check(Fills.Read(null, false) == (0, false) && Fills.Read(null, true) == (1, false) && Fills.Read("sideways", false) == (0, false), "none is as one reads");
+
+        var store = new Store(Fresh());
+        var config = With("Work");
+        store.Save(config);
+        var text = File.ReadAllText(store.ConfigPath);
+        Check(!text.Contains("sizing") && !text.Contains("exactSize") && !text.Contains("fill"), "nothing is written that has not been chosen");
+        var inside = Node.NewFolder("Inside");
+        (inside.Sizing, inside.MaxColumns, inside.MaxRows, inside.ExactSize, inside.Fill) = ("grid", 6, 2, true, Fills.Written(6, true));
+        config.Folders[0].Items!.Add(inside);
+        store.Save(config);
+        var read = store.Load().Folders[0].Items![0];
+        Check(read is { Sizing: "grid", MaxColumns: 6, MaxRows: 2, ExactSize: true, Fill: "up-right-turning" }, "a folder in another keeps its own size and order");
+        Directory.Delete(store.Directory, true);
+    }
+
     // What each file manager is started with; the opener's side of it is in tests\unit.cpp.
     static void FileManagersKnown()
     {
@@ -1052,6 +1077,7 @@ static class Program
         SignsOnPictures();
         InitialsFollowTheName();
         MenusOfThePins();
+        SizesAndOrders();
         FileManagersKnown();
         PinsWithAReason();
         PinsWindowsAsksAbout();

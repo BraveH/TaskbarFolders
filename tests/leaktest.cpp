@@ -77,6 +77,7 @@ struct Options {
     bool launch;   // start programs for real (tests\noop.cpp) instead of the dry run
     bool preview;  // show an item's open windows, as hovering over it does
     bool pages;    // turn the pages of a paged folder every way there is
+    bool orders;   // folders of a size and an order of their own
     bool pins;     // ask for folders to be pinned, as the editor does
     bool follow;   // say that the pin's button has moved, as TbfOpen.exe does while a folder is shown
     bool work;     // search, ask before opening everything, rename, move, remove and put back
@@ -1851,6 +1852,104 @@ void OpenAndWork(HWND window, int cycle) {
     }
 }
 
+// make-testdata.ps1: folder "ordered", always four by two and filled from the bottom left up, with fourteen items. The first
+// is a folder that has the same, the second one of seven by four that is filled down the columns from the right, every other
+// one back up, and the third as large as the screen allows.
+void OpenInOrder(HWND window, int cycle) {
+    constexpr wchar_t kOrdered[] = L"TaskbarFolders.Folder.ordered";
+    Toggle(window, true, kOrdered);
+    const auto seen = [&](int item) { return Ask(window, tbf::Query::Cell, item) != -1; };
+    const auto x = [&](int item) { return GET_X_LPARAM(Ask(window, tbf::Query::Cell, item)); };
+    const auto y = [&](int item) { return GET_Y_LPARAM(Ask(window, tbf::Query::Cell, item)); };
+    const auto scroll = [&] { return Ask(window, tbf::Query::Scroll); };
+    const auto selected = [&] { return Ask(window, tbf::Query::Selected); };
+    const auto press = [&](WPARAM key, int item, const wchar_t* what) {
+        Key(window, key);
+        Expect(selected() == item, what);
+    };
+    const LRESULT most = Ask(window, tbf::Query::MaxScroll);
+    Expect(Ask(window, tbf::Query::Items) == 14 && scroll() == 0 && most > 0 && seen(0) && seen(7) && !seen(8), L"it opens where the first item is");
+    Expect(x(1) > x(0) && y(1) == y(0) && x(4) == x(0) && y(4) < y(0), L"to the right, and then up");
+    const LRESULT thumb = Ask(window, tbf::Query::Thumb);
+    Wheel(window, WM_MOUSEWHEEL, -WHEEL_DELTA);
+    Expect(scroll() == 0, L"below the first there is nothing");
+    Wheel(window, WM_MOUSEWHEEL, WHEEL_DELTA);
+    Expect(scroll() > 0 && seen(8) && !seen(0) && GET_Y_LPARAM(Ask(window, tbf::Query::Thumb)) < GET_Y_LPARAM(thumb), L"the wheel goes up to the others");
+    Wheel(window, WM_MOUSEWHEEL, -WHEEL_DELTA);
+    Expect(scroll() == 0 && Ask(window, tbf::Query::Thumb) == thumb, L"and down again");
+    const LPARAM above = MAKELPARAM(GET_X_LPARAM(thumb), GET_Y_LPARAM(thumb) - 2000);
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, thumb);
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, above);
+    SendMessageW(window, WM_LBUTTONUP, 0, above);
+    Expect(scroll() == most && seen(13) && y(13) < y(8), L"the scrollbar goes to the last");
+    Click(window, MAKELPARAM(x(13) + (x(13) - x(12)), y(13)));
+    Expect(Ask(window, tbf::Query::Open) == 1 && Ask(window, tbf::Query::Depth) == 0, L"an empty place is nothing to click");
+
+    press(VK_HOME, 0, L"Home is the first, wherever that is");
+    Expect(scroll() == 0, L"and it is in view");
+    press(VK_UP, 4, L"up to the next row");
+    press(VK_UP, 8, L"and the one after");
+    Expect(scroll() > 0 && seen(8), L"which comes into view");
+    press(VK_RIGHT, 9, L"to the right");
+    press(VK_DOWN, 5, L"down");
+    press(VK_LEFT, 4, L"to the left");
+    press(VK_PRIOR, 12, L"Page Up is a page up");
+    press(VK_NEXT, 4, L"and Page Down one down");
+    press(VK_END, 13, L"End is the last");
+    press(VK_UP, 13, L"with nothing above it");
+
+    // Moved by keys, by hand to an empty place, which is the end, and back in front of another.
+    press(VK_HOME, 0, L"the first again");
+    press(VK_RIGHT, 1, L"and the second");
+    WithControl(window, VK_UP);
+    Expect(selected() == 5, L"with Ctrl it is moved up");
+    WithControl(window, VK_DOWN);
+    Expect(selected() == 1, L"and down");
+    Key(window, VK_END);
+    const auto move = [&](int item, LPARAM to) {
+        SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON | MK_CONTROL, Ask(window, tbf::Query::Cell, item));
+        SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, Beside(Ask(window, tbf::Query::Cell, item), 12));
+        SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, to);
+        SendMessageW(window, WM_LBUTTONUP, 0, to);
+    };
+    const int step = x(13) - x(12);
+    move(9, MAKELPARAM(x(13) + 2 * step, y(13)));
+    Expect(selected() == 13, L"let go over an empty place it is the last");
+    move(13, Beside(Ask(window, tbf::Query::Cell, 9), -step * 2 / 5));
+    Expect(selected() == 9, L"and between two it is there");
+
+    // The folders inside.
+    Key(window, VK_HOME);
+    const LRESULT first = Ask(window, tbf::Query::Cell, 0);
+    Click(window, first);
+    Expect(Ask(window, tbf::Query::Depth) == 1 && Ask(window, tbf::Query::Items) == 3 && Ask(window, tbf::Query::Cell, 0) == first && x(1) > x(0),
+           L"the one inside is as large, though there is little in it, and in the same order");
+    Key(window, VK_BACK);
+    Click(window, Ask(window, tbf::Query::Cell, 1));
+    RECT whole = {};
+    GetClientRect(window, &whole);
+    bool all = Ask(window, tbf::Query::Items) == 30;
+    for (int i = 0; i < 28; ++i) {
+        const POINT at = {x(i), y(i)};
+        all = all && seen(i) && PtInRect(&whole, at);
+    }
+    Expect(all && !seen(28), L"one of its own size shows all of that, within the window");
+    Expect(x(0) == x(3) && y(3) > y(0) && x(4) < x(3) && y(4) == y(3) && y(5) < y(4) && x(7) == x(4) && y(7) == y(0) && x(8) < x(7), L"in its own order");
+    press(VK_HOME, 0, L"its first");
+    press(VK_DOWN, 1, L"down the column");
+    press(VK_LEFT, 6, L"across to the next one, which goes up");
+    press(VK_UP, 7, L"and on in that");
+    press(VK_UP, 8, L"then into the third");
+    press(VK_RIGHT, 7, L"and back");
+    press(VK_END, 29, L"the last");
+    Expect(scroll() > 0 && seen(29), L"which is further down");
+    Key(window, VK_BACK);
+    Click(window, Ask(window, tbf::Query::Cell, 2));
+    Expect(Ask(window, tbf::Query::Items) == 9 && seen(8) && y(4) > y(0), L"one that is as large as the screen allows, filled down");
+    if (cycle % 2) Key(window, VK_BACK);
+    Toggle(window, false, kOrdered);
+}
+
 // The list as TbfOpen.exe writes it (shell\live.h), for the folder make-testdata.ps1 calls "Files".
 // With `typed`, what a search for that has found.
 void WriteFiles(const std::wstring& directory, int count, int from, const wchar_t* typed = nullptr) {
@@ -2374,6 +2473,11 @@ void OpenAndClose(HWND window, const Options& options, int cycle) {
         if (options.paced) HideNow(window);
         return;
     }
+    if (options.orders) {
+        OpenInOrder(window, cycle);
+        if (options.paced) HideNow(window);
+        return;
+    }
     if (options.preview) return OpenAndLook(window, cycle);
     if (options.launch) return OpenAndStart(window, cycle);
     if (options.nav) ChangeConfig(cycle);
@@ -2407,6 +2511,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     wprintf(L"Open and close x %d%s%s%s%s\n", cycles, options.paced ? L", paced" : L"",
             options.nav ? L", with navigation" : L"", options.launch ? L", starting a program each time" : L"",
             options.pages    ? L", turning pages"
+            : options.orders ? L", in sizes and orders of their own"
             : options.follow ? L", following the button"
             : options.dock   ? L", from the Dock of RustyFiles"
             : options.menus  ? L", with menus, from the Dock and from the taskbar"
@@ -2438,7 +2543,7 @@ int Cycles(const wchar_t* path, int cycles, const Options& options) {
     // Heap size was measured to level off at about 2000 fast opens; anything less counts
     // the filling of caches as growth.
     const int warmUp = options.paced ? std::min(200, cycles)
-                       : options.nav || options.pages || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.drop || options.marks || options.icons || options.styled
+                       : options.nav || options.pages || options.orders || options.pins || options.follow || options.dock || options.menus || options.work || options.files || options.drop || options.marks || options.icons || options.styled
                            ? std::min(600, cycles)
                                                       : std::min(2000, cycles);
     const int step = cycles >= 24 ? cycles / 24 : 1;
@@ -2665,6 +2770,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (wcscmp(argv[i], L"--launch") == 0) options.launch = true;
         else if (wcscmp(argv[i], L"--preview") == 0) options.preview = true;
         else if (wcscmp(argv[i], L"--pages") == 0) options.pages = true;
+        else if (wcscmp(argv[i], L"--orders") == 0) options.orders = true;
         else if (wcscmp(argv[i], L"--pins") == 0) options.pins = true;
         else if (wcscmp(argv[i], L"--follow") == 0) options.follow = true;
         else if (wcscmp(argv[i], L"--dock") == 0) options.dock = true;

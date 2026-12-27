@@ -57,6 +57,13 @@ $config = [ordered]@{
 # For the runs with pages: a root folder cut into pages of four by two, a folder inside it first.
 $config.folders += [ordered]@{ id = 'paged'; name = 'Paged'; view = 'pages'; sizing = 'grid'; maxColumns = 4; maxRows = 2
     items = @($sub) + @(1..29 | ForEach-Object { New-App $_ "$($names[$_ % $names.Count]) $_" }) }
+# For the runs with sizes and orders: always four by two, filled from the bottom left up; in it a folder that has the same,
+# one with a size and an order of its own, larger than any other there, and one as large as the screen allows.
+$own = [ordered]@{ kind = 'folder'; name = 'Own'; sizing = 'grid'; maxColumns = 7; maxRows = 4; exactSize = $true; fill = 'down-left-turning'
+    items = @(0..29 | ForEach-Object { New-App $_ "Own $_" }) }
+$config.folders += [ordered]@{ id = 'ordered'; name = 'Ordered'; sizing = 'grid'; maxColumns = 4; maxRows = 2; exactSize = $true; fill = 'right-up'
+    items = @([ordered]@{ kind = 'folder'; name = 'Same'; items = @(0..2 | ForEach-Object { New-App $_ "Same $_" }) }, $own,
+        [ordered]@{ kind = 'folder'; name = 'Screen'; sizing = 'screen'; fill = 'right-down'; items = @(0..8 | ForEach-Object { New-App $_ "Screen $_" }) }) + @(3..13 | ForEach-Object { New-App $_ "Item $_" }) }
 # For the pin runs: a folder under the identity of the first test pin.
 $config.folders += [ordered]@{ id = 'pinned'; appId = 'TaskbarFolders.SpikeTest'; name = 'Pinned'; items = @() }
 # For the preview runs: items standing for windows the leak test makes itself.

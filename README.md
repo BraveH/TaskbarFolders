@@ -238,12 +238,20 @@ they are in the folder. Nothing of what you drag is read inside Explorer.
 
 ## How big, and what when it does not fit
 
-Set on each folder that is pinned to the taskbar; it holds for every folder opened from it.
+On each folder's page in the settings window:
 
 - **Size of the panel**: up to a share of the screen's width and height (the default; the shares
-  are in Settings), or at most so many rows and columns.
-- **When it doesn't all fit**: scroll, or pages. Pages turn with the mouse wheel, a touchpad swipe,
-  dragging, the dots below, the arrow keys or Page Up and Page Down.
+  are in Settings), or rows × columns. That is the most the panel shows at once; with **Always exactly this size**
+  every page has just so many places, and those without an item stay empty.
+- **Filling order**: where the first item goes, and which way the others follow it. Choose the arrow that goes the way you
+  want: along the rows or down the columns, from any of the four corners. With **Back and forth** every other row or
+  column runs the other way. An order that begins at the bottom opens there, and scrolls up.
+
+A folder inside another has the same size and order as that one, unless you choose its own.
+
+- **When it doesn't all fit**: scroll, or pages. This is set on the folder on the taskbar and holds for every folder opened
+  from it. Pages turn with the mouse wheel, a touchpad swipe, dragging, the dots below, the arrow keys or Page Up and
+  Page Down.
 
 ## Live folders
 

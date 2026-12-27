@@ -171,6 +171,30 @@ HRESULT Panel::CreateSlot(Slot& slot) {
     return hr;
 }
 
+// How a folder is laid out in the room there is.
+static Limits LimitsFor(Limits limits, const Item& folder, bool mirrored) {
+    limits.maxColumns = folder.size.columns;
+    limits.maxRows = folder.size.rows;
+    limits.exact = folder.size.exact;
+    limits.fill = folder.fill.Within(mirrored);
+    return limits;
+}
+
+// How large the body may get, of a folder's page and of those of the folders inside it.
+struct Extent {
+    float wide, tall;
+};
+static Extent MostOf(const Item& folder, const Limits& room) {
+    const Limits limits = LimitsFor(room, folder, false);
+    Extent most = {WidthLimit(limits), HeightLimit(limits, kTallestCell) - CalloutTall(limits)};
+    for (const Item& inside : folder.items) {
+        if (!inside.isFolder) continue;
+        const Extent its = MostOf(inside, room);
+        most = {(std::max)(most.wide, its.wide), (std::max)(most.tall, its.tall)};
+    }
+    return most;
+}
+
 Page Panel::PageOf(const Item& folder, const edit::Address& at) {
     Page page;
     page.folder = &folder;
@@ -183,6 +207,8 @@ Page Panel::PageOf(const Item& folder, const edit::Address& at) {
         page.own->most = folder.most;
         page.own->byName = folder.byName;
         page.own->columns = folder.columns;
+        page.own->size = folder.size;
+        page.own->fill = folder.fill;
         page.known = live::Read(options_.dataDirectory, *page.own, Manager());  // from the last time
         page.folder = page.own.get();
     }
@@ -198,12 +224,12 @@ void Panel::Lay(Page& page) {
     const std::vector<Item>& items = page.folder->items;
     const int lines = painter_.Label(items, page.labels), count = static_cast<int>(items.size());
     const bool results = page.kind == Kind::Results;
-    Limits limits = limits_;
-    if (results) limits.maxColumns = limits.maxRows = 0, limits.paged = false;
+    Limits limits = results ? limits_ : LimitsFor(limits_, *page.folder, mirrored_);
+    if (results) limits.paged = false;
     limits.leastWide = outside_.wide;
     limits.leastTall = outside_.tall;
     // While letters are typed the panel keeps at least the width of four.
-    page.layout = LayoutFor(results ? (std::max)(count, 4) : count, results ? 0 : page.folder->columns, limits,
+    page.layout = LayoutFor(results ? (std::max)(count, 4) : count, results || limits.maxColumns ? 0 : page.folder->columns, limits,
                             CellsFor(!page.folder->live.empty(), results ? (std::max)(lines, 2) : lines));
     page.layout.items = count;
     page.scroll = Between(page.scroll, 0.0f, page.layout.MaxScroll());
@@ -749,13 +775,13 @@ bool Panel::Show(const Opening& request) {
     limits_.widthShare = settings.maxWidthShare;
     limits_.heightShare = settings.maxHeightShare;
     limits_.paged = folder && folder->paged;
-    limits_.maxColumns = folder ? folder->maxColumns : 0;
-    limits_.maxRows = folder ? folder->maxRows : 0;
+    const Item& pinned = folder ? static_cast<const Item&>(*folder) : missing_;
     // Nothing can be put in front of the Start menu: beside it, then, where the pin is if there is room for four, and with as
     // many in a row as fit.
     beside_ = 0;
     if (!Upright(side_) && avoid_.right > avoid_.left) {
-        const RECT body = BodyOf(WidthLimit(limits_), HeightLimit(limits_, kTallestCell));
+        const Extent most = MostOf(pinned, limits_);
+        const RECT body = BodyOf(most.wide, most.tall + CalloutTall(limits_));
         if (body.left < avoid_.right && body.right > avoid_.left && body.top < avoid_.bottom && body.bottom > avoid_.top) {
             const float before = (avoid_.left - monitor_.left) / scale_ - 2 * kScreenMargin, after = (monitor_.right - avoid_.right) / scale_ - 2 * kScreenMargin;
             const bool first = anchor_.left + anchor_.right < avoid_.left + avoid_.right;
@@ -768,15 +794,14 @@ bool Panel::Show(const Opening& request) {
 
     // The window is as large as the largest page may be, so that stepping between folders never
     // has to move or resize it; its region keeps it to the page on screen.
-    Limits any = limits_;  // of a search
-    any.maxColumns = any.maxRows = 0;
-    const auto largest = [&](const Limits& limits) {
-        return BodyOf(WidthLimit(limits), HeightLimit(limits, kTallestCell) - CalloutTall(limits));
-    };
-    const RECT asking = BodyOf(Asking::kWidth, AskingFor().height);
-    const RECT own = largest(limits_), other = largest(any);
-    UnionRect(&bounds_, &own, &other);
-    UnionRect(&bounds_, &bounds_, &asking);
+    Extent most = MostOf(pinned, limits_);
+    most.wide = (std::max)(most.wide, WidthLimit(limits_));  // of a search
+    most.tall = (std::max)(most.tall, HeightLimit(limits_, kTallestCell) - CalloutTall(limits_));
+    const RECT asking = BodyOf(Asking::kWidth, AskingFor().height), largest = BodyOf(most.wide, most.tall);
+    UnionRect(&bounds_, &largest, &asking);
+    // While it is kept open, a folder may be given another size: it gets that as far as there is room in the window.
+    limits_.roomWide = most.wide;
+    limits_.roomTall = most.tall + CalloutTall(limits_);
     const auto edge = [this](float units) { return static_cast<LONG>(std::ceil(units * scale_)) + 1; };
     bounds_ = {bounds_.left - edge(around_.left), bounds_.top - edge(around_.top), bounds_.right + edge(around_.right),
                bounds_.bottom + edge(around_.bottom)};
@@ -786,7 +811,7 @@ bool Panel::Show(const Opening& request) {
     pages_.reserve(8);
     edit::Address at;
     if (folder) at.root = static_cast<int>(folder - config_->folders.data());
-    pages_.push_back(PageOf(folder ? static_cast<const Item&>(*folder) : missing_, at));
+    pages_.push_back(PageOf(pinned, at));
     ++generation_;
     reader_.Renew();
     over_ = pressedPart_ = Part::None;
@@ -1613,6 +1638,11 @@ void Panel::ScrollTo(float scroll) {
     Repaint();
 }
 
+void Panel::ScrollDown(float by) {
+    const Page& page = Current();
+    ScrollTo(page.layout.Rises() ? page.scroll - by : page.scroll + by);
+}
+
 // The capture a drag holds must not outlive it, however the panel closes.
 void Panel::EndDrag() {
     mayPage_ = false;
@@ -1751,14 +1781,15 @@ void Panel::Key(WPARAM key) {
         return;
     }
     if (mirrored_ && (key == VK_LEFT || key == VK_RIGHT)) key = key == VK_LEFT ? VK_RIGHT : VK_LEFT;
-    const int selected = page.selected, columns = page.layout.columns, count = ItemCount();
+    const int selected = page.selected, count = ItemCount();
+    const Layout::Way way = {key == VK_LEFT ? -1 : key == VK_RIGHT ? 1 : 0, key == VK_UP ? -1 : key == VK_DOWN ? 1 : 0};
     const bool searching = page.kind == Kind::Results;
     if (control && Editable(page)) {
         switch (key) {
-            case VK_LEFT: return MoveBy(-1);
-            case VK_RIGHT: return MoveBy(1);
-            case VK_UP: return MoveBy(-columns);
-            case VK_DOWN: return MoveBy(columns);
+            case VK_LEFT:
+            case VK_RIGHT:
+            case VK_UP:
+            case VK_DOWN: return selected < 0 ? void() : MoveBy(page.layout.Toward(selected, way) - selected);
             case VK_DELETE: return Remove(selected);
             case 'Z': return Undo();
         }
@@ -1778,14 +1809,17 @@ void Panel::Key(WPARAM key) {
             erased_ = true;
             return Back(true);
         case VK_BROWSER_BACK: return Back(true);
-        case VK_LEFT: return Select(fresh ? from : from - 1);
-        case VK_RIGHT: return Select(fresh ? from : from + 1);
-        case VK_UP: return Select(fresh ? from : (from - columns >= 0 ? from - columns : from));
-        case VK_DOWN: return Select(fresh ? from : (from + columns < count ? from + columns : from));
+        case VK_LEFT:
+        case VK_RIGHT:
+        case VK_UP:
+        case VK_DOWN: {
+            const int to = fresh || !count ? from : page.layout.Toward(from, way);
+            return Select(to >= 0 && to < count ? to : from);
+        }
         case VK_HOME: return Select(0);
         case VK_END: return Select(count - 1);
-        case VK_PRIOR: return Select(from - columns * page.layout.visibleRows);
-        case VK_NEXT: return Select(from + columns * page.layout.visibleRows);
+        case VK_PRIOR:
+        case VK_NEXT: return Select(from + ((key == VK_NEXT) != page.layout.Rises() ? 1 : -1) * page.layout.PerPage());
         case VK_TAB:
             if (count) Select(fresh ? 0 : (from + (shift ? count - 1 : 1)) % count);
             return;
@@ -2172,7 +2206,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSEWHEEL:  // a row or a page a notch; touchpads send fractions of one
             if (!open_) return 0;
             if (!Current().layout.paged) {
-                ScrollTo(Current().scroll - GET_WHEEL_DELTA_WPARAM(wParam) * Current().layout.cellHeight / WHEEL_DELTA);
+                ScrollDown(-GET_WHEEL_DELTA_WPARAM(wParam) * Current().layout.cellHeight / WHEEL_DELTA);
                 return 0;
             }
             for (wheel_ += GET_WHEEL_DELTA_WPARAM(wParam); wheel_ <= -WHEEL_DELTA; wheel_ += WHEEL_DELTA)
@@ -2203,7 +2237,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             const POINTF point = PagePoint(lParam);
             if (dragging_) {
                 const float travel = page.layout.GridHeight() - page.layout.ThumbHeight();
-                if (travel > 0) ScrollTo((point.y - dragOffset_ - page.layout.gridTop) / travel * page.layout.MaxScroll());
+                if (travel > 0) ScrollTo(page.layout.Above((point.y - dragOffset_ - page.layout.gridTop) / travel * page.layout.MaxScroll()));
                 return 0;
             }
             if (lift_.item >= 0 && (wParam & MK_LBUTTON)) {
@@ -2304,7 +2338,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
                     dragOffset_ = point.y - top;
                     SetCapture(window);
                 } else {  // on the track: a page towards the press
-                    ScrollTo(page.scroll + (point.y < top ? -page.layout.GridHeight() : page.layout.GridHeight()));
+                    ScrollDown(point.y < top ? -page.layout.GridHeight() : page.layout.GridHeight());
                 }
                 return 0;
             }
@@ -2748,8 +2782,6 @@ bool RenderPng(const std::wstring& path, const std::wstring& dataDirectory, cons
     limits.widthShare = config->settings.maxWidthShare;
     limits.heightShare = config->settings.maxHeightShare;
     limits.paged = folder->paged;
-    limits.maxColumns = folder->maxColumns;
-    limits.maxRows = folder->maxRows;
 
     Item files;
     const Item* current = folder;
@@ -2774,6 +2806,8 @@ bool RenderPng(const std::wstring& path, const std::wstring& dataDirectory, cons
     } else if (!current->live.empty()) {
         files.live = current->live;
         files.name = current->name;
+        files.size = current->size;
+        files.fill = current->fill;
         live::Read(dataDirectory, files);
         current = &files;
     }
@@ -2794,8 +2828,9 @@ bool RenderPng(const std::wstring& path, const std::wstring& dataDirectory, cons
 
     std::vector<std::wstring> labels;
     const int count = static_cast<int>(current->items.size()), lines = painter.Label(current->items, labels);
+    if (picture.search.empty()) limits = LimitsFor(limits, *current, words::RightToLeft());
     Layout layout = picture.ask ? LayoutToAsk()
-                                : LayoutFor(picture.search.empty() ? count : (std::max)(count, 4), current->columns, limits,
+                                : LayoutFor(picture.search.empty() ? count : (std::max)(count, 4), limits.maxColumns ? 0 : current->columns, limits,
                                             CellsFor(!current->live.empty(), lines));
     if (!picture.ask) layout.items = count;
     const Box around = Around(side);

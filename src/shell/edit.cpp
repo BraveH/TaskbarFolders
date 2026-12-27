@@ -78,6 +78,7 @@ std::shared_ptr<const Config> Apply(const Config& config, const Change& change, 
         const int size = static_cast<int>(folder->items.size());
         const int at = change.index < 0 || change.index > size ? size : change.index;
         folder->items.insert(folder->items.begin() + at, item);
+        HandDown(*folder);
         ForgetPictures(*edited, change.folder);
         landed = change.folder.Child(at);
         return edited;
@@ -124,6 +125,7 @@ std::shared_ptr<const Config> Apply(const Config& config, const Change& change, 
     // Into a folder further down in the same one: taken out first, or the insertion could be undone by
     // the ones after it moving up.
     folder->items.insert(folder->items.begin() + at, std::move(taken));
+    HandDown(*folder);
     landed = change.folder.Child(at);
     // Where the item goes back to is worked out before its old place closes.
     Address source_ = change.item;

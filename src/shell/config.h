@@ -6,7 +6,15 @@
 #include <string>
 #include <vector>
 
+#include "fill.h"
+
 namespace tbf {
+
+// So many columns and rows at most; none: as much of the screen as allowed.
+struct Sizing {
+    int columns = 0, rows = 0;
+    bool exact = false;  // no fewer either: what there is no item for stays empty
+};
 
 struct Item {
     bool isFolder = false;
@@ -16,7 +24,7 @@ struct Item {
     std::wstring workingDir;
     std::wstring icon;        // a PNG file name in icons\, or empty
     bool runAsAdmin = false;
-    int columns = 0;          // folders only; 0 = choose automatically
+    int columns = 0;          // folders only, within the screen's share; 0 = choose automatically
     std::vector<Item> items;  // folders only
     // A live folder shows what is in a directory at the moment (shell\live.h). `live` is its path, or
     // shell:Downloads and the like; the items here are then none.
@@ -26,6 +34,10 @@ struct Item {
     bool unasked = false;     // folders: everything in it opens without the question
     bool markDirect = false;  // folders: the bar under it is for the programs right in it, not for those in folders inside
     bool ownPicture = false;  // folders: the picture is not made from what is inside
+    // Folders: how large the panel gets, and how it is filled. One that does not say has what the folder it is in has: HandDown.
+    Sizing size;
+    Filling fill;
+    bool ownSize = false, ownFill = false;
     std::wstring note;        // a second line under the name, where the panel makes the item itself
 };
 
@@ -42,12 +54,15 @@ bool Marked(const Item& folder, const Open& open) {
     return AnyOpen(folder, folder.markDirect, open);
 }
 
-// A folder that is pinned to the taskbar. How its panel lays itself out goes for every folder inside.
+// Gives the folders inside, however deep, the size and the order they do not have themselves. To be done again when one has
+// come to another place.
+void HandDown(Item& folder);
+
+// A folder that is pinned to the taskbar.
 struct Folder : Item {
     std::wstring id;
     std::wstring appId;              // the pin's AppUserModelID
-    bool paged = false;              // pages that slide sideways, not a list that scrolls
-    int maxColumns = 0, maxRows = 0;  // both set: at most this many; 0: as much of the screen as allowed
+    bool paged = false;              // pages that slide sideways, not a list that scrolls; also for every folder inside
 };
 
 // The program that is to show directories, where the user has chosen one. Settings has written down how it is started.

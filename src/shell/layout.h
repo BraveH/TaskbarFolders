@@ -5,6 +5,8 @@
 #pragma once
 #include <cmath>
 
+#include "fill.h"
+
 namespace tbf {
 
 namespace metrics {
@@ -58,11 +60,13 @@ inline Box Around(Side side) {
 }
 
 // A folder that is larger than its panel either scrolls, or is cut into pages that slide sideways.
-// `scroll` is how far along it is either way: down for the one, across for the other.
+// `scroll` is how far along it is either way: down for the one, across for the other. Where the rows are filled from the
+// lowest up it begins at the bottom and goes up, so that at 0 the first items are always in view.
 struct Layout {
     int items = 0, columns = 1, rows = 1, visibleRows = 1;
     int pages = 1;  // above 1 only in a paged layout
     bool paged = false;
+    Filling fill;
     float width = 0, bodyHeight = 0;
     float gridLeft = 0, gridTop = 0;
     float cellHeight = metrics::kCellHeight, icon = metrics::kIcon;
@@ -80,28 +84,58 @@ struct Layout {
         return paged ? static_cast<int>(Between(std::floor(scroll / width + 0.5f), 0.0f, pages - 1.0f)) : 0;
     }
     float ScrollOf(int page) const { return Between(static_cast<float>(page), 0.0f, pages - 1.0f) * width; }
+
+    // Of a folder that scrolls: how much of it is above what is in view. The same again gives the scroll for that.
+    bool Rises() const { return fill.upward && !paged; }
+    float Above(float scroll) const { return Rises() ? MaxScroll() - scroll : scroll; }
     float ThumbHeight() const { return Between(GridHeight() * visibleRows / rows, 24.0f, GridHeight()); }
     float ThumbTop(float scroll) const {
-        return gridTop + (Scrolls() ? (GridHeight() - ThumbHeight()) * scroll / MaxScroll() : 0.0f);
+        return gridTop + (Scrolls() ? (GridHeight() - ThumbHeight()) * Above(scroll) / MaxScroll() : 0.0f);
     }
     bool OnScrollbar(float x, float y) const {
         return Scrolls() && x >= width - metrics::kScrollbarReach && x < width && y >= gridTop &&
                y < gridTop + GridHeight();
     }
+
+    // The items are in lines, which are rows or columns. A page is filled before the next one is begun, and a folder that
+    // scrolls has its columns filled as if it were in pages below each other: what comes first is in view first.
+    int PerLine() const { return fill.columns ? visibleRows : columns; }
+    int LinesInPage() const { return fill.columns ? columns : visibleRows; }
+    bool RunsBack(int line) const { return fill.turning && (fill.columns || paged ? line % LinesInPage() : line) % 2 == 1; }
+
+    struct Spot {
+        int page, column, row;  // the row from the top of the page, or of all there is to scroll through
+    };
+    Spot SpotOf(int item) const {
+        const int line = item / PerLine(), page = item / PerPage(), across = line - page * LinesInPage();
+        const int along = RunsBack(line) ? PerLine() - 1 - item % PerLine() : item % PerLine();
+        Spot spot = {paged ? page : 0, fill.columns ? across : along, fill.columns ? along : across};
+        if (!paged) spot.row += page * visibleRows;
+        if (fill.leftward) spot.column = columns - 1 - spot.column;
+        if (fill.upward) spot.row = (paged ? visibleRows : rows) - 1 - spot.row;
+        return spot;
+    }
+    // Which item goes there, whether there are as many or not.
+    int NumberAt(Spot spot) const {
+        if (fill.upward) spot.row = (paged ? visibleRows : rows) - 1 - spot.row;
+        if (fill.leftward) spot.column = columns - 1 - spot.column;
+        const int page = paged ? spot.page : spot.row / visibleRows;
+        if (!paged) spot.row -= page * visibleRows;
+        const int line = page * LinesInPage() + (fill.columns ? spot.column : spot.row);
+        const int along = fill.columns ? spot.row : spot.column;
+        return line * PerLine() + (RunsBack(line) ? PerLine() - 1 - along : along);
+    }
+
     Box Cell(int item, float scroll) const {
-        float left = gridLeft + (item % columns) * metrics::kCellWidth, top = gridTop;
-        if (paged) {
-            left += (item / PerPage()) * width - scroll;
-            top += (item % PerPage()) / columns * cellHeight;
-        } else {
-            top += (item / columns) * cellHeight - scroll;
-        }
+        const Spot spot = SpotOf(item);
+        const float left = gridLeft + spot.column * metrics::kCellWidth + (paged ? spot.page * width - scroll : 0.0f);
+        const float top = gridTop + spot.row * cellHeight - (paged ? 0.0f : Above(scroll));
         return {left, top, left + metrics::kCellWidth, top + cellHeight};
     }
     // The items that may be in view: from `first` up to but not including `last`.
     void InView(float scroll, int& first, int& last) const {
-        if (paged) {
-            first = static_cast<int>(scroll / width) * PerPage();
+        if (paged || fill.columns) {
+            first = static_cast<int>(scroll / (paged ? width : GridHeight())) * PerPage();
             if (first < 0) first = 0;
             last = first + 2 * PerPage();  // a slide shows parts of two pages
         } else {
@@ -110,31 +144,69 @@ struct Layout {
         }
         if (last > items) last = items;
     }
-    // The item under a point of the panel, or -1.
-    int ItemAt(float x, float y, float scroll) const {
-        int before = 0;  // items on the pages before the one under the point
+    // The number of the place under a point of the panel, with an item in it or without; -1 beside the grid.
+    int PlaceAt(float x, float y, float scroll) const {
+        int page = 0;
         if (paged) {
             if (x < 0 || x >= width || x + scroll < 0) return -1;
-            const int page = static_cast<int>((x + scroll) / width);
+            page = static_cast<int>((x + scroll) / width);
             x += scroll - page * width;
-            before = page * PerPage();
         }
         x -= gridLeft;
         y -= gridTop;
         if (x < 0 || x >= columns * metrics::kCellWidth || y < 0 || y >= GridHeight()) return -1;
-        const float down = paged ? y : y + scroll;
-        const int item = before + static_cast<int>(down / cellHeight) * columns +
-                         static_cast<int>(x / metrics::kCellWidth);
-        return item < items ? item : -1;
+        const int row = static_cast<int>((paged ? y : y + Above(scroll)) / cellHeight);
+        return row < (paged ? visibleRows : rows) ? NumberAt({page, static_cast<int>(x / metrics::kCellWidth), row}) : -1;
+    }
+    // The item there, or -1.
+    int ItemAt(float x, float y, float scroll) const {
+        const int place = PlaceAt(x, y, scroll);
+        return place < items ? place : -1;
     }
     // The scroll that brings an item wholly into view, moving as little as possible.
     float Reveal(int item, float scroll) const {
         if (paged) return ScrollOf(item / PerPage());
-        const float top = (item / columns) * cellHeight;
-        if (top < scroll) return top;
-        if (top + cellHeight > scroll + GridHeight()) return top + cellHeight - GridHeight();
+        const int row = SpotOf(item).row;
+        const float from = (Rises() ? rows - 1 - row : row) * cellHeight;
+        if (from < scroll) return from;
+        if (from + cellHeight > scroll + GridHeight()) return from + cellHeight - GridHeight();
         return scroll;
     }
+
+    // Which way the item after this one is, within their line.
+    struct Way {
+        int x, y;
+    };
+    Way Onward(int item) const {
+        const bool back = RunsBack(item / PerLine());
+        if (fill.columns) return {0, fill.upward != back ? -1 : 1};
+        return {fill.leftward != back ? -1 : 1, 0};
+    }
+    // The number of the place an arrow key leads to, one of the four ways: along the line, and on into the next one, or to the
+    // same place in the line beside it. There need not be an item, nor such a place.
+    int Toward(int item, Way way) const {
+        const Way on = Onward(item);
+        if (const int by = way.x * on.x + way.y * on.y) return item + by;
+        const int line = item / PerLine(), along = item % PerLine();
+        const bool further = fill.columns ? (way.x < 0) == fill.leftward : (way.y < 0) == fill.upward;
+        const int to = line + (further ? 1 : -1);
+        if (to < 0) return item - PerLine();
+        return to * PerLine() + (RunsBack(to) != RunsBack(line) ? PerLine() - 1 - along : along);
+    }
+    // The bar that shows where something being moved would go: in front of an item, or after the last.
+    Box Bar(int before, float scroll) const {
+        const bool end = before >= items;
+        const Box cell = Cell(end ? items - 1 : before, scroll);
+        const Way on = Onward(end ? items - 1 : before);
+        const bool beyond = end == (on.x + on.y > 0);  // at the right or the lower edge
+        if (on.x) {
+            const float x = beyond ? cell.right : cell.left;
+            return {x - 1.5f, cell.top + 6.0f, x + 1.5f, cell.bottom - 6.0f};
+        }
+        const float y = Between(beyond ? cell.bottom : cell.top, gridTop + 1.5f, gridTop + GridHeight() - 1.5f);
+        return {cell.left + 6.0f, y - 1.5f, cell.right - 6.0f, y + 1.5f};
+    }
+
     // The dot of a page. With many pages they draw closer together rather than run off the panel.
     float DotStride() const {
         const float fits = (width - 24.0f) / pages;
@@ -186,11 +258,14 @@ inline RECT ButtonOn(POINT at, const RECT& bar, const RECT& screen, Side side, L
     return {at.x, at.y, at.x + button, top + tall};
 }
 
+// What a folder's page is laid out by: the room there is, and what has been chosen for the folder.
 struct Limits {
     float monitorWidth, monitorHeight;
     float roomTall;  // for the body and a callout above or below it
     float widthShare, heightShare;
-    int maxColumns = 0, maxRows = 0;  // the folder's own limits, instead of the shares; 0 = none
+    int maxColumns = 0, maxRows = 0;  // so many at most, instead of the shares; 0 = none
+    bool exact = false;               // or just so many, whatever there is to put there
+    Filling fill;
     bool paged = false;
     Side side = Side::Bottom;
     float roomWide = 0;  // for the body beside an upright bar, or the Start menu; 0: as much as the monitor has
@@ -240,7 +315,7 @@ inline float HeightLimit(const Limits& limits, float cellHeight) {
 }
 
 // A roughly square grid, four wide at least when there are four items (or the folder's own column
-// count), kept within its limits. It widens before it scrolls or takes a second page.
+// count), kept within its limits. It widens before it scrolls or takes a second page. Of an exact size, it has that.
 inline Layout LayoutFor(int items, int fixedColumns, const Limits& limits, const Cells& cells = Cells()) {
     using namespace metrics;
     int fitColumns = static_cast<int>(Between((WidthLimit(limits) - 2 * kPadding) / kCellWidth, 1.0f, 1000.0f));
@@ -253,21 +328,30 @@ inline Layout LayoutFor(int items, int fixedColumns, const Limits& limits, const
     layout.cellHeight = cells.height;
     layout.icon = cells.icon;
     layout.items = items;
-    int columns = fixedColumns;
+    layout.fill = limits.fill;
+    layout.paged = limits.paged;
+    const bool exact = limits.exact && limits.maxColumns > 0 && limits.maxRows > 0;
+    int columns = exact ? fitColumns : fixedColumns;
     if (columns <= 0) {
         columns = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(items))));
         if (columns < 4) columns = items < 4 ? items : 4;
         const int needed = (items + fitRows - 1) / fitRows;  // with fewer columns it would scroll
         if (columns < needed) columns = needed;
-    } else if (columns > items) {
+    } else if (columns > items && !exact) {
         columns = items;
     }
     layout.columns = columns > fitColumns ? fitColumns : (columns < 1 ? 1 : columns);
     layout.rows = items > 0 ? (items + layout.columns - 1) / layout.columns : 1;
-    layout.visibleRows = layout.rows < fitRows ? layout.rows : fitRows;
-    layout.paged = limits.paged;
-    if (layout.paged && layout.rows > layout.visibleRows)
-        layout.pages = (layout.rows + layout.visibleRows - 1) / layout.visibleRows;
+    layout.visibleRows = exact || layout.rows > fitRows ? fitRows : layout.rows;
+    const bool fits = layout.rows <= layout.visibleRows;
+    if (layout.paged && !fits) layout.pages = (items + layout.PerPage() - 1) / layout.PerPage();
+    if (layout.fill.columns && !exact && fits && items > 0) {
+        layout.columns = (items + layout.rows - 1) / layout.rows;  // filled column by column, the last ones could be left empty
+    } else if (layout.fill.columns && !fits) {
+        const int last = items % layout.PerPage();  // of which the first column decides how far down it goes
+        layout.rows = items / layout.PerPage() * layout.visibleRows + (last < layout.visibleRows ? last : layout.visibleRows);
+    }
+    if (layout.rows < layout.visibleRows) layout.rows = layout.visibleRows;
 
     const float grid = layout.columns * kCellWidth;
     layout.width = grid + 2 * kPadding < kMinWidth ? kMinWidth : grid + 2 * kPadding;
@@ -293,15 +377,18 @@ Landing LandingAt(const Layout& layout, float x, float y, float scroll, int movi
     const int over = layout.ItemAt(x, y, scroll);
     if (over >= 0) {
         const Box cell = layout.Cell(over, scroll);
-        const float along = (x - cell.left) / metrics::kCellWidth;
+        const Layout::Way on = layout.Onward(over);
+        float along = on.x ? (x - cell.left) / metrics::kCellWidth : (y - cell.top) / layout.cellHeight;
+        if (on.x + on.y < 0) along = 1.0f - along;
         if (over != moving && along > 0.26f && along < 0.74f && isFolder(over)) landing.into = over;
         else landing.before = along < 0.5f ? over : over + 1;
         return landing;
     }
-    // Past the last one, in the grid: the end.
-    if (y >= layout.gridTop && y < layout.gridTop + layout.GridHeight() && x >= 0 && x < layout.width) {
-        const Box last = layout.Cell(layout.items - 1, scroll);
-        if (layout.items && (y >= last.bottom || (y >= last.top && x >= last.right))) landing.before = layout.items;
+    // Over an empty place, or past the last one: the end.
+    if (layout.items && x >= 0 && x < layout.width) {
+        const float inside = Between(x, layout.gridLeft, layout.gridLeft + layout.columns * metrics::kCellWidth - 1.0f);
+        const int place = layout.PlaceAt(inside, y, scroll), last = layout.items - 1;
+        if (place > last || (place == last && (x - inside) * layout.Onward(last).x > 0)) landing.before = layout.items;
     }
     return landing;
 }

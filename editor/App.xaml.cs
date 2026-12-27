@@ -7,8 +7,8 @@
 //                                                runs it)
 //   --unpin-all                                  takes every folder off the taskbar and out of the
 //                                                Start menu (uninstalling)
-//   --screenshot <png> [--select <folder>] [--item <name>] [--settings] [--menu <title>] [--fault]
-//                                                draws the window into a picture and leaves
+//   --screenshot <png> [--select <folder>] [--item <name>] [--settings] [--menu <title>] [--fault] [--pane]
+//                                                draws the window into a picture and leaves; --pane: all of what is on the right
 //   --theme light|dark                           instead of what Windows is set to
 //   --at-folder <identity> [--at-step <n|name> ...] [--at-item <n|name>]
 //                                                opens at that folder, or subfolder, or item (Place.cs)
@@ -149,7 +149,7 @@ public partial class App : Application
         else if (Value("--screenshot") is { } picture)
         {
             window.ScreenshotAndClose(picture, Value("--select"), Value("--item"), arguments.Contains("--settings"),
-                Value("--menu"), arguments.Contains("--fault"));
+                Value("--menu"), arguments.Contains("--fault"), arguments.Contains("--pane"));
         }
         else window.Show();
     }
