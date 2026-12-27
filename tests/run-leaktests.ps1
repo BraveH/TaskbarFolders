@@ -195,7 +195,11 @@ function Complete-Run($job) {
     # It is run once more. One that found a leak is not.
     if ($code -eq 4 -and -not $job.Again) {
         Copy-Item $job.Log ($job.Log -replace '\.log$', '.lost.log') -Force
-        Write-Host ("{0,-20} lost a step, and is run again: {1}" -f $name, [regex]::Match($text, 'NOT AS ASKED: ([^\r\n]*)').Groups[1].Value)
+        # A panel hears of every real drag there is, and starts to follow it: that is what a row with drags of its own loses.
+        $drags = @(Get-Content (Join-Path $work "data-$name\shell.log") -ErrorAction SilentlyContinue | Where-Object {
+            $_ -like '*something is being dragged*' -and $_.Substring(0, 18) -ge $job.Started.ToString('MM-dd HH:mm:ss.fff') }).Count
+        $why = if ($drags) { " (something was really dragged here meanwhile, $drags times)" }
+        Write-Host ("{0,-20} lost a step, and is run again: {1}{2}" -f $name, [regex]::Match($text, 'NOT AS ASKED: ([^\r\n]*)').Groups[1].Value, $why)
         return 'again'
     }
     $summary = "{0,-20} {1,-28} {2,5:N0} s" -f $name, $verdict, ((Get-Date) - $job.Started).TotalSeconds
@@ -253,8 +257,9 @@ try {
             $queue.RemoveAt(0)
             $lastStart = Get-Date
         } elseif ($slow -ge 5 -and ((Get-Date) - $lastPause).TotalSeconds -gt 8) {
-            # Not one that another program is reading: that would be about a panel that does not answer.
-            $newest = $active | Where-Object { $_.Run[0] -notlike '*reader' } | Select-Object -Last 1
+            # Not one that another program is reading: that would be about a panel that does not answer. Nor one that is told of
+            # drags: twice it lost its Ctrl+Z in the very round that was paused, though a pause alone does not do that.
+            $newest = $active | Where-Object { $_.Run[0] -notmatch '(reader|drop)$' } | Select-Object -Last 1
             if ($newest -and $active.Count -gt 2) {
                 $null = [Tbf.Crowd]::NtSuspendProcess($newest.Process.Handle)
                 $newest.Paused = $true
