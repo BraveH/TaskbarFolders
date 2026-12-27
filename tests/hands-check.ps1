@@ -5,10 +5,9 @@
 #
 #   .\hands-check.ps1
 #
-# It moves the pointer, clicks that pin, opens the Start menu and closes it, and right-clicks that program, after checking what
-# is under the pointer. The list is
-# closed with Esc and nothing in it is chosen; the drag comes from a small window of its own and is always called off, never
-# dropped. It waits until the computer has been left alone for a while, stops at once if the mouse is moved by someone else,
+# It moves the pointer, clicks that pin, opens the Start menu and closes it, opens the folder with Windows and its number, and
+# right-clicks that program, after checking what is under the pointer. The list is closed with Esc and nothing in it is chosen;
+# the drag comes from a small window of its own and is always called off, never dropped. It waits until the computer has been left alone for a while, stops at once if the mouse is moved by someone else,
 # and puts the pointer back. It takes no pictures.
 # Exit code: 0 all of it works; 1 something does not; 4 it could not be run.
 param([int]$IdleSeconds = 10, [int]$WaitSeconds = 480)
@@ -50,6 +49,13 @@ public static class Hands {
   public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void Key(byte key) { keybd_event(key, 0, 0, IntPtr.Zero); keybd_event(key, 0, 2, IntPtr.Zero); }
   public static void WinT() { keybd_event(0x5B, 0, 0, IntPtr.Zero); keybd_event(0x54, 0, 0, IntPtr.Zero); keybd_event(0x54, 0, 2, IntPtr.Zero); keybd_event(0x5B, 0, 2, IntPtr.Zero); }
+
+  // Windows+3 as a slow hand presses it, the Windows key held for longer
+  public static void WinNumber(int number, int held) {
+    keybd_event(0x5B, 0, 0, IntPtr.Zero);
+    try { Thread.Sleep(60); var key = (byte)(0x30 + number % 10); keybd_event(key, 0, 0, IntPtr.Zero); Thread.Sleep(40); keybd_event(key, 0, 2, IntPtr.Zero); Thread.Sleep(held); }
+    finally { keybd_event(0x5B, 0, 2, IntPtr.Zero); }
+  }
 
   // The window a file is dragged from. A let-go is called off like Esc: nothing is ever dropped.
   public static volatile bool Off, Dragging, Over, Shown;
@@ -129,7 +135,7 @@ try {
     if ([Hands]::Under() -ne 'Shell_TrayWnd') { throw "the taskbar was not under the pointer, but $([Hands]::Under())" }
     [Hands]::Press($false)
     if ((& $until { (& $ask 0) -eq 1 } 1500) -lt 0) { throw 'the folder did not open' }
-    Start-Sleep -Milliseconds 600
+    Start-Sleep -Milliseconds 300  # soon: until 0.7 s after opening the panel takes the keyboard back from the taskbar
     $own = [Hands]::GetWindow($panel, 4) -eq 0
     [Hands]::Key(0x5B)
     if ((& $until { [Hands]::Front() -eq 'Windows.UI.Core.CoreWindow' } 3000) -lt 0) { throw 'the Start menu did not open' }
@@ -141,6 +147,23 @@ try {
     "Start menu: the panel was $(if ($own) { 'nobody''s' } else { 'OWNED by another window' }), and is in layer $layer afterwards$(if ($layer -ne 1) { ', NOT 1' })"
     if (-not $own -or $layer -ne 1) { $wrong++ }
     [void][Hands]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
+
+    # Windows+3 or what the pin's number is, which opens it with the Windows key still down
+    Start-Sleep -Milliseconds 500
+    & $raise
+    $buttons = @($bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -like '*TaskListButton*' } | Sort-Object { $_.Current.BoundingRectangle.X })
+    $number = 1 + [array]::FindIndex([object[]]$buttons, [Predicate[object]] { param($button) $r = $button.Current.BoundingRectangle; $pin.X -ge $r.X -and $pin.X -lt $r.X + $r.Width })
+    # Only among folders: counted wrong, it would start some other program.
+    if ($number -lt 1 -or $number -gt 10 -or @($buttons[0..($number - 1)] | Where-Object { $_.Current.AutomationId -notlike '*TaskbarFolders.Folder*' })) { 'Windows+number: not looked at, there are other programs before the pin' }
+    else {
+        [Hands]::WinNumber($number, 900)
+        Start-Sleep -Milliseconds 600
+        $open = (& $ask 0) -eq 1
+        "Windows+$($number % 10): the folder $(if ($open) { 'opened and stayed' } else { 'is NOT open' }) with the Windows key held for 0.9 s"
+        if (-not $open) { $wrong++ }
+        [void][Hands]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
+        Start-Sleep -Milliseconds 400
+    }
 
     # The list
     foreach ($round in 1..3) {

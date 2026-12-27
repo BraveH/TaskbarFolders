@@ -2121,6 +2121,9 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_KEYDOWN:
+            // The Start menu comes by way of the taskbar, which is not to lose the focus to us then. Told by this message, as
+            // others ask whether the key has gone down and take that away. Not for one still held: Windows+3 opens a folder.
+            if ((wParam == VK_LWIN || wParam == VK_RWIN) && !(lParam & (1 << 30))) presses_ |= kOtherPress;
             if (wParam == VK_CONTROL && !holding_ && open_) {
                 holding_ = true;
                 Repaint();
