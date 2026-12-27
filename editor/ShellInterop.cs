@@ -86,6 +86,74 @@ public static class ShellInterop
         return pictures;
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
+    [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr module);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
+    [DllImport("kernel32.dll")] static extern IntPtr LoadResource(IntPtr module, IntPtr resource);
+    [DllImport("kernel32.dll")] static extern IntPtr LockResource(IntPtr loaded);
+    [DllImport("kernel32.dll")] static extern int SizeofResource(IntPtr module, IntPtr resource);
+
+    // The images one icon is made of, as they are. The small ones are drawn for their size, often simpler and larger in their
+    // square, and no shrinking of the large one comes near them. Empty if there is no such icon.
+    public static List<BitmapSource> ImagesOf(string file, int index)
+    {
+        if (!File.Exists(file)) return new();
+        var sides = Path.GetExtension(file).Equals(".ico", StringComparison.OrdinalIgnoreCase) ? SidesIn(file) : SidesIn(file, index);
+        return sides.Select(side => IconIn(file, index, side)).OfType<BitmapSource>().ToList();
+    }
+
+    // How large they are in an icon file: its list says so, with 0 for 256.
+    static List<int> SidesIn(string file)
+    {
+        var bytes = Files.Read(file);
+        if (bytes == null || bytes.Length < 6) return new();
+        return Enumerable.Range(0, BitConverter.ToUInt16(bytes, 4)).Select(i => 6 + 16 * i).TakeWhile(at => at + 16 <= bytes.Length)
+            .Select(at => bytes[at] == 0 ? 256 : bytes[at]).Distinct().Order().ToList();
+    }
+
+    // And in a program: Windows says which of them it takes for a size, and each begins with how large it is.
+    static List<int> SidesIn(string file, int index)
+    {
+        var sides = new SortedSet<int>();
+        const uint AsDataFile = 0x2, AsImageResource = 0x20;
+        var module = LoadLibraryEx(file, IntPtr.Zero, AsDataFile | AsImageResource);
+        try
+        {
+            foreach (var asked in new[] { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256 })
+            {
+                var icons = new IntPtr[1];
+                var ids = new uint[1];
+                if (PrivateExtractIcons(file, index, asked, asked, icons, ids, 1, 0) is 0 or uint.MaxValue || icons[0] == IntPtr.Zero) continue;
+                DestroyIcon(icons[0]);
+                sides.Add(SideOf(module, ids[0]) ?? asked);
+            }
+        }
+        finally { if (module != IntPtr.Zero) FreeLibrary(module); }
+        return sides.ToList();
+    }
+
+    // Null if it cannot be told.
+    static int? SideOf(IntPtr module, uint id)
+    {
+        const int Icon = 3;
+        var resource = module == IntPtr.Zero ? IntPtr.Zero : FindResource(module, (IntPtr)id, (IntPtr)Icon);
+        if (resource == IntPtr.Zero || SizeofResource(module, resource) < 24) return null;
+        var data = LockResource(LoadResource(module, resource));
+        if (data == IntPtr.Zero) return null;
+        var side = Marshal.ReadInt32(data) == 0x474E5089  // a PNG file; else a bitmap's header
+            ? System.Net.IPAddress.NetworkToHostOrder(Marshal.ReadInt32(data, 16)) : Marshal.ReadInt32(data, 4);
+        return side is >= 8 and <= 256 ? side : null;
+    }
+
+    // Where a program, an icon file or a shortcut has its icon; null for another kind of file.
+    public static (string File, int Index)? IconPlace(string file)
+    {
+        var index = 0;
+        if (file.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(file) && ReadShortcut(file) is { } link)
+            (file, index) = link.IconPath.Length > 0 ? (Environment.ExpandEnvironmentVariables(link.IconPath), link.IconIndex) : (link.Target, 0);
+        return Path.GetExtension(file).ToLowerInvariant() is ".exe" or ".ico" or ".dll" && File.Exists(file) ? (file, index) : null;
+    }
+
     // The icon is let go of with this.
     static BitmapSource Pictured(IntPtr icon)
     {

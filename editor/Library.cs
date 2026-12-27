@@ -107,7 +107,7 @@ public static class Library
             // no larger than the panel takes.
             if (icon is { } one) picture = ShellInterop.IconIn(source, one, ShellInterop.IconSize);
             else if (pictureFrom != null && IsPicture(pictureFrom))
-                picture = LoadPicture(pictureFrom, users: true) is { } own ? FolderArt.Fitted(own, FolderArt.PictureSize) : null;
+                picture = LoadPicture(pictureFrom, users: true) is { } own ? FolderArt.Taken(own) : null;
             else
                 picture = ShellInterop.Picture(source);
         }
@@ -163,7 +163,7 @@ public static class Library
         var used = new HashSet<string>(config.Everything().SelectMany(n => new[] { n.Icon, n.Picture ?? "" }),
             StringComparer.OrdinalIgnoreCase);
         var copies = store.InCopies();
-        foreach (var file in Directory.GetFiles(store.IconDirectory, "*.png"))
+        foreach (var file in Directory.GetFiles(store.IconDirectory).Where(file => Path.GetExtension(file).ToLowerInvariant() is ".png" or ".ico"))
         {
             var name = Path.GetFileName(file);
             if (used.Contains(name) || copies.Contains(name, StringComparison.OrdinalIgnoreCase)) continue;

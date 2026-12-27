@@ -576,6 +576,174 @@ static class Program
         Directory.Delete(directory, true);
     }
 
+    // An icon chosen for a folder shows as the program's own does: in each size the image drawn for it, and none made smaller so
+    // that only some of its pixels are left (issue 6).
+    static void PicturesAsSharpAsTheyCome()
+    {
+        var directory = Fresh();
+        Pins.Pinned = Path.Combine(directory, "taskbar");
+        Directory.CreateDirectory(Pins.Pinned);
+        var store = new Store(Path.Combine(directory, "data"));
+        static BitmapSource Of(int size, Func<int, int, Color> colour)
+        {
+            var pixels = new byte[size * size * 4];
+            for (int i = 0; i < size * size; i++)
+            {
+                var c = colour(i % size, i / size);
+                (pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3]) = (c.B, c.G, c.R, c.A);
+            }
+            return BitmapSource.Create(size, size, 96, 96, PixelFormats.Bgra32, null, pixels, size * 4);
+        }
+        static byte[] PixelsOf(BitmapSource picture)
+        {
+            var pixels = new byte[picture.PixelWidth * picture.PixelHeight * 4];
+            new FormatConvertedBitmap(picture, PixelFormats.Pbgra32, null, 0).CopyPixels(pixels, picture.PixelWidth * 4, 0);
+            return pixels;
+        }
+        static bool Only(BitmapSource picture, Color colour) =>
+            PixelsOf(picture).Chunk(4).All(p => Math.Abs(p[0] - colour.B) < 3 && Math.Abs(p[1] - colour.G) < 3 && Math.Abs(p[2] - colour.R) < 3);
+        // How far apart its lightest and darkest are, `edge` pixels in.
+        static int Range(BitmapSource picture, int edge)
+        {
+            var greens = PixelsOf(picture).Chunk(4).Select(p => (int)p[1]).Where((_, i) =>
+                i % picture.PixelWidth >= edge && i % picture.PixelWidth < picture.PixelWidth - edge &&
+                i / picture.PixelWidth >= edge && i / picture.PixelWidth < picture.PixelHeight - edge).ToList();
+            return greens.Max() - greens.Min();
+        }
+
+        var folder = With("Icon").Folders[0];
+        folder.IconStyle = FolderArt.Own;
+        var file = Path.Combine(directory, "colours.ico");
+        foreach (var largeFirst in new[] { false, true })
+        {
+            var images = new[] { (16, Colors.Red), (32, Colors.Lime), (48, Colors.Blue), (256, Colors.White) }.Select(one => Of(one.Item1, (_, _) => one.Item2));
+            File.WriteAllBytes(file, FolderArt.IconFile((largeFirst ? images.Reverse() : images).ToList()));
+            Check(FolderArt.Choose(store, folder, file), "an icon file is taken in");
+            foreach (var (size, colour) in new[] { (16, Colors.Red), (20, Colors.Lime), (24, Colors.Lime), (32, Colors.Lime), (36, Colors.Blue), (48, Colors.Blue), (64, Colors.White), (256, Colors.White) })
+                Check(Only(FolderArt.Draw(store, folder, size), colour), $"at {size} it shows the image drawn for that size, or the next larger");
+        }
+        // The same in the pin's own file, by Windows' reading.
+        var icon = ShellInterop.ReadShortcut(Pins.Write(store, folder).Shortcut)!.IconPath;
+        Check(Only(ShellInterop.IconIn(icon, 0, 16)!, Colors.Red) && Only(ShellInterop.IconIn(icon, 0, 24)!, Colors.Lime) &&
+              Only(ShellInterop.IconIn(icon, 0, 36)!, Colors.Blue) && Only(ShellInterop.IconIn(icon, 0, 256)!, Colors.White), "and so does the taskbar");
+
+        // One without a large image is not blown up and made small again.
+        static Color Board(int x, int y) => (x + y) % 2 == 0 ? Colors.Black : Colors.White;
+        File.WriteAllBytes(file, FolderArt.IconFile([Of(48, Board)]));
+        Check(FolderArt.Choose(store, folder, file) && PixelsOf(FolderArt.Draw(store, folder, 48)).SequenceEqual(PixelsOf(Of(48, Board))), "an old icon stays as it is");
+        var small = Path.Combine(directory, "small.png");
+        ShellInterop.SavePng(Of(48, Board), small);
+        Check(FolderArt.Choose(store, folder, small) && PixelsOf(FolderArt.Draw(store, folder, 48)).SequenceEqual(PixelsOf(Of(48, Board))), "and so does a small picture");
+
+        // Every pixel counts when one is made smaller: a fine pattern comes out as an even grey.
+        var fine = Path.Combine(directory, "fine.png");
+        ShellInterop.SavePng(Of(256, Board), fine);
+        Check(FolderArt.Choose(store, folder, fine), "a picture is taken in");
+        foreach (var size in new[] { 16, 24, 30, 48, 72 })
+            Check(Range(FolderArt.Draw(store, folder, size), 1) < 40, $"a picture made smaller keeps all of it, at {size}");
+        var apps = With("Apps").Folders[0];
+        for (var i = 0; i < 4; i++) apps.Items!.Add(new Node { Name = "One", Image = Of(96, Board) });
+        foreach (var (size, from, to) in new[] { (24, 3, 11), (48, 6, 22) })
+            Check(Range(new CroppedBitmap(FolderArt.Draw(store, apps, size), new System.Windows.Int32Rect(from, from, to - from, to - from)), 1) < 40,
+                $"and so do the apps in a folder's picture, at {size}");
+
+        // What Windows' own programs have: small images of their own, which are kept.
+        var program = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        var sides = ShellInterop.ImagesOf(program, 0).Select(image => image.PixelWidth).ToList();
+        Check(sides.Contains(16) && sides.Contains(32) && sides.Contains(48) && sides.Contains(256), $"a program's icon is kept with all its images: {string.Join(", ", sides)}");
+        Check(FolderArt.Choose(store, folder, program, 0), "a program's icon is taken in");
+        foreach (var size in sides)
+            Check(PixelsOf(FolderArt.Draw(store, folder, size)).Zip(PixelsOf(ShellInterop.IconIn(program, 0, size)!)).All(p => Math.Abs(p.First - p.Second) < 3), $"and shows as Windows shows it, at {size}");
+        Check(ShellInterop.ImagesOf(Path.Combine(Environment.SystemDirectory, "shell32.dll"), 3).Count > 3, "so is one of a library's");
+        var link = Path.Combine(directory, "Program.lnk");
+        ShellInterop.WriteShortcut(link, program, "", "", "Tbf.Test", "");
+        var chosen = folder.Picture;
+        Check(FolderArt.Choose(store, folder, link) && folder.Picture == chosen, "and that of a shortcut is its program's");
+        Check(!FolderArt.Choose(store, folder, program, 500) && folder.Picture == chosen, "one that is not there changes nothing");
+        File.WriteAllBytes(file, [0, 0, 1, 0, 9, 0, 16, 16]);
+        Check(!Throws(() => FolderArt.Choose(store, folder, file)), "a file cut short is not an error");
+
+        // Kept while a folder has it.
+        var config = With("Tidy");
+        FolderArt.Choose(store, config.Folders[0], program, 0);
+        File.WriteAllBytes(Path.Combine(store.IconDirectory, "picture-0.ico"), [0]);
+        Library.Tidy(store, config);
+        Check(File.Exists(Path.Combine(store.IconDirectory, config.Folders[0].Picture!)) && !File.Exists(Path.Combine(store.IconDirectory, "picture-0.ico")),
+            "an icon goes when nothing uses it, and not before");
+        Directory.Delete(directory, true);
+    }
+
+    // What a folder's picture has on it: what Settings says, unless the folder says otherwise (issue 5).
+    static void SignsOnPictures()
+    {
+        var directory = Fresh();
+        Pins.Pinned = Path.Combine(directory, "taskbar");
+        Directory.CreateDirectory(Pins.Pinned);
+        var store = new Store(Path.Combine(directory, "data"));
+        static string PixelsOf(System.Windows.Media.ImageSource source)
+        {
+            var picture = (BitmapSource)source;
+            var pixels = new byte[picture.PixelWidth * picture.PixelHeight * 4];
+            picture.CopyPixels(pixels, picture.PixelWidth * 4, 0);
+            return Convert.ToHexString(pixels);
+        }
+        var config = With("Work Files", "Other");
+        var (folder, other) = (config.Folders[0], config.Folders[1]);
+        folder.IconStyle = other.IconStyle = FolderArt.Initials;
+        string Now(Node of, int size = 24) => PixelsOf(FolderArt.Draw(store, of, size));
+        string Of(string? overlay, int size = 24) => PixelsOf(FolderArt.Draw(store, folder, size, folder.IconStyle, overlay));
+        string[] all = [FolderArt.FolderSign, FolderArt.ArrowSign, FolderArt.GridSign, FolderArt.Frame, FolderArt.Plate];
+
+        store.Save(config);
+        Check(!File.ReadAllText(store.ConfigPath).Contains("verlay"), "nothing is written of it until it is chosen");
+        Check(Now(folder) == Of(null) && Of(null) == Of(FolderArt.Nothing), "as it comes there is nothing on a folder's picture");
+        Check(Of("something newer") == Of(null), "nor for what this version does not know");
+        foreach (var size in new[] { 16, 24, 30, 256 })
+            Check(all.Select(one => Of(one, size)).Append(Of(null, size)).Distinct().Count() == all.Length + 1, $"each of them can be told from the others, at {size}");
+        foreach (var overlay in all)
+        {
+            folder.Overlay = overlay;
+            Check(Now(folder) == Of(overlay) && Now(other) == PixelsOf(FolderArt.Draw(store, other, 24, other.IconStyle, null)), "a folder has its own, and only that one");
+        }
+
+        // One for all, in Settings.
+        folder.Overlay = null;
+        config.Settings.FolderOverlay = FolderArt.Frame;
+        var before = Pins.Write(store, folder);
+        store.Save(config);
+        Check(Now(folder) == Of(FolderArt.Frame), "what Settings says is on the folders that do not say");
+        Check(Pins.Write(store, folder).Identity != before.Identity, "and on their pins, which are made anew");
+        folder.Overlay = FolderArt.Nothing;
+        Check(Now(folder) == Of(null), "a folder can have none all the same");
+        folder.Overlay = FolderArt.ArrowSign;
+        Check(Now(folder) == Of(FolderArt.ArrowSign), "or another");
+        store.Save(config);
+        var later = new Store(store.Directory);
+        var read = later.Load();
+        Check(later.FolderOverlay == FolderArt.Frame && read.Settings.FolderOverlay == FolderArt.Frame && read.Folders[0].Overlay == FolderArt.ArrowSign && read.Folders[1].Overlay == null,
+            "both are there the next time");
+        Check(PixelsOf(FolderArt.Draw(later, read.Folders[0], 24)) == Of(FolderArt.ArrowSign) && PixelsOf(FolderArt.Draw(later, read.Folders[1], 24)) == Now(other), "and on the pictures");
+        config.Settings.FolderOverlay = null;
+        store.Save(config);
+        Check(Now(other) == PixelsOf(FolderArt.Draw(store, other, 24, other.IconStyle, null)), "taken off again, they are as before");
+
+        // In the picture of the folder around it there is no room for one.
+        var around = With("Around").Folders[0];
+        around.Items!.Add(folder);
+        folder.Overlay = null;
+        var plain = Now(around, 48);
+        folder.Overlay = FolderArt.GridSign;
+        Check(Now(around, 48) == plain, "inside another folder's picture it is left out");
+
+        // To choose from, with the name as it is typed.
+        var shown = new System.Windows.Controls.Image();
+        shown.SetBinding(System.Windows.Controls.Image.SourceProperty, FolderArt.InitialsOf(folder, 72, FolderArt.GridSign));
+        Check(PixelsOf(shown.Source) == Of(FolderArt.GridSign, 72), "the one to choose is the one that comes");
+        folder.Name = "Games";
+        Check(PixelsOf(shown.Source) == Of(FolderArt.GridSign, 72), "with another name too");
+        Directory.Delete(directory, true);
+    }
+
     // The picture with the initials to choose from is that of the name as it is now.
     static void InitialsFollowTheName()
     {
@@ -865,6 +1033,8 @@ static class Program
         OnTheDock();
         PinsThatDoNotCome();
         PicturesThatLookTheSame();
+        PicturesAsSharpAsTheyCome();
+        SignsOnPictures();
         InitialsFollowTheName();
         MenusOfThePins();
         FileManagersKnown();

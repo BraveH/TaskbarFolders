@@ -345,12 +345,74 @@ public partial class MainWindow
             (FolderArt.Initials, "Initials"),
             (FolderArt.Own, "Your picture"),
         };
-        var grid = new UniformGrid { Columns = 2, Margin = new Thickness(-3, 0, -3, 0) };
-        foreach (var (style, label) in choices)
+        Pictured(Inspector, "Icon", 2, choices.Select(choice => new Offer(choice.Label,
+            choice.Style == FolderArt.Own && string.IsNullOrEmpty(folder.Picture) ? null : image => Show(image, folder, choice.Style, null),
+            (folder.IconStyle ?? "") == (choice.Style ?? "") || (choice.Style == null && folder.IconStyle == FolderArt.FromApps), () =>
+            {
+                if (choice.Style == FolderArt.Own && string.IsNullOrEmpty(folder.Picture) && !ChoosePicture(folder)) ShowInspector();
+                else Restyle(folder, choice.Style);
+            })));
+        if (folder.IconStyle == FolderArt.Own)
+            Action(Line(Inspector), "Choose another picture…", () =>
+            {
+                if (ChoosePicture(folder)) Restyle(folder, FolderArt.Own);
+            });
+        ShowOverlayChoice(folder);
+    }
+
+    // What a folder's picture may have on it. The first is only for folders, and goes by Settings.
+    static readonly (string? Overlay, string Label)[] Overlays =
+    {
+        (null, "Default"), (FolderArt.Nothing, "None"), (FolderArt.FolderSign, "Folder"), (FolderArt.ArrowSign, "Arrow"),
+        (FolderArt.GridSign, "Grid"), (FolderArt.Frame, "Frame"), (FolderArt.Plate, "Tile"),
+    };
+
+    void ShowOverlayChoice(Node folder)
+    {
+        Section(Inspector, "Overlay");
+        Pictured(Inspector, "Overlay", 4, Overlays.Select(choice => new Offer(choice.Label,
+            image => Show(image, folder, folder.IconStyle, choice.Overlay ?? store.FolderOverlay), folder.Overlay == choice.Overlay, () =>
+            {
+                folder.Overlay = choice.Overlay;
+                Restyle(folder, folder.IconStyle);
+            })));
+        Caption(Inspector, "So that it is not taken for an app. The default for all folders is under Settings › Folder icons.");
+    }
+
+    // The same for all folders that have none of their own, shown on the first of them.
+    void ShowUsualOverlay()
+    {
+        var card = Card("Folder icons");
+        var example = config.Folders.FirstOrDefault(folder => folder.Overlay == null) ?? config.Folders.FirstOrDefault() ??
+                      new Node { Kind = "folder", Name = "Apps", Items = new(), IconStyle = FolderArt.Initials };
+        Text(card, "Overlay", null, new Thickness(0, 8, 0, 8));
+        Pictured(card, "UsualOverlay", 6, Overlays.Skip(1).Select(choice => new Offer(choice.Label,
+            image => Show(image, example, example.IconStyle, choice.Overlay), (config.Settings.FolderOverlay ?? FolderArt.Nothing) == choice.Overlay, () =>
+            {
+                store.FolderOverlay = config.Settings.FolderOverlay = choice.Overlay == FolderArt.Nothing ? null : choice.Overlay;
+                foreach (var folder in config.Folders) Library.Show(store, folder);
+                Changed();
+            })));
+        Caption(card, "So that folders are not taken for apps, on the taskbar and inside other folders. A folder can have another one, or none: select it, and see under its icon.");
+    }
+
+    // A folder's picture in one of these ways. Its initials follow the name as that is typed.
+    void Show(Image image, Node folder, string? style, string? overlay)
+    {
+        if (style == FolderArt.Initials) image.SetBinding(Image.SourceProperty, FolderArt.InitialsOf(folder, 72, overlay));
+        else image.Source = FolderArt.Draw(store, folder, 72, style, overlay);
+    }
+
+    // One of a few that are shown as pictures; without `Fill`, it is still to be chosen.
+    sealed record Offer(string Label, Action<Image>? Fill, bool Taken, Action Choose);
+
+    void Pictured(Panel into, string group, int columns, IEnumerable<Offer> offers)
+    {
+        var grid = new UniformGrid { Columns = columns, Margin = new Thickness(-3, 0, -3, 0) };
+        foreach (var offer in offers)
         {
             var content = new StackPanel();
-            var missing = style == FolderArt.Own && string.IsNullOrEmpty(folder.Picture);
-            if (missing)
+            if (offer.Fill == null)
             {
                 var plus = new TextBlock { Text = "\uEB9F", FontSize = 26, Style = (Style)FindResource("Glyph"), Height = 36, HorizontalAlignment = HorizontalAlignment.Center };
                 plus.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
@@ -359,34 +421,16 @@ public partial class MainWindow
             else
             {
                 var picture = new Image { Width = 36, Height = 36 };
-                if (style == FolderArt.Initials) picture.SetBinding(Image.SourceProperty, FolderArt.InitialsOf(folder, 72));
-                else picture.Source = FolderArt.Draw(store, folder, 72, style);
+                offer.Fill(picture);
                 content.Children.Add(picture);
             }
-            content.Children.Add(new TextBlock { Text = T(label), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
-            var choice = new RadioButton
-            {
-                Content = content, GroupName = "Icon", Style = (Style)FindResource("Choice"),
-                IsChecked = (folder.IconStyle ?? "") == (style ?? "") || (style == null && folder.IconStyle == FolderArt.FromApps),
-            };
-            System.Windows.Automation.AutomationProperties.SetName(choice, T(label));
-            choice.Click += (_, _) =>
-            {
-                if (style == FolderArt.Own && string.IsNullOrEmpty(folder.Picture) && !ChoosePicture(folder))
-                {
-                    ShowInspector();
-                    return;
-                }
-                Restyle(folder, style);
-            };
+            content.Children.Add(new TextBlock { Text = T(offer.Label), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
+            var choice = new RadioButton { Content = content, GroupName = group, Style = (Style)FindResource("Choice"), IsChecked = offer.Taken };
+            System.Windows.Automation.AutomationProperties.SetName(choice, T(offer.Label));
+            choice.Click += (_, _) => offer.Choose();
             grid.Children.Add(choice);
         }
-        Inspector.Children.Add(grid);
-        if (folder.IconStyle == FolderArt.Own)
-            Action(Line(Inspector), "Choose another picture…", () =>
-            {
-                if (ChoosePicture(folder)) Restyle(folder, FolderArt.Own);
-            });
+        into.Children.Add(grid);
     }
 
     void Restyle(Node folder, string? style)
@@ -638,6 +682,8 @@ public partial class MainWindow
         Share(size, "Widest, as a share of the screen's width", config.Settings.MaxWidthPercent, n => config.Settings.MaxWidthPercent = n);
         Share(size, "Tallest, as a share of the screen's height", config.Settings.MaxHeightPercent, n => config.Settings.MaxHeightPercent = n);
         Caption(size, "For folders whose size is the screen share. Items that do not fit are reached by scrolling or on further pages.");
+
+        ShowUsualOverlay();
 
         var marks = Card("Open programs");
         Switch(marks, "Show a bar under folders with an open program inside", config.Settings.MarkFolders, value =>

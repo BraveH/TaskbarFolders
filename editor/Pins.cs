@@ -2,13 +2,13 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Windows.Media.Imaging;
 
 namespace TbfSettings;
 
 public static class Pins
 {
-    static readonly int[] IconSizes = { 16, 20, 24, 32, 40, 48, 64, 256 };
+    // The taskbar's 24 (16 for small buttons) at every scaling Windows offers, and the large one: it would blur one of another size.
+    static readonly int[] IconSizes = { 16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 54, 60, 64, 72, 84, 96, 256 };
 
     public static string Programs(Store store) => store.IsDefault
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Taskbar Folders")
@@ -87,39 +87,8 @@ public static class Pins
                || name.StartsWith(stem + " (", StringComparison.OrdinalIgnoreCase) && name.EndsWith(')');
     }
 
-    static byte[] IconFile(Store store, Node folder)
-    {
-        var images = new List<byte[]>();
-        foreach (var size in IconSizes)
-        {
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(FolderArt.Draw(store, folder, size)));
-            using var memory = new MemoryStream();
-            encoder.Save(memory);
-            images.Add(memory.ToArray());
-        }
-        using var file = new MemoryStream();
-        var writer = new BinaryWriter(file);
-        writer.Write((ushort)0);
-        writer.Write((ushort)1);  // an icon
-        writer.Write((ushort)images.Count);
-        int offset = 6 + 16 * images.Count;
-        for (int i = 0; i < images.Count; i++)
-        {
-            writer.Write((byte)(IconSizes[i] >= 256 ? 0 : IconSizes[i]));
-            writer.Write((byte)(IconSizes[i] >= 256 ? 0 : IconSizes[i]));
-            writer.Write((byte)0);
-            writer.Write((byte)0);
-            writer.Write((ushort)1);
-            writer.Write((ushort)32);
-            writer.Write(images[i].Length);
-            writer.Write(offset);
-            offset += images[i].Length;
-        }
-        foreach (var image in images) writer.Write(image);
-        writer.Flush();
-        return file.ToArray();
-    }
+    static byte[] IconFile(Store store, Node folder) =>
+        FolderArt.IconFile(IconSizes.Select(size => FolderArt.Draw(store, folder, size)).ToList());
 
     // Whether two .ico files made above look the same in every size.
     static bool LookAlike(byte[] one, byte[] other)

@@ -268,7 +268,13 @@ On its taskbar pin and inside another folder, a folder shows a picture made from
 things in it, remade whenever the settings window saves a change to them. Each folder can instead be
 set (select it, under **Icon**) to a plain folder, a picture of your own, or the initials of its
 name. A picture of your own can be any one of the icons in a program or library (`.exe`, `.dll`, `.icl`,
-`.cpl`, `.ocx`, `.scr`), and so can the icon of anything in a folder.
+`.cpl`, `.ocx`, `.scr`), and so can the icon of anything in a folder. A folder's icon is kept with all the
+sizes it was drawn in, so on the taskbar it is as sharp as the program's own.
+
+An **overlay** keeps a folder from being taken for an app: a small folder, an arrow or a grid in the corner
+of its icon, a frame around it, or a tile behind it. There is none unless you choose one, under **Settings ›
+Folder icons** for all folders. A folder can have another one, or none: select it, and see **Overlay** under its
+icon.
 
 ## In the panel
 
