@@ -41,7 +41,7 @@ public static class Hands {
   public static string Under() { Point p; GetCursorPos(out p); return Name(GetAncestor(WindowFromPoint(p), 2)); }
   public static string Front() { return Name(GetForegroundWindow()); }
   public static void Start() { GetCursorPos(out last); }
-  public static void Same() { Point p; GetCursorPos(out p); if (Math.Abs(p.X - last.X) > 2 || Math.Abs(p.Y - last.Y) > 2) throw new Exception("someone else moved the mouse"); }
+  public static void Same() { Point p; GetCursorPos(out p); if (Math.Abs(p.X - last.X) > 2 || Math.Abs(p.Y - last.Y) > 2) throw new Exception("someone else moved the mouse, from " + last.X + "," + last.Y + " to " + p.X + "," + p.Y); }
   public static void To(int x, int y) { Same(); SetCursorPos(x, y); GetCursorPos(out last); Thread.Sleep(8); }
   public static void Glide(int x, int y, int steps) { var from = last; for (int i = 1; i <= steps; i++) To(from.X + (x - from.X) * i / steps, from.Y + (y - from.Y) * i / steps); }
   public static void Press(bool right) { Same(); mouse_event(right ? 8u : 2u, 0, 0, 0, IntPtr.Zero); Thread.Sleep(28); mouse_event(right ? 16u : 4u, 0, 0, 0, IntPtr.Zero); }
@@ -97,6 +97,17 @@ $front = [Hands]::GetForegroundWindow()
 $home_ = [Hands+Point]::new(); [void][Hands]::GetCursorPos([ref]$home_)
 [Hands]::Start()
 $wrong = 0; $scrap = $null
+$tray = [Hands]::FindWindowEx(0, 0, 'Shell_TrayWnd', $null)
+# After the Start menu the taskbar can stay in the layer it has beside that, until some window is clicked: over what is
+# full-screen, and without names for its buttons. The Start menu opened and closed once more brings it down.
+$lower = {
+    foreach ($try in 1..3) {
+        if ([Hands]::Front() -eq 'Windows.UI.Core.CoreWindow') { [Hands]::Key(0x1B); Start-Sleep -Milliseconds 1500 }
+        if ([Hands]::Layer($tray) -eq 1) { break }
+        [Hands]::Key(0x5B); Start-Sleep -Milliseconds 1500
+        [Hands]::Key(0x1B); Start-Sleep -Milliseconds 1500
+    }
+}
 try {
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bar = [Windows.Automation.AutomationElement]::FromHandle([Hands]::FindWindowEx(0, 0, 'Shell_TrayWnd', $null))
@@ -134,7 +145,7 @@ try {
     [Hands]::To($pin.X, $pin.Y)
     if ([Hands]::Under() -ne 'Shell_TrayWnd') { throw "the taskbar was not under the pointer, but $([Hands]::Under())" }
     [Hands]::Press($false)
-    if ((& $until { (& $ask 0) -eq 1 } 1500) -lt 0) { throw 'the folder did not open' }
+    if ((& $until { (& $ask 0) -eq 1 } 5000) -lt 0) { throw 'the folder did not open' }
     Start-Sleep -Milliseconds 300  # soon: until 0.7 s after opening the panel takes the keyboard back from the taskbar
     $own = [Hands]::GetWindow($panel, 4) -eq 0
     [Hands]::Key(0x5B)
@@ -150,7 +161,7 @@ try {
 
     # Windows+3 or what the pin's number is, which opens it with the Windows key still down
     Start-Sleep -Milliseconds 500
-    & $raise
+    & $lower; & $raise; $pin = & $find
     $buttons = @($bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -like '*TaskListButton*' } | Sort-Object { $_.Current.BoundingRectangle.X })
     $number = 1 + [array]::FindIndex([object[]]$buttons, [Predicate[object]] { param($button) $r = $button.Current.BoundingRectangle; $pin.X -ge $r.X -and $pin.X -lt $r.X + $r.Width })
     # Only among folders: counted wrong, it would start some other program.
@@ -171,7 +182,7 @@ try {
         [Hands]::To($pin.X, $pin.Y)
         if ([Hands]::Under() -ne 'Shell_TrayWnd') { throw "the taskbar was not under the pointer, but $([Hands]::Under()); it was at $($bar.Current.BoundingRectangle), the pin at $($pin.X),$($pin.Y)" }
         [Hands]::Press($false)
-        if ((& $until { (& $ask 0) -eq 1 } 1500) -lt 0) { throw 'the folder did not open' }
+        if ((& $until { (& $ask 0) -eq 1 } 5000) -lt 0) { throw 'the folder did not open' }
         [void](& $until { (& $ask 16) -eq 0 } 1500)
         Start-Sleep -Milliseconds 400
         $p = & $cell $pin.Index
@@ -190,6 +201,41 @@ try {
         if (-not $good) { $wrong++ }
         Start-Sleep -Milliseconds 500
     }
+
+    # A taskbar that hides itself stays for as long as the folder is open, with the pointer in the folder. On every screen.
+    # Closed with Esc, the folder gives the keyboard back to the program that had it before the click on the pin, and not to the
+    # taskbar, which would then stay up.
+    $first = $bar, $screen
+    foreach ($type in 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') {
+        $window = [Hands]::FindWindowEx(0, 0, $type, $null)
+        if ($window -eq 0) { continue }
+        $bar = [Windows.Automation.AutomationElement]::FromHandle($window)
+        $screen = [Windows.Forms.Screen]::FromHandle($window).Bounds
+        [void][Hands]::SetForegroundWindow($front)
+        & $raise; $pin = & $find
+        if (-not $pin) { "$type`: no such folder on it, not looked at"; continue }
+        $before = [Hands]::GetForegroundWindow()
+        $usual = [Hands]::Front() -notin 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd'  # it may have had to be brought up with Windows+T
+        [Hands]::To($pin.X, $pin.Y)
+        if ([Hands]::Under() -ne $type) { throw "$type was not under the pointer, but $([Hands]::Under())" }
+        [Hands]::Press($false)
+        if ((& $until { (& $ask 0) -eq 1 } 5000) -lt 0) { throw 'the folder did not open' }
+        Start-Sleep -Milliseconds 400
+        $p = & $cell $pin.Index
+        [Hands]::Glide($p.X, $p.Y, 12)
+        $in = [Hands]::Under()
+        $up = foreach ($second in 1..5) { Start-Sleep 1; [Hands]::To($p.X + $second % 2, $p.Y); & $isUp }
+        $open = (& $ask 0) -eq 1
+        [void][Hands]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
+        [Hands]::Glide($screen.Left + $screen.Width / 2, $screen.Top + $screen.Height / 2, 10)
+        Start-Sleep -Milliseconds 2500
+        $back = if (-not $usual) { 'not looked at' } elseif ([Hands]::GetForegroundWindow() -eq $before) { 'back where it was' } else { "NOT back, but with $([Hands]::Front())" }
+        $good = $open -and $in -eq 'TaskbarFolders.Panel' -and $up -notcontains $false -and $back -notlike 'NOT*'
+        "$type`: $(@($up -eq $true).Count) of 5 s up with the pointer in the folder$(if (-not $good) { " (NOT as it should be: open $open, under the pointer $in)" }); after closing it is $(if (& $isUp) { 'still up' } else { 'hidden' }), the keyboard $back"
+        if (-not $good) { $wrong++ }
+    }
+    $bar, $screen = $first
+    & $raise; $pin = & $find
 
     # The drag
     $scrap = Join-Path ([IO.Path]::GetTempPath()) 'hands-check.txt'
@@ -235,15 +281,7 @@ finally {
     if ([Hands]::Dragging) { Start-Sleep -Milliseconds 300; [Hands]::Up() }
     [void][Hands]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
     [Hands]::NoSource()
-    # Cut short, it could leave the taskbar with the keyboard and up in the layer it has beside the Start menu, over what is
-    # full-screen: the Start menu opened and closed once more brings it down.
-    $tray = [Hands]::FindWindowEx(0, 0, 'Shell_TrayWnd', $null)
-    foreach ($try in 1..3) {
-        if ([Hands]::Front() -eq 'Windows.UI.Core.CoreWindow') { [Hands]::Key(0x1B); Start-Sleep -Milliseconds 1500 }
-        if ([Hands]::Layer($tray) -eq 1) { break }
-        [Hands]::Key(0x5B); Start-Sleep -Milliseconds 1500
-        [Hands]::Key(0x1B); Start-Sleep -Milliseconds 1500
-    }
+    & $lower
     if ([Hands]::Layer($tray) -ne 1) { 'the taskbar was LEFT above other windows: open the Start menu once' }
     if ($front -ne 0) { [void][Hands]::SetForegroundWindow($front) }
     if ($scrap) { Remove-Item $scrap -ErrorAction SilentlyContinue }

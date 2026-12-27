@@ -295,6 +295,7 @@ private:
     Part PartAt(POINTF point);
     std::wstring Question() const;
     void SetOwner(HWND owner);
+    void ShareInput(HWND tray);
     LRESULT TakeStandIn(HWND window, DWORD token);
     void LeaveStandIn();
     LRESULT TakeHelper(HWND helper);
@@ -462,6 +463,7 @@ private:
     int active_ = 0;  // the slot showing the current page
     int pressed_ = kNothing;
     int refocused_ = 0;
+    DWORD sharedWith_ = 0;  // the thread whose input queue is ours too
     ULONGLONG droppedAt_ = 0;
     unsigned generation_ = 0;  // bumped by every open and step, to notice changes under a menu
     float dragOffset_ = 0;

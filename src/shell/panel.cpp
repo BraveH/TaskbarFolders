@@ -416,6 +416,17 @@ void Panel::SetOwner(HWND owner) {
     SetWindowLongPtrW(window_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
 }
 
+// Joins the panel's input queue with the taskbar's, or with nobody's: the other thing that being its window did. When the
+// folder closes, Windows then gives the keyboard back to the program that had it before the click on the pin; it would be
+// the taskbar otherwise, and one that hides itself would stay up. Only while the panel is on screen, and only while no mouse
+// button is down: the taskbar must see the release of a press it saw.
+void Panel::ShareInput(HWND tray) {
+    const DWORD thread = tray ? GetWindowThreadProcessId(tray, nullptr) : 0;
+    if (thread == sharedWith_) return;
+    if (sharedWith_) AttachThreadInput(GetCurrentThreadId(), sharedWith_, FALSE);
+    sharedWith_ = thread && AttachThreadInput(GetCurrentThreadId(), thread, TRUE) ? thread : 0;
+}
+
 bool IsStandIn(HWND window) {
     wchar_t name[64] = {};
     return GetClassNameW(window, name, ARRAYSIZE(name)) && wcscmp(name, kStandInClass) == 0;
@@ -649,6 +660,7 @@ void Panel::Abandon() {
     KillTimer(window_, kProbeTimer);
     HoldTaskbar(nullptr);
     LeaveStandIn();
+    ShareInput(nullptr);
     SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
 }
@@ -794,8 +806,11 @@ bool Panel::Show(const Opening& request) {
     }
 
     // From the Dock, Explorer's taskbar has no part in it: it is often hidden, and is not to be brought up.
+    // Nor is the input shared while something is dragged: a button is down.
+    const bool shown = settings.keepTaskbarShown && !docked_;
     SetOwner(nullptr);
-    HoldTaskbar(settings.keepTaskbarShown && !docked_ ? TaskbarOn(monitor) : nullptr);
+    ShareInput(options_.takeFocus && shown && !request.dragged ? TaskbarOn(monitor) : nullptr);
+    HoldTaskbar(shown ? TaskbarOn(monitor) : nullptr);
     SetWindowPos(window_, HWND_TOPMOST, bounds_.left, bounds_.top, width, height, SWP_NOACTIVATE);
     SetRegion(Current().place);
 #ifdef TBF_TEST
@@ -924,7 +939,8 @@ void Panel::FinishClosing() {
         return;
     }
     KillTimer(window_, kSettleTimer);
-    SetOwner(nullptr);  // first, or hiding would hand the focus to it
+    ShareInput(nullptr);  // both first, or hiding would hand the focus to them
+    SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
     EndTransition();
     Empty(slots_[active_]);
@@ -2526,6 +2542,7 @@ LRESULT Panel::Handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
             menu_.Release();
             StopSlide();
             EndDrag();
+            ShareInput(nullptr);
             SetOwner(nullptr);
             DestroyWindow(window);  // also destroys the window's timers
             return 0;
@@ -2556,6 +2573,7 @@ void Panel::Fault(DWORD code, UINT message) {
     for (const UINT_PTR timer : {kSlideTimer, kSnapTimer, kWatchTimer, kProbeTimer, kFollowTimer, kNoticeTimer, kLiftTimer, kOpenTimer,
                                  kHoverTimer, kLingerTimer, kJumpTimer, kFindTimer, kDragTimer})
         KillTimer(window_, timer);
+    ShareInput(nullptr);
     SetOwner(nullptr);
     ShowWindow(window_, SW_HIDE);
     if (faults >= kMostFaults) StandDown(L"too many faults");
