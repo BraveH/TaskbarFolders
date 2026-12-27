@@ -691,7 +691,8 @@ static class Program
         var (folder, other) = (config.Folders[0], config.Folders[1]);
         folder.IconStyle = other.IconStyle = FolderArt.Initials;
         string Now(Node of, int size = 24) => PixelsOf(FolderArt.Draw(store, of, size));
-        string Of(string? overlay, int size = 24) => PixelsOf(FolderArt.Draw(store, folder, size, folder.IconStyle, overlay));
+        string Of(string? overlay, int size = 24, string? color = null, int? width = null) =>
+            PixelsOf(FolderArt.Draw(store, folder, size, folder.IconStyle, overlay == null ? null : new(overlay, color, width)));
         string[] all = [FolderArt.FolderSign, FolderArt.ArrowSign, FolderArt.GridSign, FolderArt.Frame, FolderArt.Plate];
 
         store.Save(config);
@@ -700,6 +701,17 @@ static class Program
         Check(Of("something newer") == Of(null), "nor for what this version does not know");
         foreach (var size in new[] { 16, 24, 30, 256 })
             Check(all.Select(one => Of(one, size)).Append(Of(null, size)).Distinct().Count() == all.Length + 1, $"each of them can be told from the others, at {size}");
+        // Its colour and how wide its line is, for those that have them.
+        foreach (var overlay in all)
+        {
+            Check((Of(overlay, color: "#EF4444") != Of(overlay)) == FolderArt.HasColor(overlay) && FolderArt.HasColor(overlay) == (overlay != FolderArt.FolderSign), $"{overlay} has a colour, if it is not the folder");
+            Check(Of(overlay, color: "red") == Of(overlay) && Of(overlay, color: "#12345") == Of(overlay), "what is no colour is the usual one");
+            var lines = Enumerable.Range(0, 7).Select(width => Of(overlay, 24, null, width)).ToList();
+            Check(lines.Distinct().Count() == (FolderArt.Widths(overlay) is { } widths ? widths.Most - widths.Least + 1 : 1) &&
+                  FolderArt.Widths(overlay) != null == overlay is FolderArt.Frame or FolderArt.Plate, $"{overlay} has as many widths as can be chosen");
+            if (FolderArt.Widths(overlay) is { } has) Check(lines[has.Usual] == Of(overlay), "the usual one among them");
+        }
+        Check(FolderArt.Written(FolderArt.ColorOf(new(FolderArt.Frame, "#0a1b2c"))) == "#0A1B2C", "a colour is read as it is written");
         foreach (var overlay in all)
         {
             folder.Overlay = overlay;
@@ -715,29 +727,32 @@ static class Program
         Check(Pins.Write(store, folder).Identity != before.Identity, "and on their pins, which are made anew");
         folder.Overlay = FolderArt.Nothing;
         Check(Now(folder) == Of(null), "a folder can have none all the same");
-        folder.Overlay = FolderArt.ArrowSign;
-        Check(Now(folder) == Of(FolderArt.ArrowSign), "or another");
+        folder.OwnOverlay = new(FolderArt.ArrowSign, "#F59E0B");
+        config.Settings.UsualOverlay = new(FolderArt.Frame, "#3B82F6", 4);
         store.Save(config);
+        Check(Now(folder) == Of(FolderArt.ArrowSign, color: "#F59E0B"), "or another, in another colour");
+        Check(Now(other) == PixelsOf(FolderArt.Draw(store, other, 24, other.IconStyle, new(FolderArt.Frame, "#3B82F6", 4))), "while the others have colour and width from Settings");
         var later = new Store(store.Directory);
         var read = later.Load();
-        Check(later.FolderOverlay == FolderArt.Frame && read.Settings.FolderOverlay == FolderArt.Frame && read.Folders[0].Overlay == FolderArt.ArrowSign && read.Folders[1].Overlay == null,
+        Check(later.UsualOverlay == new OverlayLook(FolderArt.Frame, "#3B82F6", 4) && read.Settings.UsualOverlay == later.UsualOverlay &&
+              read.Folders[0].OwnOverlay == new OverlayLook(FolderArt.ArrowSign, "#F59E0B") && read.Folders[1].OwnOverlay == null,
             "both are there the next time");
-        Check(PixelsOf(FolderArt.Draw(later, read.Folders[0], 24)) == Of(FolderArt.ArrowSign) && PixelsOf(FolderArt.Draw(later, read.Folders[1], 24)) == Now(other), "and on the pictures");
-        config.Settings.FolderOverlay = null;
+        Check(PixelsOf(FolderArt.Draw(later, read.Folders[0], 24)) == Now(folder) && PixelsOf(FolderArt.Draw(later, read.Folders[1], 24)) == Now(other), "and on the pictures");
+        config.Settings.UsualOverlay = new(FolderArt.Nothing);
         store.Save(config);
         Check(Now(other) == PixelsOf(FolderArt.Draw(store, other, 24, other.IconStyle, null)), "taken off again, they are as before");
 
         // In the picture of the folder around it there is no room for one.
         var around = With("Around").Folders[0];
         around.Items!.Add(folder);
-        folder.Overlay = null;
+        folder.OwnOverlay = null;
         var plain = Now(around, 48);
         folder.Overlay = FolderArt.GridSign;
         Check(Now(around, 48) == plain, "inside another folder's picture it is left out");
 
         // To choose from, with the name as it is typed.
         var shown = new System.Windows.Controls.Image();
-        shown.SetBinding(System.Windows.Controls.Image.SourceProperty, FolderArt.InitialsOf(folder, 72, FolderArt.GridSign));
+        shown.SetBinding(System.Windows.Controls.Image.SourceProperty, FolderArt.InitialsOf(folder, 72, new(FolderArt.GridSign)));
         Check(PixelsOf(shown.Source) == Of(FolderArt.GridSign, 72), "the one to choose is the one that comes");
         folder.Name = "Games";
         Check(PixelsOf(shown.Source) == Of(FolderArt.GridSign, 72), "with another name too");

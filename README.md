@@ -272,9 +272,9 @@ name. A picture of your own can be any one of the icons in a program or library 
 sizes it was drawn in, so on the taskbar it is as sharp as the program's own.
 
 An **overlay** keeps a folder from being taken for an app: a small folder, an arrow or a grid in the corner
-of its icon, a frame around it, or a tile behind it. There is none unless you choose one, under **Settings ›
-Folder icons** for all folders. A folder can have another one, or none: select it, and see **Overlay** under its
-icon.
+of its icon, a frame around it, or a tile behind it. All but the small folder come in any colour, and the frame
+and the tile with a line as wide as you like. There is none unless you choose one, under **Settings › Folder
+icons** for all folders. A folder can have another one, or none: select it, and see **Overlay** under its icon.
 
 ## In the panel
 

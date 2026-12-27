@@ -51,6 +51,13 @@ public sealed class Node : INotifyPropertyChanged
     [JsonPropertyName("picture")] public string? Picture { get; set; }  // the user's own, a file in icons\
     // What that has on it, so that it is not taken for an app's: one of FolderArt's, or "none". Null: what Settings says.
     [JsonPropertyName("overlay")] public string? Overlay { get; set; }
+    [JsonPropertyName("overlayColor")] public string? OverlayColor { get; set; }  // "#RRGGBB"; null: the one it comes in
+    [JsonPropertyName("overlayWidth")] public int? OverlayWidth { get; set; }     // of its line
+    [JsonIgnore] public OverlayLook? OwnOverlay
+    {
+        get => Overlay == null ? null : new(Overlay, OverlayColor, OverlayWidth);
+        set => (Overlay, OverlayColor, OverlayWidth) = (value?.Kind, value?.Color, value?.Width);
+    }
     // Root folders. Switched off, a folder is kept but has no pin; unpinning it switches it off.
     [JsonPropertyName("disabled")] public bool? Disabled
     {
@@ -105,13 +112,24 @@ public sealed class FileManager
     [JsonPropertyName("show")] public string? Show { get; set; }  // and for a file in its directory; null: the directory is opened
 }
 
+// What there is on a folder's picture (FolderArt), in which colour and with how wide a line. Null: as it comes.
+public sealed record OverlayLook(string Kind, string? Color = null, int? Width = null);
+
 public sealed class Settings
 {
     [JsonPropertyName("maxWidthPercent")] public int MaxWidthPercent { get; set; } = 40;
     [JsonPropertyName("maxHeightPercent")] public int MaxHeightPercent { get; set; } = 50;
     [JsonPropertyName("keepTaskbarShown")] public bool KeepTaskbarShown { get; set; } = true;
     [JsonPropertyName("markFolders")] public bool MarkFolders { get; set; } = true;
-    [JsonPropertyName("folderOverlay")] public string? FolderOverlay { get; set; }  // on the pictures of folders that do not say; null: nothing
+    // On the pictures of folders that do not say; null: nothing.
+    [JsonPropertyName("folderOverlay")] public string? FolderOverlay { get; set; }
+    [JsonPropertyName("folderOverlayColor")] public string? FolderOverlayColor { get; set; }
+    [JsonPropertyName("folderOverlayWidth")] public int? FolderOverlayWidth { get; set; }
+    [JsonIgnore] public OverlayLook UsualOverlay
+    {
+        get => new(FolderOverlay ?? FolderArt.Nothing, FolderOverlayColor, FolderOverlayWidth);
+        set => (FolderOverlay, FolderOverlayColor, FolderOverlayWidth) = (value.Kind == FolderArt.Nothing ? null : value.Kind, value.Color, value.Width);
+    }
     [JsonPropertyName("rustyFilesDock")] public bool RustyFilesDock { get; set; } = true;  // the editor's: RustyDock.cs
     [JsonPropertyName("fileManager")] public FileManager? FileManager { get; set; }  // null: as Windows opens them
     [JsonPropertyName("language")] public string? Language { get; set; }  // null: as Windows
@@ -158,7 +176,7 @@ public sealed class Store
     const int MostCopies = 20;
 
     // What the pictures of folders have on them where a folder does not say, by the configuration last read or written here.
-    public string? FolderOverlay { get; set; }
+    public OverlayLook UsualOverlay { get; set; } = new(FolderArt.Nothing);
 
     // Of config.json as this program last read or wrote it: anything else there is someone else's.
     byte[]? known;
@@ -195,7 +213,7 @@ public sealed class Store
             {
                 var config = Parse(bytes);
                 known = SHA256.HashData(bytes);
-                FolderOverlay = config.Settings.FolderOverlay;
+                UsualOverlay = config.Settings.UsualOverlay;
                 return config;
             }
             catch (Exception e) when (CannotRead(e)) { problem = e; }
@@ -211,7 +229,7 @@ public sealed class Store
                 if (there) File.Move(ConfigPath, Path.Combine(Directory, aside), overwrite: true);
                 Files.Write(ConfigPath, bytes);  // the panel reads it too
                 known = SHA256.HashData(bytes);
-                FolderOverlay = config.Settings.FolderOverlay;
+                UsualOverlay = config.Settings.UsualOverlay;
                 Recovered = there
                     ? T("Your folders were read from a copy of {0}, because config.json was damaged. It is kept as {1}.", when.ToString("g"), aside)
                     : T("Your folders were read from a copy of {0}, because config.json was missing.", when.ToString("g"));
@@ -220,7 +238,7 @@ public sealed class Store
             catch (Exception e) when (CannotRead(e) || Files.IsTrouble(e)) { problem ??= e; }
         }
         if (there) throw new InvalidDataException(problem!.Message, problem);
-        FolderOverlay = null;
+        UsualOverlay = new(FolderArt.Nothing);
         return new Config();
     }
 
@@ -307,7 +325,7 @@ public sealed class Store
             catch (IOException) when (!File.Exists(ConfigPath) && File.Exists(Unfinished)) { File.Move(Unfinished, ConfigPath); }
         }
         known = SHA256.HashData(bytes);
-        FolderOverlay = config.Settings.FolderOverlay;
+        UsualOverlay = config.Settings.UsualOverlay;
     }
 
     // The first save of a day keeps what was there before it, and so does one over a file that something

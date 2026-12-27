@@ -23,10 +23,10 @@ public static class FolderArt
     // The colours of the panel's lettered tiles (src\shell\draw.cpp), picked from the name the same way.
     static readonly uint[] Colors = { 0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0x8B5CF6, 0x14B8A6, 0xEC4899 };
 
-    public static BitmapSource Draw(Store store, Node folder, int size) => Draw(store, folder, size, folder.IconStyle, folder.Overlay ?? store.FolderOverlay);
+    public static BitmapSource Draw(Store store, Node folder, int size) => Draw(store, folder, size, folder.IconStyle, folder.OwnOverlay ?? store.UsualOverlay);
 
     // In a style that may not be the folder's own, and with something else on it: to show what there is to choose from.
-    public static BitmapSource Draw(Store store, Node folder, int size, string? style, string? overlay) =>
+    public static BitmapSource Draw(Store store, Node folder, int size, string? style, OverlayLook? overlay) =>
         With(overlay, size, side => Bare(store, folder, side, style));
 
     static BitmapSource Bare(Store store, Node folder, int size, string? style) => style switch
@@ -207,14 +207,41 @@ public static class FolderArt
         : !node.IsLive && (node.IconStyle is null or FromApps) ? node.Items!.Select(n => Face(store, n)).FirstOrDefault(image => image != null)
         : Bare(store, node, 64, node.IconStyle);  // too small there for anything on it
 
+    // Whether an overlay has a colour to choose, and how wide its line can be: that is in pixels of the taskbar at 100 %.
+    public static bool HasColor(string? overlay) => overlay is ArrowSign or GridSign or Frame or Plate;
+    public static (int Least, int Most, int Usual)? Widths(string? overlay) => overlay switch { Frame => (1, 5, 2), Plate => (0, 5, 1), _ => null };
+
+    public static Color ColorOf(OverlayLook look) => ColorIn(look.Color) ?? look.Kind switch
+    {
+        Frame => Color.FromRgb(0x8E, 0x94, 0xA0),
+        Plate => Color.FromRgb(0x3A, 0x3D, 0x46),
+        _ => Color.FromRgb(0x58, 0x65, 0x7A),  // seen on a dark taskbar as well as on a light one
+    };
+
+    public static string Written(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+
+    static Color? ColorIn(string? written) => written is { Length: 7 } && written[0] == '#' &&
+        uint.TryParse(written.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var rgb)
+            ? Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb) : null;
+
+    // What is seen on this colour.
+    static Color InkOn(Color color) => color.R * 0.299 + color.G * 0.587 + color.B * 0.114 > 160 ? Color.FromRgb(0x2B, 0x2E, 0x36) : Color.FromRgb(255, 255, 255);
+
     static void DrawPlate(DrawingContext drawing, int size) => drawing.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(235, 0x3A, 0x3D, 0x46)),
         new Pen(new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)), Math.Max(1.0, size / 64.0)),
         Rect.Inflate(new Rect(0, 0, size, size), -size * 0.02, -size * 0.02), size * 0.22, size * 0.22);
 
     // The picture with its overlay; `picture` makes it in the size there is room for. All at whole pixels, as it has few of them on
     // the taskbar.
-    static BitmapSource With(string? overlay, int size, Func<int, BitmapSource> picture)
+    static BitmapSource With(OverlayLook? look, int size, Func<int, BitmapSource> picture)
     {
+        if (look == null) return picture(size);
+        var (overlay, color) = (look.Kind, ColorOf(look));
+        var line = Widths(overlay) is { } widths ? Math.Clamp(look.Width ?? widths.Usual, widths.Least, widths.Most) : 0;
+        if (line > 0) line = Math.Max(1, (int)Math.Round(size * line / 24.0));
+        // A line along the edge, inside of it.
+        void Around(DrawingContext drawing, Color of) => drawing.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(of), line),
+            Rect.Inflate(new Rect(0, 0, size, size), -line / 2.0, -line / 2.0), size * 0.2, size * 0.2);
         void Inside(DrawingContext drawing, int edge) =>
             drawing.DrawImage(picture(size - 2 * edge), new Rect(edge, edge, size - 2 * edge, size - 2 * edge));
         switch (overlay)
@@ -222,16 +249,17 @@ public static class FolderArt
             case Plate:
                 return Paint(size, drawing =>
                 {
-                    DrawPlate(drawing, size);
-                    Inside(drawing, Math.Max(2, (int)Math.Round(size * 0.14)));
+                    var fill = new SolidColorBrush(color) { Opacity = ColorIn(look.Color) == null ? 0.92 : 1 };
+                    drawing.DrawRoundedRectangle(fill, null, new Rect(0, 0, size, size), size * 0.22, size * 0.22);
+                    var ink = InkOn(color);
+                    if (line > 0) Around(drawing, Color.FromArgb(80, ink.R, ink.G, ink.B));
+                    Inside(drawing, line + Math.Max(1, (int)Math.Round(size * 0.1)));
                 });
             case Frame:
                 return Paint(size, drawing =>
                 {
-                    int line = Math.Max(1, (int)Math.Round(size / 14.0)), space = Math.Max(1, (int)Math.Round(size / 14.0));
-                    drawing.DrawRoundedRectangle(null, new Pen(new SolidColorBrush(Color.FromRgb(0x8E, 0x94, 0xA0)), line),
-                        Rect.Inflate(new Rect(0, 0, size, size), -line / 2.0, -line / 2.0), size * 0.2, size * 0.2);
-                    Inside(drawing, line + space);
+                    Around(drawing, color);
+                    Inside(drawing, line + Math.Max(1, (int)Math.Round(size / 14.0)));
                 });
             case FolderSign or ArrowSign or GridSign:
                 // In the lower left, as Windows marks a shortcut: many programs have a sign of their own in the lower right.
@@ -246,7 +274,7 @@ public static class FolderArt
                         around, GeometryCombineMode.Exclude, null));
                     drawing.DrawImage(picture(size), new Rect(0, 0, size, size));
                     drawing.Pop();
-                    DrawSign(drawing, overlay, place, shape);
+                    DrawSign(drawing, overlay, place, shape, color);
                 });
             default: return picture(size);
         }
@@ -263,11 +291,10 @@ public static class FolderArt
             new RectangleGeometry(new Rect(at.X, at.Y + Part(0.2), at.Width, Part(0.92) - Part(0.2)), round, round), GeometryCombineMode.Union, null);
     }
 
-    static void DrawSign(DrawingContext drawing, string sign, Rect at, Geometry shape)
+    static void DrawSign(DrawingContext drawing, string sign, Rect at, Geometry shape, Color color)
     {
-        // Of a colour that is seen on a dark taskbar as well as on a light one.
-        var paper = new SolidColorBrush(Color.FromRgb(0x58, 0x65, 0x7A));
-        var ink = Brushes.White;
+        var paper = new SolidColorBrush(color);
+        var ink = new SolidColorBrush(InkOn(color));
         int side = (int)at.Width;
         switch (sign)
         {
@@ -329,10 +356,10 @@ public static class FolderArt
     }
 
     // The folder's initials for a window, following its name as that is typed.
-    public static Binding InitialsOf(Node folder, int size, string? overlay = null) =>
+    public static Binding InitialsOf(Node folder, int size, OverlayLook? overlay = null) =>
         new(nameof(Node.Name)) { Source = folder, Mode = BindingMode.OneWay, Converter = new Letters(overlay), ConverterParameter = size };
 
-    sealed class Letters(string? overlay) : IValueConverter
+    sealed class Letters(OverlayLook? overlay) : IValueConverter
     {
         public object Convert(object value, Type target, object parameter, CultureInfo culture) =>
             With(overlay, (int)parameter, side => Lettered((string)value, side));

@@ -103,13 +103,16 @@ public static class Theme
             "AppsUseLightTheme", 1) is not 0;
 
     // Windows keeps the accent's shades, lightest first; it uses a light one on dark and a dark one
-    // on light.
-    static Color? SystemAccent()
+    // on light. The colour itself is in the middle.
+    static Color? SystemAccent() => AccentShade(Light ? 4 : 1);
+    public static Color? WindowsAccent => AccentShade(3);
+
+    static Color? AccentShade(int shade)
     {
         if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
                 "AccentPalette", null) is not byte[] { Length: >= 32 } palette)
             return null;
-        var at = (Light ? 4 : 1) * 4;
+        var at = shade * 4;
         return Color.FromRgb(palette[at], palette[at + 1], palette[at + 2]);
     }
 

@@ -360,22 +360,21 @@ public partial class MainWindow
         ShowOverlayChoice(folder);
     }
 
-    // What a folder's picture may have on it. The first is only for folders, and goes by Settings.
-    static readonly (string? Overlay, string Label)[] Overlays =
+    // What a folder's picture may have on it.
+    static readonly (string Kind, string Label)[] Overlays =
     {
-        (null, "Default"), (FolderArt.Nothing, "None"), (FolderArt.FolderSign, "Folder"), (FolderArt.ArrowSign, "Arrow"),
+        (FolderArt.Nothing, "None"), (FolderArt.FolderSign, "Folder"), (FolderArt.ArrowSign, "Arrow"),
         (FolderArt.GridSign, "Grid"), (FolderArt.Frame, "Frame"), (FolderArt.Plate, "Tile"),
     };
 
     void ShowOverlayChoice(Node folder)
     {
         Section(Inspector, "Overlay");
-        Pictured(Inspector, "Overlay", 4, Overlays.Select(choice => new Offer(choice.Label,
-            image => Show(image, folder, folder.IconStyle, choice.Overlay ?? store.FolderOverlay), folder.Overlay == choice.Overlay, () =>
-            {
-                folder.Overlay = choice.Overlay;
-                Restyle(folder, folder.IconStyle);
-            })));
+        ShowOverlays(Inspector, "Overlay", 4, folder, folder.OwnOverlay, orDefault: true, look =>
+        {
+            folder.OwnOverlay = look;
+            Restyle(folder, folder.IconStyle);
+        });
         Caption(Inspector, "So that it is not taken for an app. The default for all folders is under Settings › Folder icons.");
     }
 
@@ -386,18 +385,78 @@ public partial class MainWindow
         var example = config.Folders.FirstOrDefault(folder => folder.Overlay == null) ?? config.Folders.FirstOrDefault() ??
                       new Node { Kind = "folder", Name = "Apps", Items = new(), IconStyle = FolderArt.Initials };
         Text(card, "Overlay", null, new Thickness(0, 8, 0, 8));
-        Pictured(card, "UsualOverlay", 6, Overlays.Skip(1).Select(choice => new Offer(choice.Label,
-            image => Show(image, example, example.IconStyle, choice.Overlay), (config.Settings.FolderOverlay ?? FolderArt.Nothing) == choice.Overlay, () =>
-            {
-                store.FolderOverlay = config.Settings.FolderOverlay = choice.Overlay == FolderArt.Nothing ? null : choice.Overlay;
-                foreach (var folder in config.Folders) Library.Show(store, folder);
-                Changed();
-            })));
+        ShowOverlays(card, "UsualOverlay", 6, example, config.Settings.UsualOverlay, orDefault: false, look =>
+        {
+            store.UsualOverlay = config.Settings.UsualOverlay = look!;
+            foreach (var folder in config.Folders) Library.Show(store, folder);
+            Changed();
+            ShowSettings();
+        });
         Caption(card, "So that folders are not taken for apps, on the taskbar and inside other folders. A folder can have another one, or none: select it, and see under its icon.");
     }
 
+    // Each on the picture of this folder, and what can be chosen about the one taken. `now` is null for the default, which only
+    // folders can have. Colour and width go along to the next one looked at.
+    void ShowOverlays(Panel into, string group, int columns, Node folder, OverlayLook? now, bool orDefault, Action<OverlayLook?> choose)
+    {
+        var offers = Overlays.Select(one =>
+        {
+            var look = new OverlayLook(one.Kind, now?.Color, now?.Width);
+            return new Offer(one.Label, image => Show(image, folder, folder.IconStyle, look), now?.Kind == one.Kind, () => choose(look));
+        });
+        if (orDefault) offers = offers.Prepend(new Offer("Default", image => Show(image, folder, folder.IconStyle, store.UsualOverlay), now == null, () => choose(null)));
+        Pictured(into, group, columns, offers);
+        if (now == null) return;
+        if (FolderArt.Widths(now.Kind) is { } widths)
+            Stepper(into, "Stroke width", Math.Clamp(now.Width ?? widths.Usual, widths.Least, widths.Most), widths.Least, widths.Most, n => n.ToString(),
+                n => choose(now with { Width = n }));
+        if (FolderArt.HasColor(now.Kind)) ColorChoice(into, group + "Color", now, color => choose(now with { Color = color }));
+    }
+
+    static readonly (string Color, string Name)[] Palette =
+    {
+        ("#3B82F6", "Blue"), ("#14B8A6", "Teal"), ("#10B981", "Green"), ("#F59E0B", "Orange"), ("#EF4444", "Red"), ("#EC4899", "Pink"),
+        ("#8B5CF6", "Purple"), ("#F4F5F7", "White"), ("#1B1D22", "Black"),
+    };
+
+    // The one it comes in, Windows' accent colour, some others, and any there is.
+    void ColorChoice(Panel into, string group, OverlayLook now, Action<string?> choose)
+    {
+        Text(into, "Colour", null, new Thickness(0, 14, 0, 6));
+        var line = new WrapPanel { Margin = new Thickness(-3, 0, -3, 0) };
+        into.Children.Add(line);
+        var usual = FolderArt.Written(FolderArt.ColorOf(now with { Color = null }));
+        var offers = new List<(string? Color, string Shown, string Name)> { (null, usual, T("The usual colour")) };
+        if (Theme.WindowsAccent is { } accent) offers.Add((FolderArt.Written(accent), FolderArt.Written(accent), T("Windows' accent colour")));
+        offers.AddRange(Palette.Select(one => ((string?)one.Color, one.Color, T(one.Name))));
+        if (now.Color is { } own && !offers.Any(offer => string.Equals(offer.Color, own, StringComparison.OrdinalIgnoreCase)))
+            offers.Add((own, FolderArt.Written(FolderArt.ColorOf(now)), own));
+        var taken = offers.FindIndex(offer => string.Equals(offer.Color, now.Color, StringComparison.OrdinalIgnoreCase));
+        RadioButton Add(string? shown, string name, bool isTaken, Action chosen)
+        {
+            var swatch = new RadioButton { GroupName = group, Style = (Style)FindResource("Swatch"), IsChecked = isTaken, ToolTip = name };
+            if (shown != null) swatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(shown));
+            System.Windows.Automation.AutomationProperties.SetName(swatch, name);
+            swatch.Click += (_, _) => chosen();
+            line.Children.Add(swatch);
+            return swatch;
+        }
+        for (var i = 0; i < offers.Count; i++)
+        {
+            var offer = offers[i];
+            Add(offer.Shown, offer.Name, i == taken, () => choose(offer.Color));
+        }
+        // Any other, which is among them once it is chosen.
+        var other = Add(null, T("Another colour…"), false, () =>
+        {
+            if (ColorDialog.Ask(this, FolderArt.ColorOf(now)) is { } color) choose(FolderArt.Written(color));
+            else choose(now.Color);  // the mark goes back to where it was
+        });
+        other.Content = new TextBlock { Text = "\uE710", Style = (Style)FindResource("Glyph"), FontSize = 11 };
+    }
+
     // A folder's picture in one of these ways. Its initials follow the name as that is typed.
-    void Show(Image image, Node folder, string? style, string? overlay)
+    void Show(Image image, Node folder, string? style, OverlayLook? overlay)
     {
         if (style == FolderArt.Initials) image.SetBinding(Image.SourceProperty, FolderArt.InitialsOf(folder, 72, overlay));
         else image.Source = FolderArt.Draw(store, folder, 72, style, overlay);

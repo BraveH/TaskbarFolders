@@ -1,8 +1,10 @@
-// Choosing installed apps, one of the icons in a file, what to bring over from App Group, and the small questions.
+// Choosing installed apps, one of the icons in a file, a colour, what to bring over from App Group, and the small questions.
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -365,5 +367,40 @@ public sealed class ImportDialog : Dialog
             NewParentName = typed;
         }
         return Chosen.Count > 0;
+    }
+}
+
+// Windows' own window for a colour. The colours made in it are there again the next time, until the program ends.
+static class ColorDialog
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Request
+    {
+        public int Size;
+        public IntPtr Owner, Instance;
+        public int Color;
+        public IntPtr Custom;
+        public int Flags;
+        public IntPtr Data, Hook, Template;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChooseColorW")] static extern bool ChooseColor(ref Request request);
+
+    static readonly int[] made = Enumerable.Repeat(0xFFFFFF, 16).ToArray();
+
+    public static Color? Ask(Window owner, Color now)
+    {
+        const int StartWith = 0x1, WithAll = 0x2;
+        var custom = GCHandle.Alloc(made, GCHandleType.Pinned);
+        try
+        {
+            var request = new Request
+            {
+                Size = Marshal.SizeOf<Request>(), Owner = new WindowInteropHelper(owner).Handle, Color = now.R | now.G << 8 | now.B << 16,
+                Custom = custom.AddrOfPinnedObject(), Flags = StartWith | WithAll,
+            };
+            return ChooseColor(ref request) ? Color.FromRgb((byte)request.Color, (byte)(request.Color >> 8), (byte)(request.Color >> 16)) : null;
+        }
+        finally { custom.Free(); }
     }
 }
