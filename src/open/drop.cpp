@@ -32,6 +32,7 @@ namespace tbf::drop {
 namespace {
 
 constexpr UINT kTickMs = 30;
+constexpr int kCoveredTicks = 20;
 constexpr UINT kWork = WM_APP + 2;        // to itself: what was dropped is to be made into items, or has been copied
 constexpr ULONGLONG kRestMs = 450;        // on a pin
 constexpr ULONGLONG kUncoveredMs = 500;   // for the taskbar to take back a button it has made, once that is covered
@@ -545,7 +546,12 @@ private:
         POINT cursor = {};
         GetCursorPos(&cursor);
         RECT here = {}, button = {};
-        if (IsWindowVisible(window_) && GetWindowRect(window_, &here) && PtInRect(&here, cursor) && WindowFromPoint(cursor) == request_.panel) PutPanelUnder();
+        if (IsWindowVisible(window_) && GetWindowRect(window_, &here) && PtInRect(&here, cursor) && WindowFromPoint(cursor) == request_.panel) {
+            if (++covered_ == kCoveredTicks) Log(L"drop: the panel stays above the window that things are dropped on");
+            PutPanelUnder();
+        } else {
+            covered_ = 0;
+        }
         std::wstring pin;
         bool perhaps = false;
         if (const HWND bar = coveredSince_ ? bar_ : drag::TaskbarAt(cursor)) {
@@ -727,6 +733,7 @@ private:
     RECT button_ = {};  // of the folder that was asked for last, or may be
     HWND bar_ = nullptr;
     bool perhaps_ = false;
+    int covered_ = 0;  // times in a row that the panel was found above window_
     ULONGLONG coveredSince_ = 0;
     ULONGLONG restsSince_ = 0, letGo_ = 0;
     bool asked_ = false;

@@ -1,14 +1,16 @@
-# The two things switch-check.ps1 leaves out, in the running explorer: the taskbar's right-click list on a program in a
-# folder, and a file that is held over a folder's pin until the folder opens. It needs a folder with a program in it on the
-# taskbar.
+# What switch-check.ps1 leaves out, in the running explorer: the taskbar's right-click list on a program in a folder, and a
+# file that is held over a folder's pin until the folder opens, and then in it, which it has to be willing to take. Before
+# that the Start menu is opened with a folder open, which must not leave the panel in a higher layer than other programs'
+# windows: then nothing could be dropped on it any more. It needs a folder with a program in it on the taskbar.
 #
 #   .\hands-check.ps1
 #
-# It moves the pointer, clicks that pin and right-clicks that program, after checking what is under the pointer. The list is
+# It moves the pointer, clicks that pin, opens the Start menu and closes it, and right-clicks that program, after checking what
+# is under the pointer. The list is
 # closed with Esc and nothing in it is chosen; the drag comes from a small window of its own and is always called off, never
 # dropped. It waits until the computer has been left alone for a while, stops at once if the mouse is moved by someone else,
 # and puts the pointer back. It takes no pictures.
-# Exit code: 0 both work; 1 one does not; 4 it could not be run.
+# Exit code: 0 all of it works; 1 something does not; 4 it could not be run.
 param([int]$IdleSeconds = 10, [int]$WaitSeconds = 480)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Windows.Forms, System.Drawing
@@ -24,12 +26,16 @@ public static class Hands {
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Last last);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, int what);
-  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Point p);
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint which);
+  [DllImport("user32.dll")] static extern bool GetWindowBand(IntPtr window, out uint band);
+  public static uint Layer(IntPtr window) { uint band; return GetWindowBand(window, out band) ? band : 0; }  // 1: where ordinary windows are
   static Point last;
   public static uint Idle() { var l = new Last { Size = 8 }; GetLastInputInfo(ref l); return ((uint)Environment.TickCount - l.Time) / 1000; }
   static string Name(IntPtr w) { var s = new StringBuilder(80); GetClassName(w, s, 80); return s.ToString(); }
@@ -47,12 +53,14 @@ public static class Hands {
 
   // The window a file is dragged from. A let-go is called off like Esc: nothing is ever dropped.
   public static volatile bool Off, Dragging, Over, Shown;
+  public static volatile int Takes;  // what it is dragged over offers to do with it, from DragDropEffects
   static Form form;
   public static void Source(string file, int x, int y) {
     var thread = new Thread(() => {
       SetThreadDpiAwarenessContext(new IntPtr(-4));
       form = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Left = x, Top = y, Width = 160, Height = 60, TopMost = true, ShowInTaskbar = false, Text = "hands-check" };
       form.QueryContinueDrag += (s, e) => { if (Off || e.EscapePressed || (e.KeyState & 1) == 0) e.Action = DragAction.Cancel; };
+      form.GiveFeedback += (s, e) => Takes = (int)e.Effect;
       form.MouseDown += (s, e) => { Dragging = true; var data = new DataObject(); data.SetFileDropList(new System.Collections.Specialized.StringCollection { file }); form.DoDragDrop(data, DragDropEffects.Link | DragDropEffects.Copy); Dragging = false; Over = true; };
       form.Shown += (s, e) => Shown = true;
       Application.Run(form);
@@ -79,6 +87,7 @@ while ([Hands]::Idle() -lt $IdleSeconds) {
     if ($waited++ -ge $WaitSeconds) { 'the computer was never left alone long enough'; exit 4 }
     Start-Sleep 1
 }
+$front = [Hands]::GetForegroundWindow()
 $home_ = [Hands+Point]::new(); [void][Hands]::GetCursorPos([ref]$home_)
 [Hands]::Start()
 $wrong = 0; $scrap = $null
@@ -111,10 +120,29 @@ try {
     }
     $cell = { param([int]$index) $at = & $ask 8 $index; $p = [Hands+Point]::new(); $p.X = [int16]($at -band 0xFFFF); $p.Y = [int16](($at -shr 16) -band 0xFFFF); [void][Hands]::ClientToScreen($panel, [ref]$p); $p }
 
-    # The list
     & $raise
     $pin = & $find
     if (-not $pin) { 'no folder with a program in it is on the taskbar'; exit 4 }
+
+    # The Start menu, with the folder open
+    [Hands]::To($pin.X, $pin.Y)
+    if ([Hands]::Under() -ne 'Shell_TrayWnd') { throw "the taskbar was not under the pointer, but $([Hands]::Under())" }
+    [Hands]::Press($false)
+    if ((& $until { (& $ask 0) -eq 1 } 1500) -lt 0) { throw 'the folder did not open' }
+    Start-Sleep -Milliseconds 600
+    $own = [Hands]::GetWindow($panel, 4) -eq 0
+    [Hands]::Key(0x5B)
+    if ((& $until { [Hands]::Front() -eq 'Windows.UI.Core.CoreWindow' } 3000) -lt 0) { throw 'the Start menu did not open' }
+    Start-Sleep -Milliseconds 900
+    [Hands]::Key(0x1B)
+    [void](& $until { [Hands]::Front() -ne 'Windows.UI.Core.CoreWindow' } 2000)
+    Start-Sleep -Milliseconds 700
+    $layer = [Hands]::Layer($panel)
+    "Start menu: the panel was $(if ($own) { 'nobody''s' } else { 'OWNED by another window' }), and is in layer $layer afterwards$(if ($layer -ne 1) { ', NOT 1' })"
+    if (-not $own -or $layer -ne 1) { $wrong++ }
+    [void][Hands]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
+
+    # The list
     foreach ($round in 1..3) {
         & $raise; $pin = & $find
         [Hands]::To($pin.X, $pin.Y)
@@ -161,26 +189,40 @@ try {
     # Held, with the small movements of a hand
     while ((& $ask 0) -ne 1 -and $clock.ElapsedMilliseconds -lt 4000) { [Hands]::To($pin.X + ($clock.ElapsedMilliseconds / 100) % 2, $pin.Y); Start-Sleep -Milliseconds 40 }
     $opened = if ((& $ask 0) -eq 1) { $clock.ElapsedMilliseconds } else { -1 }
-    $in = $false
+    $in = $false; $takes = 0; $under = ''
     if ($opened -ge 0) {
         Start-Sleep -Milliseconds 500
         $p = & $cell $pin.Index
         [Hands]::Glide($p.X - 38, $p.Y, 15)
-        Start-Sleep -Milliseconds 500
+        # Longer than a folder stays open for what has gone elsewhere
+        foreach ($move in 1..30) { [Hands]::To($p.X - 38 + $move % 2, $p.Y); Start-Sleep -Milliseconds 100 }
+        $under = [Hands]::Under()
+        $takes = [Hands]::Takes -band 7
         $in = (& $ask 0) -eq 1
     }
     [Hands]::Off = $true
     [void](& $until { [Hands]::Over } 1500)
     [Hands]::Up()
     $closed = & $until { (& $ask 0) -eq 0 } 3000
-    "drag: the folder opened after $opened ms, and $(if ($in) { 'stayed' } else { 'did NOT stay' }) while the file was held in it; called off, it $(if ($closed -ge 0) { 'closed' } else { 'did NOT close' })"
-    if ($opened -lt 0 -or -not $in -or $closed -lt 0) { $wrong++ }
+    "drag: the folder opened after $opened ms, and $(if ($in) { 'stayed' } else { 'did NOT stay' }) while the file was held in it, $(if ($takes) { 'and would take it' } else { "but would NOT take it (under the pointer: $under)" }); called off, it $(if ($closed -ge 0) { 'closed' } else { 'did NOT close' })"
+    if ($opened -lt 0 -or -not $in -or -not $takes -or $closed -lt 0) { $wrong++ }
 } catch { "stopped: $($_.Exception.InnerException.Message ?? $_.Exception.Message)"; $wrong = -1 }
 finally {
     [Hands]::Off = $true
     if ([Hands]::Dragging) { Start-Sleep -Milliseconds 300; [Hands]::Up() }
     [void][Hands]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
     [Hands]::NoSource()
+    # Cut short, it could leave the taskbar with the keyboard and up in the layer it has beside the Start menu, over what is
+    # full-screen: the Start menu opened and closed once more brings it down.
+    $tray = [Hands]::FindWindowEx(0, 0, 'Shell_TrayWnd', $null)
+    foreach ($try in 1..3) {
+        if ([Hands]::Front() -eq 'Windows.UI.Core.CoreWindow') { [Hands]::Key(0x1B); Start-Sleep -Milliseconds 1500 }
+        if ([Hands]::Layer($tray) -eq 1) { break }
+        [Hands]::Key(0x5B); Start-Sleep -Milliseconds 1500
+        [Hands]::Key(0x1B); Start-Sleep -Milliseconds 1500
+    }
+    if ([Hands]::Layer($tray) -ne 1) { 'the taskbar was LEFT above other windows: open the Start menu once' }
+    if ($front -ne 0) { [void][Hands]::SetForegroundWindow($front) }
     if ($scrap) { Remove-Item $scrap -ErrorAction SilentlyContinue }
     if ($wrong -ge 0) { [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($home_.X, $home_.Y) }
 }

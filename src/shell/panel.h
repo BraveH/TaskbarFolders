@@ -13,7 +13,7 @@ namespace tbf::panel {
 struct Options {
     std::wstring dataDirectory;    // config.json and icons\ are here
     std::wstring moduleDirectory;  // the editor sits beside the DLL
-    bool takeFocus = true;         // the tests pass false: no focus taken, no owner set
+    bool takeFocus = true;         // the tests pass false: no focus taken
     bool dryLaunch = false;        // log instead of starting anything; build menus without showing them
     bool markPins = false;         // bars under the folders' buttons on the taskbar
     bool ownTaskbar = true;        // it is Windows' own, whose elements can be looked at

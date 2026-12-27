@@ -409,10 +409,9 @@ bool Panel::Animate(IDCompositionVisual2* visual, float fromScale, float toScale
     return true;
 }
 
-// Makes the panel part of a taskbar, or of nothing. An auto-hidden taskbar stays up while the
-// foreground window is the taskbar itself or a window it owns. The owner is on another thread,
-// which joins the two input queues, so it is set only while the panel is on screen, and only while
-// no mouse button is down (the taskbar must see the release of a press it saw).
+// Makes the panel a stand-in's (dock.h), or nobody's. Never the taskbar's, which HoldTaskbar keeps up without that: while the
+// Start menu is open Windows has the taskbar and all it owns in a higher layer than other programs' windows, and one that is
+// let go of then stays there for good. What is dragged over the panel would never reach TbfOpen.exe's window again.
 void Panel::SetOwner(HWND owner) {
     SetWindowLongPtrW(window_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
 }
@@ -795,10 +794,8 @@ bool Panel::Show(const Opening& request) {
     }
 
     // From the Dock, Explorer's taskbar has no part in it: it is often hidden, and is not to be brought up.
-    // Nor is it the owner while something is dragged: a button is down.
-    const bool shown = settings.keepTaskbarShown && !docked_, owned = options_.takeFocus && shown && !request.dragged;
-    SetOwner(owned ? TaskbarOn(monitor) : nullptr);
-    HoldTaskbar(shown ? TaskbarOn(monitor) : nullptr);
+    SetOwner(nullptr);
+    HoldTaskbar(settings.keepTaskbarShown && !docked_ ? TaskbarOn(monitor) : nullptr);
     SetWindowPos(window_, HWND_TOPMOST, bounds_.left, bounds_.top, width, height, SWP_NOACTIVATE);
     SetRegion(Current().place);
 #ifdef TBF_TEST
@@ -927,7 +924,7 @@ void Panel::FinishClosing() {
         return;
     }
     KillTimer(window_, kSettleTimer);
-    SetOwner(nullptr);  // first, or hiding would hand the focus to the taskbar
+    SetOwner(nullptr);  // first, or hiding would hand the focus to it
     ShowWindow(window_, SW_HIDE);
     EndTransition();
     Empty(slots_[active_]);
