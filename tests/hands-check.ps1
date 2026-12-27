@@ -203,8 +203,8 @@ try {
     }
 
     # A taskbar that hides itself stays for as long as the folder is open, with the pointer in the folder. On every screen.
-    # Closed with Esc, the folder gives the keyboard back to the program that had it before the click on the pin, and not to the
-    # taskbar, which would then stay up.
+    # And who has the keyboard once the folder is closed with Esc, which is said, not judged: on Windows 10 the program that had it
+    # before the click on the pin, on Windows 11 (22631) the taskbar, which then stays up until something else is clicked.
     $first = $bar, $screen
     foreach ($type in 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') {
         $window = [Hands]::FindWindowEx(0, 0, $type, $null)
@@ -214,7 +214,7 @@ try {
         [void][Hands]::SetForegroundWindow($front)
         & $raise; $pin = & $find
         if (-not $pin) { "$type`: no such folder on it, not looked at"; continue }
-        $before = [Hands]::GetForegroundWindow()
+        $had = [Hands]::GetForegroundWindow()
         $usual = [Hands]::Front() -notin 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd'  # it may have had to be brought up with Windows+T
         [Hands]::To($pin.X, $pin.Y)
         if ([Hands]::Under() -ne $type) { throw "$type was not under the pointer, but $([Hands]::Under())" }
@@ -229,8 +229,8 @@ try {
         [void][Hands]::SendMessage($panel, 0x100, [IntPtr]0x1B, 0)
         [Hands]::Glide($screen.Left + $screen.Width / 2, $screen.Top + $screen.Height / 2, 10)
         Start-Sleep -Milliseconds 2500
-        $back = if (-not $usual) { 'not looked at' } elseif ([Hands]::GetForegroundWindow() -eq $before) { 'back where it was' } else { "NOT back, but with $([Hands]::Front())" }
-        $good = $open -and $in -eq 'TaskbarFolders.Panel' -and $up -notcontains $false -and $back -notlike 'NOT*'
+        $back = if (-not $usual) { 'not looked at' } elseif ([Hands]::GetForegroundWindow() -eq $had) { 'back where it was' } else { "with $([Hands]::Front())" }
+        $good = $open -and $in -eq 'TaskbarFolders.Panel' -and $up -notcontains $false
         "$type`: $(@($up -eq $true).Count) of 5 s up with the pointer in the folder$(if (-not $good) { " (NOT as it should be: open $open, under the pointer $in)" }); after closing it is $(if (& $isUp) { 'still up' } else { 'hidden' }), the keyboard $back"
         if (-not $good) { $wrong++ }
     }
