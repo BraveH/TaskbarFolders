@@ -17,7 +17,7 @@ public partial class MainWindow
     static readonly string[] PictureFiles = { ".ico", ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" };
 
     Point pressedAt;
-    Node? pressed;
+    Node? pressed;  // from the press on it until the button is let go: what a drag would take along
     Node? marked;
 
     static T? Up<T>(object? from) where T : DependencyObject
@@ -61,6 +61,21 @@ public partial class MainWindow
     {
         pressedAt = e.GetPosition(this);
         pressed = Up<ToggleButton>(e.OriginalSource) != null ? null : NodeAt(e.OriginalSource);
+    }
+
+    // A press ends with the button, wherever that is let go, and with this window being the one in use. A file dialog closes at the
+    // second press of a double click: the button is still down when the pointer is over this window again, and what had
+    // been pressed here before would be dragged off to wherever that is.
+    protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        pressed = null;
+        base.OnPreviewMouseLeftButtonUp(e);
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        pressed = null;
+        base.OnDeactivated(e);
     }
 
     void Items_MouseMove(object sender, MouseEventArgs e) => StartDrag(Items, e);
